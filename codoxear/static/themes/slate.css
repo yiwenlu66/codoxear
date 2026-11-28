@@ -9,6 +9,8 @@
    Typeface is family-invariant: fonts live in app.css base only and are not
    retuned per family. See themes/paper.css for the theme file contract. */
 :root[data-theme="slate"] {
+  --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
+  --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   --ink: #0d0d0d;
   --paper: #ffffff;
   --bg: #ffffff;
@@ -99,6 +101,8 @@
 }
 
 :root[data-theme="slate"][data-mode="dark"] {
+  --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
+  --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   color-scheme: dark;
   --ink: #ececec;
   --paper: #2f2f2f;
