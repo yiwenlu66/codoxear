@@ -41,11 +41,16 @@ function createReviewMarginController(options = {}) {
     if (popoverElement) {
       popoverElement.remove();
       popoverElement = null;
+      setActive(null);
     }
   }
 
   function openPopover(item, anchorElement) {
+    const wasOpen = popoverElement?.dataset.id === item.id;
     closePopover();
+    if (wasOpen) return;
+    view.clearTimeout(activeTimer);
+    setActive(item.id);
     
     const pop = document.createElement("div");
     pop.className = "pcCard pcPop";
@@ -88,6 +93,7 @@ function createReviewMarginController(options = {}) {
 
   function setActive(id) {
     activeId = id || null;
+    paintReviewHighlights(view, "codoxear-comment", [...highlights].flatMap(([id, ranges]) => id === activeId ? [] : ranges));
     paintReviewHighlights(view, "codoxear-comment-active", highlights.get(activeId) || []);
     if (layer) {
       Array.from(layer.querySelectorAll(".pcCard, .pcMarker")).forEach((el) => {
@@ -194,7 +200,6 @@ function createReviewMarginController(options = {}) {
       if (first) placed.push(first);
       highlights.set(item.id, ranges);
     }
-    paintReviewHighlights(view, 'codoxear-comment', [...highlights.values()].flat());
     setActive(activeId);
 
     placed.sort((a, b) => a.y - b.y);
@@ -248,7 +253,8 @@ function createReviewMarginController(options = {}) {
         });
         
         const top = Math.max(y, prevY + 24);
-        marker.style.left = Math.round(bubbleRect.right - chatRect.left - 16) + "px";
+        // Keep the marker's painted face out of the passage's text column.
+        marker.style.left = Math.round(Math.min(bubbleRect.right - chatRect.left - 6, chat.clientWidth - 32)) + "px";
         marker.style.top = Math.round(top) + "px";
         layer.appendChild(marker);
         
@@ -304,7 +310,7 @@ function createReviewMarginController(options = {}) {
       unwatchViewer();
       closePopover();
       layer?.remove();
-      paintReviewHighlights(view, 'codoxear-comment', []);
+      highlights.clear();
       setActive(null);
     },
   });

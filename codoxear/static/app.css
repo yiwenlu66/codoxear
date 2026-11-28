@@ -4659,6 +4659,10 @@ select {
 .pcSpacer { flex: 1 1 auto; }
 
 /* CSS Custom Highlight API */
+::highlight(codoxear-comment-pending) {
+  background-color: var(--comment-highlight);
+  text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px;
+}
 ::highlight(codoxear-comment) { background-color: var(--comment-highlight); }
 ::highlight(codoxear-comment-active) { background-color: var(--comment-highlight-active); }
 
@@ -4699,6 +4703,7 @@ select {
 }
 .pcBoxFoot { display: flex; align-items: center; gap: var(--space-3); }
 .pcHint { color: var(--muted); font-size: var(--font-sm); }
+.pcBoxFoot button { flex: none; white-space: nowrap; }
 .pcBox button:not(.primary) {
   min-height: var(--ctl-chrome); padding: 0 var(--space-5);
   border: 1px solid var(--border); border-radius: var(--radius-control);
@@ -4776,14 +4781,14 @@ select {
 .pcPop .pcCardText { display: block; }
 .pcX, .pcLink {
   position: relative; display: inline-flex; align-items: center;
-  gap: var(--space-1); flex: none; padding: 2px var(--space-1);
+  gap: var(--space-1); flex: none; min-height: 24px; padding: 2px var(--space-1);
   border: 0; border-radius: var(--radius-control);
   background: transparent; color: var(--muted);
   font: var(--font-sm) var(--font-ui); cursor: pointer;
 }
 .pcX:hover, .pcLink:hover { background: var(--wash); color: var(--text); }
 .pcX::after, .pcLink::after {
-  content: ''; position: absolute; inset: -8px;
+  content: ''; position: absolute; inset: -10px -8px;
 }
 .pcCard .pcX { opacity: 0; }
 .pcCard:hover .pcX,
@@ -4792,7 +4797,7 @@ select {
 @media (hover: none) { .pcCard .pcX { opacity: 1; } }
 .pcMarker {
   position: absolute; box-sizing: border-box;
-  min-width: 22px; height: 22px; padding: 0 var(--space-1);
+  min-width: 22px; height: 22px; min-height: 0; padding: 0 var(--space-1);
   border: 2px solid var(--paper); border-radius: var(--radius-pill);
   background: var(--accent); color: var(--on-accent);
   box-shadow: var(--shadow-pop);
@@ -4801,10 +4806,7 @@ select {
   transition: transform 120ms, box-shadow 120ms;
 }
 .pcMarker::after { content: ""; position: absolute; inset: -11px; }
-.pcMarker.active {
-  transform: scale(1.15);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-}
+.pcMarker.active { transform: scale(1.15); }
 
 .toast.pcToast { pointer-events: auto; }
 .pcToastUndo {
@@ -4913,11 +4915,13 @@ select {
   position: absolute; box-sizing: border-box;
   border: 1px dashed var(--accent); border-radius: var(--radius-control);
 }
-.pcElementOutline.active { border-width: 2px; }
+.pcElementOutline.active { border-width: 2px; background: var(--comment-highlight); }
 .pcElementTag {
-  display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: var(--ink); color: var(--paper); padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-control); font: var(--font-xs) var(--font-mono);
+  position: absolute; bottom: 100%; left: -2px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--ink); color: var(--paper); padding-inline: var(--space-2);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  font: var(--font-xs)/16px var(--font-mono);
 }
 .fileViewerHeader .pcFileCount { width: auto; padding-inline: var(--space-2); gap: var(--space-1); }
 .pcMonacoHighlight { background: var(--comment-highlight); }
@@ -4926,18 +4930,19 @@ select {
 /* Monaco's text hit surface is a sibling of its ViewZone layer. Lift
    cards above that surface, but leave their transparent lane click-through. */
 .fileDiff .monaco-editor .view-zones:has(.pcMonacoZone) { z-index: 2; pointer-events: none; }
-.pcMonacoZone {
+.pcMonacoContent { padding-block: var(--space-1); }
+.pcMonacoCard {
   pointer-events: auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  max-width: min(75%, 540px);
+  width: min(90%, 520px);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-pop);
-  background: var(--panel);
+  background: var(--paper);
   color: var(--text);
   font: var(--font-md)/1.4 var(--font-ui);
 }
@@ -4961,7 +4966,7 @@ select {
 }
 .pcMonacoZone .pcQuote {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 0; white-space: normal;
   border-left: 2px solid var(--accent);
   padding-left: var(--space-3);
   color: var(--muted);
@@ -5002,17 +5007,12 @@ select {
   transition: opacity 120ms, background 120ms, color 120ms;
 }
 .pcMonacoZone:hover .pcLink,
-.pcMonacoZone:focus-within .pcLink {
+.pcMonacoZone:has(.pcLink:focus-visible) .pcLink {
   opacity: 1;
 }
 .pcMonacoZone .pcLink:hover {
   background: var(--wash);
   color: var(--text);
-}
-.pcMonacoZone .pcLink::after {
-  content: '';
-  position: absolute;
-  inset: -8px;
 }
 @media (hover: none) {
   .pcMonacoZone .pcLink {
@@ -5045,12 +5045,7 @@ select {
   -webkit-line-clamp: 3;
   overflow-wrap: anywhere;
 }
-.pcBox.pcSheet .pcInput {
-  font-size: 16px;
-}
-.pcBox.pcSheet button {
-  min-height: 44px;
-}
+.pcBox.pcSheet button { min-height: var(--ctl); }
 @media (pointer: fine) {
   .pcBox.pcSheet .pcHint {
     display: none;

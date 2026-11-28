@@ -117,12 +117,13 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     const projection = projectReviewText(textRoot);
     const anchor = captureReviewRange(projection, range, { trim: context.mode !== 'source' });
     if (!anchor) return null;
-    const rect = reviewRects(reviewRanges(projection, { start: anchor.startOffset, end: anchor.endOffset })).at(-1);
+    const ranges = reviewRanges(projection, { start: anchor.startOffset, end: anchor.endOffset });
+    const rect = reviewRects(ranges).at(-1);
     if (!rect) return null;
     Object.assign(anchor, paged ? { surface: 'pdf', page: Number(textRoot.parentElement.dataset.pageNumber) }
       : { surface: context.mode, ...(context.mode === 'source'
         ? sourceLines(projection.text, anchor.startOffset, anchor.endOffset) : locateReviewSource(surface.raw, anchor.exact)) });
-    return capture({ anchor, quote: anchor.exact, rect: translateRect(rect, frame), clearSelection: () => selection.removeAllRanges() });
+    return capture({ anchor, quote: anchor.exact, ranges, rect: translateRect(rect, frame), clearSelection: () => selection.removeAllRanges() });
   }
 
   function targetForPick(event, context) {
@@ -166,7 +167,8 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     const tokens = view.getComputedStyle(doc.documentElement);
     frameStyle.textContent = [
       ['codoxear-file-comment', '--comment-highlight'], ['codoxear-file-comment-active', '--comment-highlight-active'],
-    ].map(([name, token]) => `::highlight(${name}) { background-color: ${tokens.getPropertyValue(token)}; }`).join('\n');
+    ].map(([name, token]) => `::highlight(${name}) { background-color: ${tokens.getPropertyValue(token)}; }`).join('\n') +
+      `\n::highlight(codoxear-comment-pending) { background-color: ${tokens.getPropertyValue('--comment-highlight')}; text-decoration: underline ${tokens.getPropertyValue('--accent')} 2px; }`;
   }
 
   function disconnectFrame() {
@@ -229,9 +231,15 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     const card = doc.createElement('div');
     card.dataset.reviewId = item.id;
     card.className = 'pcCard pcPop pcFilePop';
-    const excerpt = doc.createElement('div');
-    excerpt.className = 'pcQuote3';
-    excerpt.textContent = item.quote;
+    const head = doc.createElement('div');
+    head.className = 'pcCardHead';
+    const num = doc.createElement('span');
+    num.className = 'pcNum';
+    num.textContent = String(item.order);
+    const excerpt = doc.createElement('span');
+    excerpt.className = 'pcQuote';
+    excerpt.textContent = item.quote.trim().replace(/\s+/g, ' ');
+    head.append(num, excerpt);
     const text = doc.createElement('div');
     text.className = 'pcCardText';
     text.textContent = item.comment;
@@ -245,12 +253,14 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
       control.onclick = () => { action(); closePopover(); };
       footer.append(control);
     }
-    card.append(excerpt, text, footer);
+    card.append(head, text, footer);
     popover = card;
     doc.body.append(card);
     const rect = button.getBoundingClientRect();
     card.style.left = `${Math.max(12, Math.min(view.innerWidth - card.offsetWidth - 12, rect.right - card.offsetWidth))}px`;
-    card.style.top = `${Math.max(12, Math.min(view.innerHeight - card.offsetHeight - 12, rect.bottom + 6))}px`;
+    const below = rect.bottom + 6;
+    card.style.top = `${below + card.offsetHeight <= view.innerHeight - 12
+      ? below : Math.max(12, rect.top - card.offsetHeight - 6)}px`;
     footer.firstElementChild.focus({ preventScroll: true });
   }
 

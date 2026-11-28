@@ -2,7 +2,21 @@ import { modelReviewAnchor, resolveModelReviewAnchor } from './app_review_file_a
 
 function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelection, refreshComments, canSelect, edit, remove }) {
   let decorations = [];
-  let zones = [];
+  const zones = new Map();
+  // Monaco writes a pixel height onto the zone itself; only its child has
+  // the natural card height, including wrapped text at the current width.
+  const observer = new doc.defaultView.ResizeObserver(entries => {
+    editor.changeViewZones(access => {
+      for (const { target } of entries) {
+        const zone = zones.get(target);
+        if (!zone) continue;
+        const height = Math.ceil(target.getBoundingClientRect().height);
+        if (!height || height === zone.spec.heightInPx) continue;
+        zone.spec.heightInPx = height;
+        access.layoutZone(zone.id);
+      }
+    });
+  });
   const listeners = [
     editor.onDidChangeCursorSelection(() => refreshSelection()),
     editor.onDidChangeModelContent(refreshComments),
@@ -61,8 +75,14 @@ function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelecti
     delLink.onclick = () => remove(item.id);
     foot.append(editLink, delLink);
     
-    node.append(head, text, foot);
-    return node;
+    const card = doc.createElement('div');
+    card.className = 'pcMonacoCard';
+    card.append(head, text, foot);
+    const content = doc.createElement('div');
+    content.className = 'pcMonacoContent';
+    content.append(card);
+    node.append(content);
+    return { node, content };
   }
 
   function update(items) {
@@ -82,25 +102,15 @@ function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelecti
       options: { glyphMarginClassName: 'pcMonacoGlyph', glyphMarginHoverMessage: { value: `Comment ${item.order}` }, description: 'review comment marker' },
     }))));
     editor.changeViewZones(access => {
-      for (const zone of zones) access.removeZone(zone);
-      zones = resolved.map(({ lastLine, item }) => {
-        const domNode = makeZone(item);
-        const measureId = access.addZone({
-          afterLineNumber: lastLine, heightInPx: 1, suppressMouseDown: false, domNode,
-        });
-        requestAnimationFrame(() => {
-          const measured = domNode.offsetHeight;
-          if (measured > 1) {
-            editor.changeViewZones(a => {
-              a.removeZone(measureId);
-              a.addZone({
-                afterLineNumber: lastLine, heightInPx: measured, suppressMouseDown: false, domNode,
-              });
-            });
-          }
-        });
-        return measureId;
-      });
+      observer.disconnect();
+      for (const { id } of zones.values()) access.removeZone(id);
+      zones.clear();
+      for (const { lastLine, item } of resolved) {
+        const { node, content } = makeZone(item);
+        const spec = { afterLineNumber: lastLine, heightInPx: 1, suppressMouseDown: false, domNode: node };
+        zones.set(content, { id: access.addZone(spec), spec });
+        observer.observe(content);
+      }
     });
   }
 
@@ -116,7 +126,8 @@ function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelecti
 
   return Object.freeze({ readSelection, update, jump, dispose() {
     for (const listener of listeners) listener.dispose();
-    if (decorations.length || zones.length) update([]);
+    if (decorations.length || zones.size) update([]);
+    observer.disconnect();
   } });
 }
 

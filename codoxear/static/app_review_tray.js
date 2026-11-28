@@ -1,4 +1,5 @@
 import { formatReviewComments, groupReviewComments, formatReviewLocation } from "./app_review_format.js";
+import { REVIEW_ICON } from "./app_review_selection.js";
 
 /**
  * Review comments: composer tray (Review chip + panel)
@@ -74,8 +75,10 @@ function createReviewTrayController(options = {}) {
     const chip = ensureChip();
     chip.style.display = "";
     chip.dataset.n = String(count);
-    chip.innerHTML = `<svg class="pcIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg><span>Review</span><b class="pcCount">${count}</b>`;
-    chip.classList.toggle("active", !!panelElement);
+    chip.innerHTML = `${REVIEW_ICON}<span>Review</span><b class="pcCount">${count}</b>`;
+    const expanded = panelTrigger === chip;
+    chip.classList.toggle("active", expanded);
+    chip.setAttribute("aria-expanded", String(expanded));
   }
 
   function closePanel() {
@@ -111,6 +114,7 @@ function createReviewTrayController(options = {}) {
     
     const head = document.createElement("div");
     head.className = "pcPanelHead";
+    head.innerHTML = REVIEW_ICON;
     
     const title = document.createElement("span");
     title.textContent = `Review · ${items.length} comment${items.length === 1 ? "" : "s"}`;
@@ -121,7 +125,7 @@ function createReviewTrayController(options = {}) {
     head.appendChild(spacer);
     
     const closeBtn = document.createElement("button");
-    closeBtn.className = "icon-btn";
+    closeBtn.className = "pcX";
     closeBtn.type = "button";
     closeBtn.title = "Close";
     closeBtn.setAttribute("aria-label", "Close");
@@ -189,18 +193,14 @@ function createReviewTrayController(options = {}) {
     panelElement = panel;
     panelTrigger = trigger;
     
-    // Position above composer
-    const composer = document.querySelector(".composer");
-    if (composer) {
-      const composerRect = composer.getBoundingClientRect();
-      const width = Math.min(440, view.innerWidth - 24);
-      panel.style.width = width + "px";
-      const anchor = trigger?.id === "fileReviewBtn" ? trigger.getBoundingClientRect() : null;
-      const left = Math.max(12, Math.min(view.innerWidth - width - 12, anchor ? anchor.right - width : composerRect.left));
-      const bottom = anchor ? Math.max(12, view.innerHeight - anchor.bottom - 8 - panel.offsetHeight) : view.innerHeight - composerRect.top + 8;
-      panel.style.left = left + "px";
-      panel.style.bottom = bottom + "px";
-    }
+    // Anchor the panel to the control that opened it, not the full composer.
+    const anchor = trigger.getBoundingClientRect();
+    const width = panel.offsetWidth;
+    const fromFile = trigger.id === "fileReviewBtn";
+    const left = Math.max(12, Math.min(view.innerWidth - width - 12, fromFile ? anchor.right - width : anchor.left));
+    const bottom = fromFile ? Math.max(12, view.innerHeight - anchor.bottom - 8 - panel.offsetHeight) : view.innerHeight - anchor.top + 10;
+    panel.style.left = left + "px";
+    panel.style.bottom = bottom + "px";
     
     updateChip();
     closeBtn.focus({ preventScroll: true });

@@ -1,4 +1,4 @@
-import { captureReviewRange, projectReviewText, reviewRanges, reviewRects } from "./app_review_anchor.js";
+import { captureReviewRange, paintReviewHighlights, projectReviewText, reviewRanges, reviewRects } from "./app_review_anchor.js";
 
 function captureTranscriptReview(root, selection) {
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
@@ -35,7 +35,7 @@ function createTranscriptReviewCapture({ chatInner, documentTarget, sessionState
     return {
       sessionId, source: 'transcript', kind: 'message',
       anchor: { passages: captured.passages }, quote: captured.quote,
-      rect, clearSelection: () => selection.removeAllRanges(),
+      rect, ranges: captured.ranges, clearSelection: () => selection.removeAllRanges(),
     };
   };
 }
@@ -54,8 +54,9 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
 
   function closeBox({ restoreFocus = true } = {}) {
     if (!box) return false;
-    const { node, focusReturn } = box;
+    const { node, focusReturn, highlightView } = box;
     box = null;
+    paintReviewHighlights(highlightView, 'codoxear-comment-pending', []);
     node.remove();
     if (restoreFocus && focusReturn?.isConnected) focusReturn.focus({ preventScroll: true });
     return true;
@@ -95,7 +96,8 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
     footer.className = 'pcBoxFoot';
     const hint = doc.createElement('span');
     hint.className = 'pcHint';
-    hint.textContent = sheet ? '' : 'Ctrl/⌘+Enter save · Esc cancel';
+    const saveKey = /Mac/.test(view.navigator.platform) ? '⌘↵' : 'Ctrl+↵';
+    hint.textContent = sheet ? '' : `${saveKey} save · Esc cancel`;
     const spacer = doc.createElement('span');
     spacer.className = 'pcSpacer';
     const cancel = doc.createElement('button');
@@ -128,7 +130,12 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
     // selects its rendered text. Restoring that input would reopen the
     // dropdown on top of the saved annotation.
     const active = doc.activeElement;
-    box = { node, sheet, focusReturn: active?.id === 'filePickerInput' ? null : active };
+    const highlightView = selection.ranges?.[0]?.startContainer.ownerDocument?.defaultView;
+    if (highlightView?.CSS?.highlights && typeof highlightView.Highlight === 'function') {
+      paintReviewHighlights(highlightView, 'codoxear-comment-pending', selection.ranges);
+      selection.clearSelection?.();
+    }
+    box = { node, sheet, highlightView, focusReturn: active?.id === 'filePickerInput' ? null : active };
     doc.body.append(node);
     if (sheet) sheetGeometry();
     else {
