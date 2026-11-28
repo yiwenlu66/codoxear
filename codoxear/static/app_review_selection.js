@@ -124,7 +124,11 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
     });
     footer.append(hint, spacer, cancel, save);
     node.append(quote, textarea, footer);
-    box = { node, sheet, focusReturn: doc.activeElement };
+    // Picking a file leaves the picker input focused even when the user
+    // selects its rendered text. Restoring that input would reopen the
+    // dropdown on top of the saved annotation.
+    const active = doc.activeElement;
+    box = { node, sheet, focusReturn: active?.id === 'filePickerInput' ? null : active };
     doc.body.append(node);
     if (sheet) sheetGeometry();
     else {
