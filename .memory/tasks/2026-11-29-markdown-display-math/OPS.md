@@ -34,3 +34,15 @@
    hand: each was the old code mangling `\[`/`\(` inside a fence or code span).
 10. Deployed: `scripts/deploy.sh 0a249c17` → snapshot rebuilt bundle, pipx
     reinstall, server restart, smoke test passed.
+11. Placeholder guard: `MATH_BODY_RE = /[^\s\p{P}\p{S}]/u` now gates both `$$`
+    display forms, because the user's own sentence `($$ ... $$)` typeset as a
+    centered ellipsis. Corpus delta vs `0a249c17` (5000 messages): 13 documents
+    change, all dropping exactly two distinct bodies — `...` and `"):  #`. No
+    equation lost.
+12. Docker acceptance re-run at `62539483`: PASS, artifacts
+    `/tmp/codoxear-math-render-results.cj8l7vsc`; the fixture now carries the
+    delimiters-as-prose sentence and asserts it stays literal (visible `$$`
+    count 4: fence 2 + mention 2) while both equations still typeset.
+13. Full suite at `62539483`: 3065 passed, the same 2 pre-existing failures
+    (`test_hint_mode_coverage` draftUndoBtn, `test_pi_prompt_receipt`).
+14. Deployed `62539483` (snapshot rebuild + pipx + server restart + smoke test).

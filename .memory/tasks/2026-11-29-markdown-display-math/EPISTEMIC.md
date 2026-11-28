@@ -32,7 +32,9 @@ One rule: code is never math.
 (OPS 5): every diff is either the intended fix (`katex-display` appearing where
 there was none, `\[`/`\(` no longer mangling code) or a reshuffle of the same
 pre-existing `$`-flanking false positives (Python regex literals in prose,
-3 errors → 5 in one pathological document). No case loses a legitimate equation.
+3 errors → 5 in one pathological document). The punctuation-only-body guard
+additionally drops exactly two bodies corpus-wide, `...` and `"):  #` (OPS 11).
+No case loses a legitimate equation.
 
 ## Verification
 
