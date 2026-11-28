@@ -1,295 +1,206 @@
-/**
- * Review comments: transcript selection UI
- *
- * Handles text selection within assistant message bubbles, displays the
- * "Comment" chip, and opens the comment box. Anchors are text offsets with
- * prefix/suffix context for re-resolution after transcript updates.
- */
+import { captureReviewRange, projectReviewText, reviewRanges, reviewRects } from "./app_review_anchor.js";
 
-function createTranscriptSelectionAdapter(options = {}) {
-  if (!options || typeof options !== "object") throw new TypeError("selection adapter options required");
-  
-  const document = options.document || window.document;
-  const store = options.store;
-  const sessionState = options.sessionState;
-  const isCoarse = options.isCoarse || (() => false);
-  
-  if (!store || typeof store.add !== "function") throw new TypeError("store required");
-  if (!sessionState || typeof sessionState.get !== "function") throw new TypeError("sessionState required");
-
-  let chipElement = null;
-  let boxElement = null;
-  let boxCleanup = null;
-  let selectionTimer = 0;
-
-  // Extract selection within assistant .md bubbles only
-  function readSelection() {
-    const sel = document.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-    
-    const range = sel.getRangeAt(0);
-    const container = range.commonAncestorContainer;
-    const element = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
-    if (!element || !element.closest) return null;
-
-    const msgRow = element.closest('.msg-row[data-role="assistant"]');
-    if (!msgRow) return null;
-    
-    const mdBubble = msgRow.querySelector('.md');
-    if (!mdBubble || !mdBubble.contains(range.commonAncestorContainer)) return null;
-
-    const quote = sel.toString().trim();
-    if (!quote) return null;
-
-    // Compute text offsets within the .md bubble
-    const walker = document.createTreeWalker(mdBubble, NodeFilter.SHOW_TEXT);
-    let offset = 0;
-    let startOffset = -1;
-    let node;
-    
-    while ((node = walker.nextNode())) {
-      if (node === range.startContainer || node.contains(range.startContainer)) {
-        startOffset = offset + range.startOffset;
-      }
-      if (startOffset >= 0 && (node === range.endContainer || node.contains(range.endContainer))) {
-        const endOffset = offset + range.endOffset;
-        
-        // Extract prefix/suffix for re-anchoring
-        const fullText = mdBubble.textContent || "";
-        const prefix = fullText.slice(Math.max(0, startOffset - 32), startOffset);
-        const suffix = fullText.slice(endOffset, Math.min(fullText.length, endOffset + 32));
-        
-        const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0);
-        if (!rects.length) return null;
-        
-        return {
-          quote,
-          messageId: msgRow.dataset.messageId || "",
-          historyCursor: msgRow.dataset.historyCursor || "",
-          startOffset,
-          endOffset,
-          prefix,
-          suffix,
-          lastRect: rects[rects.length - 1],
-          range: range.cloneRange(),
-        };
-      }
-      offset += node.nodeValue.length;
-    }
-    
-    return null;
+function captureTranscriptReview(root, selection) {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  const passages = [];
+  const ranges = [];
+  for (const row of root.querySelectorAll('.msg-row[data-role="assistant"][data-message-id]')) {
+    const body = row.querySelector('.md');
+    if (!body || !range.intersectsNode(body)) continue;
+    const projection = projectReviewText(body);
+    const anchor = captureReviewRange(projection, range);
+    if (!anchor) continue;
+    passages.push({
+      ...anchor,
+      messageId: row.dataset.messageId,
+      historyCursor: row.dataset.historyCursor || '',
+      timestamp: row.dataset.ts ? Number(row.dataset.ts) : null,
+    });
+    ranges.push(...reviewRanges(projection, { start: anchor.startOffset, end: anchor.endOffset }));
   }
+  if (!passages.length) return null;
+  return { passages, ranges, quote: passages.map(passage => passage.exact).join('\n\n') };
+}
+
+function createTranscriptReviewCapture({ chatInner, documentTarget, sessionState }) {
+  return function readTranscriptSelection() {
+    const sessionId = sessionState.get('selected');
+    if (!sessionId) return null;
+    const selection = documentTarget.getSelection();
+    const captured = captureTranscriptReview(chatInner, selection);
+    if (!captured) return null;
+    const rect = reviewRects(captured.ranges).at(-1);
+    if (!rect) return null;
+    return {
+      sessionId, source: 'transcript', kind: 'message',
+      anchor: { passages: captured.passages }, quote: captured.quote,
+      rect, clearSelection: () => selection.removeAllRanges(),
+    };
+  };
+}
+
+const REVIEW_ICON = '<svg class="pcIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg>';
+
+function createReviewSelectionController({ documentTarget: doc, windowTarget: view, addAppEvent, store, sessionState, readSelection, shortcutBlocked, selectionBlocked, hintActive, isSheet, viewportSnapshot, subscribeViewport }) {
+  let chip = null;
+  let box = null;
+  let timer = null;
 
   function hideChip() {
-    if (chipElement) {
-      chipElement.remove();
-      chipElement = null;
+    chip?.remove();
+    chip = null;
+  }
+
+  function closeBox({ restoreFocus = true } = {}) {
+    if (!box) return false;
+    const { node, focusReturn } = box;
+    box = null;
+    node.remove();
+    if (restoreFocus && focusReturn?.isConnected) focusReturn.focus({ preventScroll: true });
+    return true;
+  }
+
+  function sheetGeometry() {
+    if (!box?.sheet) return;
+    const { bottomInset, height } = viewportSnapshot();
+    box.node.style.bottom = `${bottomInset}px`;
+    box.node.style.setProperty('--pc-sheet-height', `${height}px`);
+  }
+
+  function openBox(selection, editing = null) {
+    hideChip();
+    closeBox({ restoreFocus: false });
+    const node = doc.createElement('div');
+    const sheet = isSheet();
+    node.className = `pcBox${sheet ? ' pcSheet' : ''}`;
+    node.setAttribute('role', 'dialog');
+    node.setAttribute('aria-label', editing ? 'Edit comment' : 'Add comment');
+    if (sheet) {
+      const grab = doc.createElement('div');
+      grab.className = 'pcGrab';
+      grab.setAttribute('aria-hidden', 'true');
+      node.append(grab);
     }
+    const quote = doc.createElement('div');
+    quote.className = 'pcQuote3';
+    quote.textContent = selection.quote;
+    const textarea = doc.createElement('textarea');
+    textarea.className = 'pcInput';
+    textarea.rows = 3;
+    textarea.placeholder = 'Comment or question';
+    textarea.setAttribute('aria-label', 'Comment');
+    textarea.value = editing?.comment || '';
+    const footer = doc.createElement('div');
+    footer.className = 'pcBoxFoot';
+    const hint = doc.createElement('span');
+    hint.className = 'pcHint';
+    hint.textContent = sheet ? '' : 'Ctrl/⌘+Enter save · Esc cancel';
+    const spacer = doc.createElement('span');
+    spacer.className = 'pcSpacer';
+    const cancel = doc.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => closeBox();
+    const save = doc.createElement('button');
+    save.type = 'button';
+    save.className = 'primary';
+    save.textContent = 'Save draft';
+    function submit() {
+      const { sessionId, source, kind, path, displayPath, anchor, location } = selection;
+      const comment = textarea.value.trim();
+      closeBox();
+      if (sessionState.get('selected') !== sessionId) return;
+      selection.clearSelection?.();
+      if (editing) store.update(editing.id, { comment });
+      else store.add({ sessionId, source, kind, path, displayPath, anchor, quote: selection.quote, location, comment });
+    }
+    save.onclick = submit;
+    textarea.addEventListener('keydown', event => {
+      if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        submit();
+      }
+    });
+    footer.append(hint, spacer, cancel, save);
+    node.append(quote, textarea, footer);
+    box = { node, sheet, focusReturn: doc.activeElement };
+    doc.body.append(node);
+    if (sheet) sheetGeometry();
+    else {
+      const { rect } = selection;
+      const width = Math.min(360, view.innerWidth - 24);
+      node.style.width = `${width}px`;
+      node.style.left = `${Math.max(12, Math.min(view.innerWidth - width - 12, rect.left))}px`;
+      const maxTop = view.innerHeight - node.offsetHeight - 12;
+      node.style.top = `${Math.max(12, rect.bottom + 8 <= maxTop ? rect.bottom + 8 : Math.min(maxTop, rect.top - 8 - node.offsetHeight))}px`;
+    }
+    textarea.focus({ preventScroll: true });
   }
 
   function showChip(selection) {
     hideChip();
-    
-    const chip = document.createElement("button");
-    chip.className = "pcChip";
-    chip.type = "button";
-    chip.innerHTML = `<svg class="pcIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg><span>Comment</span>`;
-    
-    chip.addEventListener("click", () => {
-      hideChip();
-      openBox(selection);
-    });
-    
-    document.body.appendChild(chip);
-    chipElement = chip;
-    
-    const rect = selection.lastRect;
-    const width = chip.offsetWidth;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width / 2));
-    const top = Math.min(rect.bottom + 6, window.innerHeight - 40);
-    
-    chip.style.left = left + "px";
-    chip.style.top = top + "px";
+    if (!selection || box || selectionBlocked()) return;
+    const node = doc.createElement('button');
+    node.className = 'pcChip';
+    node.type = 'button';
+    node.innerHTML = `${REVIEW_ICON}<span>Comment</span>`;
+    node.onpointerdown = (event) => event.preventDefault();
+    node.onclick = () => openBox(selection);
+    chip = node;
+    doc.body.append(node);
+    const { rect } = selection;
+    const width = node.offsetWidth;
+    const maxTop = view.innerHeight - node.offsetHeight - 8;
+    const below = rect.bottom + 6;
+    node.style.left = `${Math.max(8, Math.min(view.innerWidth - width - 8, rect.right - width / 2))}px`;
+    node.style.top = `${Math.max(8, below <= maxTop ? below : rect.top - node.offsetHeight - 6)}px`;
   }
 
-  function closeBox() {
-    if (boxElement) {
-      boxElement.remove();
-      boxElement = null;
-    }
-    if (boxCleanup) {
-      boxCleanup();
-      boxCleanup = null;
-    }
+  function refreshSelection(delay = 0) {
+    view.clearTimeout(timer);
+    timer = view.setTimeout(() => showChip(readSelection()), delay);
   }
 
-  function openBox(selection) {
-    closeBox();
-    
-    const isSheet = isCoarse() || window.innerWidth <= 600;
-    const box = document.createElement("div");
-    box.className = "pcBox" + (isSheet ? " pcSheet" : "");
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-label", "Add comment");
-    
-    if (isSheet) {
-      const grab = document.createElement("div");
-      grab.className = "pcGrab";
-      grab.setAttribute("aria-hidden", "true");
-      box.appendChild(grab);
-    }
-    
-    const quoteDiv = document.createElement("div");
-    quoteDiv.className = "pcQuote3";
-    quoteDiv.textContent = selection.quote;
-    box.appendChild(quoteDiv);
-    
-    const textarea = document.createElement("textarea");
-    textarea.className = "pcInput";
-    textarea.rows = "3";
-    textarea.placeholder = "Comment or question";
-    textarea.setAttribute("aria-label", "Comment");
-    box.appendChild(textarea);
-    
-    const foot = document.createElement("div");
-    foot.className = "pcBoxFoot";
-    
-    const hint = document.createElement("span");
-    hint.className = "pcHint";
-    hint.textContent = "⌘↵ save · Esc cancel";
-    foot.appendChild(hint);
-    
-    const spacer = document.createElement("span");
-    spacer.className = "pcSpacer";
-    foot.appendChild(spacer);
-    
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.textContent = "Cancel";
-    cancelBtn.addEventListener("click", closeBox);
-    foot.appendChild(cancelBtn);
-    
-    const saveBtn = document.createElement("button");
-    saveBtn.className = "primary";
-    saveBtn.type = "button";
-    saveBtn.textContent = "Save draft";
-    foot.appendChild(saveBtn);
-    
-    box.appendChild(foot);
-    document.body.appendChild(box);
-    boxElement = box;
-    
-    if (!isSheet) {
-      const width = Math.min(360, window.innerWidth - 24);
-      box.style.width = width + "px";
-      const height = box.offsetHeight;
-      const rect = selection.lastRect;
-      const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
-      const top = rect.bottom + 8 + height > window.innerHeight - 12
-        ? Math.max(12, rect.top - 8 - height)
-        : rect.bottom + 8;
-      box.style.left = left + "px";
-      box.style.top = top + "px";
-    }
-    
-    const save = () => {
-      const comment = textarea.value.trim();
-      if (!comment) {
-        textarea.focus();
-        return;
-      }
-      
-      const sessionId = sessionState.get("selected");
-      if (!sessionId) {
-        closeBox();
-        return;
-      }
-      
-      store.add({
-        sessionId,
-        source: "transcript",
-        kind: "message",
-        anchor: {
-          messageId: selection.messageId,
-          historyCursor: selection.historyCursor,
-          startOffset: selection.startOffset,
-          endOffset: selection.endOffset,
-          prefix: selection.prefix,
-          suffix: selection.suffix,
-        },
-        quote: selection.quote,
-        comment,
-      });
-      
-      closeBox();
-      document.getSelection().removeAllRanges();
-    };
-    
-    saveBtn.addEventListener("click", save);
-    
-    textarea.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        save();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        closeBox();
-      }
-    });
-    
-    textarea.focus({ preventScroll: true });
+  function reset() {
+    view.clearTimeout(timer);
+    hideChip();
+    closeBox({ restoreFocus: false });
   }
 
-  function evalSelection() {
+  addAppEvent(doc, 'pointerup', event => {
+    if (!isSheet() && !event.target.closest?.('.pcBox, .pcChip')) refreshSelection();
+  }, true);
+  addAppEvent(doc, 'pointerdown', event => {
+    if (!event.target.closest?.('.pcChip')) hideChip();
+  }, true);
+  addAppEvent(doc, 'selectionchange', () => { if (isSheet()) refreshSelection(250); });
+  addAppEvent(view, 'scroll', hideChip, true);
+  const unwatchViewport = subscribeViewport(sheetGeometry);
+  const unwatchSession = sessionState.subscribe('selected', reset);
+
+  function handleKey(event) {
+    if (event.defaultPrevented || event.isComposing || hintActive()) return false;
+    if (event.key === 'Escape') return closeBox();
+    if (event.key.toLowerCase() !== 'm' || !event.altKey || !(event.ctrlKey || event.metaKey) || event.shiftKey || shortcutBlocked(event.target)) return false;
     const selection = readSelection();
-    if (!selection) {
-      hideChip();
-      return;
-    }
-    showChip(selection);
+    if (!selection) return false;
+    openBox(selection);
+    return true;
   }
-
-  function bindEvents() {
-    // Desktop: mouseup outside Monaco
-    document.addEventListener("mouseup", (e) => {
-      if (e.target.closest && e.target.closest(".pcBox, .pcChip, .monaco-editor")) return;
-      setTimeout(() => evalSelection(), 0);
-    }, true);
-    
-    // Hide chip on mousedown outside it
-    document.addEventListener("mousedown", (e) => {
-      if (!(e.target.closest && e.target.closest(".pcChip"))) hideChip();
-    }, true);
-    
-    // Touch: selectionchange with debounce
-    document.addEventListener("selectionchange", () => {
-      if (!isCoarse()) return;
-      clearTimeout(selectionTimer);
-      selectionTimer = setTimeout(() => evalSelection(), 350);
-    });
-    
-    // Hide on scroll
-    window.addEventListener("scroll", hideChip, true);
-    
-    // Global Esc/Enter handlers for the box
-    window.addEventListener("keydown", (e) => {
-      if (!boxElement) return;
-      if (e.key === "Escape" && boxElement.contains(e.target)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        closeBox();
-      }
-    }, true);
-  }
-
-  bindEvents();
 
   return Object.freeze({
-    dispose: () => {
-      hideChip();
-      closeBox();
+    open: openBox,
+    edit: (item, rect) => openBox({ ...item, rect }, item),
+    refreshSelection,
+    handleKey,
+    reset,
+    dispose() {
+      reset();
+      unwatchSession();
+      unwatchViewport();
     },
   });
 }
 
-export { createTranscriptSelectionAdapter };
+export { captureTranscriptReview, createTranscriptReviewCapture, createReviewSelectionController, REVIEW_ICON };

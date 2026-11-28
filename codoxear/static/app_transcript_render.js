@@ -579,6 +579,7 @@ const transcriptDomRuntime = CodoxearTranscript.createTranscriptDomRuntime(wirin
   scrollRuntime: transcriptScrollRuntime,
   defaultWindowRows: CHAT_DOM_WINDOW,
   afterDecorate: () => {
+    options.onTranscriptCommit?.();
     updateChatNavButtons();
     syncMessageCopyTabStops();
     if (chatSearchController.isOpen()) chatSearchController.refreshLoaded({ jump: false, preserveCurrent: true });

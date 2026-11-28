@@ -1,3 +1,5 @@
+import { paintReviewHighlights, projectReviewText, resolveQuoteAnchor, reviewRanges, reviewRects } from "./app_review_anchor.js";
+
 /**
  * Review comments: margin rendering for transcript
  *
@@ -12,8 +14,7 @@ function createReviewMarginController(options = {}) {
   const chatInner = options.chatInner;
   const store = options.store;
   const sessionState = options.sessionState;
-  const isFileViewerOpen = options.isFileViewerOpen || (() => false);
-  const requestAnimationFrame = options.requestAnimationFrame || window.requestAnimationFrame.bind(window);
+  const { isFileViewerOpen, requestAnimationFrame, documentTarget: document, windowTarget: view, addAppEvent } = options;
   
   if (!chat || !chatInner) throw new TypeError("chat/chatInner required");
   if (!store || typeof store.get !== "function") throw new TypeError("store required");
@@ -21,8 +22,8 @@ function createReviewMarginController(options = {}) {
 
   let layer = null;
   let activeId = null;
-  let hoverCardId = null;
-  let hoverPassageId = null;
+  let activeTimer = null;
+  let highlights = new Map();
   let popoverElement = null;
   let rafHandle = 0;
 
@@ -76,8 +77,8 @@ function createReviewMarginController(options = {}) {
     const rect = anchorElement.getBoundingClientRect();
     const width = pop.offsetWidth;
     const height = pop.offsetHeight;
-    const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width));
-    const top = rect.bottom + 8 + height > window.innerHeight - 12
+    const left = Math.max(12, Math.min(view.innerWidth - width - 12, rect.right - width));
+    const top = rect.bottom + 8 + height > view.innerHeight - 12
       ? Math.max(12, rect.top - 8 - height)
       : rect.bottom + 8;
     
@@ -87,6 +88,7 @@ function createReviewMarginController(options = {}) {
 
   function setActive(id) {
     activeId = id || null;
+    paintReviewHighlights(view, "codoxear-comment-active", highlights.get(activeId) || []);
     if (layer) {
       Array.from(layer.querySelectorAll(".pcCard, .pcMarker")).forEach((el) => {
         el.classList.toggle("active", el.dataset.id === activeId);
@@ -134,13 +136,11 @@ function createReviewMarginController(options = {}) {
     card.appendChild(text);
     
     card.addEventListener("mouseenter", () => {
-      hoverCardId = item.id;
       setActive(item.id);
     });
     
     card.addEventListener("mouseleave", () => {
-      hoverCardId = null;
-      setActive(hoverPassageId || null);
+      setActive(null);
     });
     
     return card;
@@ -148,14 +148,13 @@ function createReviewMarginController(options = {}) {
 
   function render() {
     const sessionId = sessionState.get("selected");
-    if (!sessionId || isFileViewerOpen()) {
-      if (layer) layer.style.display = "none";
-      return;
-    }
-    
-    const items = store.get(sessionId).filter(it => it.source === "transcript");
+    const items = !sessionId || isFileViewerOpen() ? [] : store.get(sessionId).filter(it => it.source === "transcript");
+    highlights = new Map();
     if (!items.length) {
       if (layer) layer.style.display = "none";
+      closePopover();
+      paintReviewHighlights(view, "codoxear-comment", []);
+      setActive(null);
       return;
     }
     
@@ -165,68 +164,46 @@ function createReviewMarginController(options = {}) {
     // Compute gutter geometry
     const chatRect = chat.getBoundingClientRect();
     const bubbles = Array.from(chatInner.querySelectorAll(".msg-row.assistant .msg"));
-    const maxBubbleRight = bubbles.length
-      ? Math.max(...bubbles.map(b => b.getBoundingClientRect().right))
-      : chatRect.left;
+    const maxBubbleRight = bubbles.reduce((right, bubble) => Math.max(right, bubble.getBoundingClientRect().right), chatRect.left);
     
     const gutterX = Math.round(maxBubbleRight + 44 - chatRect.left);
     const gutterW = Math.min(236, chat.clientWidth - 52 - gutterX);
     const mode = gutterW >= 150 ? "gutter" : "marker";
     
-    // Find anchored items
+    const rows = new Map(Array.from(chatInner.querySelectorAll('.msg-row[data-role="assistant"][data-message-id]'), row => [row.dataset.messageId, row]));
+    const projections = new Map();
     const placed = [];
     for (const item of items) {
-      const row = chatInner.querySelector(`.msg-row[data-message-id="${item.anchor.messageId}"]`);
-      if (!row) continue;
-      
-      const mdBubble = row.querySelector(".md");
-      if (!mdBubble) continue;
-      
-      // Re-resolve range from anchor
-      const fullText = mdBubble.textContent || "";
-      const start = item.anchor.startOffset || 0;
-      const end = item.anchor.endOffset || start;
-      
-      if (start >= fullText.length) continue;
-      
-      const range = document.createRange();
-      const walker = document.createTreeWalker(mdBubble, NodeFilter.SHOW_TEXT);
-      let offset = 0;
-      let node;
-      let startSet = false;
-      
-      while ((node = walker.nextNode())) {
-        const len = node.nodeValue.length;
-        if (!startSet && start <= offset + len) {
-          range.setStart(node, Math.min(start - offset, len));
-          startSet = true;
-        }
-        if (startSet && end <= offset + len) {
-          range.setEnd(node, Math.min(end - offset, len));
-          break;
-        }
-        offset += len;
+      const ranges = [];
+      let first = null;
+      for (const passage of item.anchor.passages || [{ ...item.anchor, exact: item.quote }]) {
+        const row = rows.get(passage.messageId);
+        const body = row?.querySelector('.md');
+        if (!body) continue;
+        if (!projections.has(body)) projections.set(body, projectReviewText(body));
+        const projection = projections.get(body);
+        const matched = reviewRanges(projection, resolveQuoteAnchor(projection.text, passage));
+        ranges.push(...matched);
+        if (first) continue;
+        const rect = reviewRects(matched).at(0);
+        if (!rect) continue;
+        const rowRect = row.getBoundingClientRect();
+        first = { item, row, y: rect.top - chatRect.top + chat.scrollTop,
+          rowTop: rowRect.top - chatRect.top + chat.scrollTop, rowBottom: rowRect.bottom - chatRect.top + chat.scrollTop };
       }
-      
-      const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0);
-      if (!rects.length) continue;
-      
-      const rowRect = row.getBoundingClientRect();
-      placed.push({
-        item,
-        row,
-        y: rects[0].top - chatRect.top + chat.scrollTop,
-        rowTop: rowRect.top - chatRect.top + chat.scrollTop,
-        rowBottom: rowRect.bottom - chatRect.top + chat.scrollTop,
-      });
+      if (first) placed.push(first);
+      highlights.set(item.id, ranges);
     }
-    
+    paintReviewHighlights(view, 'codoxear-comment', [...highlights.values()].flat());
+    setActive(activeId);
+
     placed.sort((a, b) => a.y - b.y);
     
-    const sig = [mode, gutterX, gutterW, chatInner.offsetHeight, ...placed.map(p => `${p.item.id}:${p.item.order}:${p.item.comment}`)].join("|");
+    const sig = [mode, gutterX, gutterW, chatInner.offsetHeight, ...placed.map(p => `${p.item.id}:${p.item.order}:${p.item.comment}:${p.y}:${p.rowBottom}`)].join("|");
     if (layer.dataset.sig === sig) return;
     layer.dataset.sig = sig;
     
+    closePopover();
     layer.textContent = "";
     
     if (mode === "gutter") {
@@ -281,32 +258,43 @@ function createReviewMarginController(options = {}) {
   }
 
   function scheduleRender() {
-    cancelAnimationFrame(rafHandle);
-    rafHandle = requestAnimationFrame(render);
+    if (rafHandle) return;
+    rafHandle = requestAnimationFrame(() => {
+      rafHandle = 0;
+      render();
+    });
   }
 
-  // Hover on highlighted passage activates its card
-  chat.addEventListener("mousemove", (e) => {
-    const sessionId = sessionState.get("selected");
-    if (!sessionId || hoverCardId) return;
-    
-    // Check if pointer is over a highlighted range (would need CSS.highlights integration)
-    // For now, simplified: no passage hover tracking
-  });
+  function flash(id) {
+    view.clearTimeout(activeTimer);
+    setActive(id);
+    activeTimer = view.setTimeout(() => setActive(null), 1800);
+  }
 
-  document.addEventListener("pointerdown", (e) => {
-    if (popoverElement && !(e.target.closest && e.target.closest(".pcPop, .pcMarker"))) {
-      closePopover();
-    }
+  addAppEvent(document, 'pointerdown', (event) => {
+    if (!event.target.closest?.('.pcPop, .pcMarker')) closePopover();
   }, true);
+  addAppEvent(chat, 'scroll', closePopover, { passive: true });
+  const observer = view.ResizeObserver ? new view.ResizeObserver(scheduleRender) : null;
+  observer?.observe(chat);
+  observer?.observe(chatInner);
+  const unwatchStore = store.subscribe(scheduleRender);
+  const unwatchSession = sessionState.subscribe('selected', scheduleRender);
+  scheduleRender();
 
   return Object.freeze({
     render: scheduleRender,
-    setActive,
-    dispose: () => {
-      cancelAnimationFrame(rafHandle);
+    flash,
+    dispose() {
+      view.cancelAnimationFrame(rafHandle);
+      view.clearTimeout(activeTimer);
+      observer?.disconnect();
+      unwatchStore();
+      unwatchSession();
       closePopover();
-      if (layer) layer.remove();
+      layer?.remove();
+      paintReviewHighlights(view, 'codoxear-comment', []);
+      setActive(null);
     },
   });
 }

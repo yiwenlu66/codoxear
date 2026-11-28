@@ -4684,7 +4684,8 @@ select {
 }
 .pcBox.pcSheet {
   left: 0; right: 0; bottom: 0; top: auto; width: auto;
-  max-height: 70vh; border-width: 1px 0 0;
+  max-height: min(70vh, calc(var(--pc-sheet-height, 100vh) - var(--space-3)));
+  overflow-y: auto; border-width: 1px 0 0;
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom));
 }
@@ -4692,8 +4693,9 @@ select {
   align-self: center; width: 36px; height: 4px;
   border-radius: var(--radius-pill); background: var(--border);
 }
+.pcSheet { --font-lg: var(--font-xl); }
 @media (pointer: coarse) {
-  .pcInput { font-size: var(--font-xl); }
+  .pcChip::after { content: ""; position: absolute; inset: -7px 0; }
   .pcBox button:not(.primary),
   .pcBox button.primary { min-height: var(--ctl); }
 }
@@ -4758,7 +4760,7 @@ select {
 .pcCard .pcX { opacity: 0; }
 .pcCard:hover .pcX,
 .pcCard.active .pcX,
-.pcCard:focus-within .pcX { opacity: 1; }
+.pcCard:has(.pcX:focus-visible) .pcX { opacity: 1; }
 @media (hover: none) { .pcCard .pcX { opacity: 1; } }
 .pcMarker {
   position: absolute; box-sizing: border-box;

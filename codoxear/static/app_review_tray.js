@@ -1,3 +1,5 @@
+import { formatReviewComments, groupReviewComments } from "./app_review_format.js";
+
 /**
  * Review comments: composer tray (Review chip + panel)
  *
@@ -16,8 +18,7 @@ function createReviewTrayController(options = {}) {
   const focusComposer = options.focusComposer;
   const setToast = options.setToast;
   const confirmAction = options.confirmAction;
-  const marginController = options.marginController;
-  const formatReviewComments = options.formatReviewComments;
+  const { jumpToItem, documentTarget: document, windowTarget: view, addAppEvent } = options;
   
   if (!composerCtlStack) throw new TypeError("composerCtlStack required");
   if (!store || typeof store.get !== "function") throw new TypeError("store required");
@@ -131,33 +132,14 @@ function createReviewTrayController(options = {}) {
     const body = document.createElement("div");
     body.className = "pcPanelBody";
     
-    const transcript = items.filter(it => it.source === "transcript");
-    if (transcript.length) {
+    for (const group of groupReviewComments(items)) {
       const section = document.createElement("div");
-      section.className = "pcSection";
-      section.textContent = "Previous responses";
+      section.className = group.path ? "pcSection pcPath" : "pcSection";
+      section.textContent = group.path || "Previous responses";
       body.appendChild(section);
-      
-      for (const item of transcript) {
-        body.appendChild(createItemElement(item, sessionId));
-      }
+      for (const item of group.items) body.appendChild(createItemElement(item));
     }
-    
-    const files = items.filter(it => it.source === "file");
-    const paths = [...new Set(files.map(it => it.path))].filter(Boolean);
-    
-    for (const path of paths) {
-      const section = document.createElement("div");
-      section.className = "pcSection pcPath";
-      section.textContent = path;
-      body.appendChild(section);
-      
-      const fileItems = files.filter(it => it.path === path);
-      for (const item of fileItems) {
-        body.appendChild(createItemElement(item, sessionId));
-      }
-    }
-    
+
     panel.appendChild(body);
     
     const foot = document.createElement("div");
@@ -208,11 +190,11 @@ function createReviewTrayController(options = {}) {
     const composer = document.querySelector(".composer");
     if (composer) {
       const composerRect = composer.getBoundingClientRect();
-      const width = Math.min(440, window.innerWidth - 24);
+      const width = Math.min(440, view.innerWidth - 24);
       panel.style.width = width + "px";
       const height = panel.offsetHeight;
-      const left = Math.max(12, Math.min(window.innerWidth - width - 12, composerRect.left));
-      const bottom = window.innerHeight - composerRect.top + 8;
+      const left = Math.max(12, Math.min(view.innerWidth - width - 12, composerRect.left));
+      const bottom = view.innerHeight - composerRect.top + 8;
       panel.style.left = left + "px";
       panel.style.bottom = bottom + "px";
     }
@@ -220,7 +202,7 @@ function createReviewTrayController(options = {}) {
     updateChip();
   }
 
-  function createItemElement(item, sessionId) {
+  function createItemElement(item) {
     const row = document.createElement("div");
     row.className = "pcItem";
     
@@ -260,21 +242,10 @@ function createReviewTrayController(options = {}) {
     jumpBtn.className = "pcLink";
     jumpBtn.type = "button";
     jumpBtn.innerHTML = `<svg class="pcIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>Jump`;
-    jumpBtn.addEventListener("click", () => {
-      if (item.source === "transcript") {
-        const row = document.querySelector(`.msg-row[data-message-id="${item.anchor.messageId}"]`);
-        if (row) {
-          row.scrollIntoView({ block: "center", behavior: "smooth" });
-          closePanel();
-          if (marginController) {
-            marginController.setActive(item.id);
-            setTimeout(() => marginController.setActive(null), 2200);
-          }
-        } else {
-          if (setToast) setToast("That message is not loaded");
-        }
-      } else {
-        if (setToast) setToast("Open " + (item.displayPath || item.path || "file") + " to jump there");
+    jumpBtn.addEventListener("click", async () => {
+      closePanel();
+      if (!(await jumpToItem(item)) && sessionState.get("selected") === item.sessionId) {
+        setToast("Could not find the quoted passage");
       }
     });
     foot.appendChild(jumpBtn);
@@ -309,7 +280,8 @@ function createReviewTrayController(options = {}) {
     undoState = {
       sessionId,
       text: currentText,
-      drafts: store.snapshot(),
+      inserted: newText,
+      drafts: items,
     };
     
     setComposerDraft(sessionId, newText);
@@ -330,6 +302,7 @@ function createReviewTrayController(options = {}) {
       return;
     }
     
+    const undo = undoState;
     toast.textContent = message.split(" · ")[0] + " · ";
     toast.classList.add("pcToast");
     
@@ -337,45 +310,52 @@ function createReviewTrayController(options = {}) {
     undoBtn.className = "pcToastUndo";
     undoBtn.textContent = "Undo";
     undoBtn.addEventListener("click", () => {
-      if (!undoState) return;
-      
-      setComposerDraft(undoState.sessionId, undoState.text);
-      store.restoreSnapshot(undoState.drafts);
+      if (undoState !== undo) return;
+      if (sessionState.get("selected") === undo.sessionId && getComposerText() === undo.inserted) {
+        setComposerDraft(undo.sessionId, undo.text);
+      } else {
+        setToast("Composer changed; restored comments without overwriting it");
+      }
+      store.restoreItems(undo.drafts);
       undoState = null;
       
-      toast.textContent = "";
+      if (undoBtn.isConnected) toast.textContent = "";
       toast.classList.remove("pcToast");
       
       if (focusComposer) focusComposer();
     });
     toast.appendChild(undoBtn);
     
-    setTimeout(() => {
-      if (toast.textContent.includes("Undo")) {
+    view.setTimeout(() => {
+      if (undoState === undo) undoState = null;
+      if (undoBtn.isConnected) {
         toast.textContent = "";
         toast.classList.remove("pcToast");
       }
     }, 9000);
   }
 
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && panelElement) {
-      e.stopImmediatePropagation();
-      closePanel();
-    }
+  addAppEvent(document, "pointerdown", (event) => {
+    if (panelElement && !event.target.closest?.(".pcPanel, #pcReviewBtn, #fileReviewBtn, .appConfirmBackdrop")) closePanel();
   }, true);
-
-  document.addEventListener("pointerdown", (e) => {
-    if (panelElement && !(e.target.closest && e.target.closest(".pcPanel, #pcReviewBtn"))) {
-      closePanel();
-    }
-  }, true);
+  const unwatchStore = store.subscribe(updateChip);
+  const unwatchSession = sessionState.subscribe("selected", closePanel);
+  updateChip();
 
   return Object.freeze({
-    update: updateChip,
-    dispose: () => {
+    open: openPanel,
+    close: closePanel,
+    handleEscape() {
+      if (!panelElement) return false;
       closePanel();
-      if (chipElement) chipElement.remove();
+      chipElement?.focus({ preventScroll: true });
+      return true;
+    },
+    dispose() {
+      unwatchStore();
+      unwatchSession();
+      closePanel();
+      chipElement?.remove();
     },
   });
 }

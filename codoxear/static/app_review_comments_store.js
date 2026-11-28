@@ -67,7 +67,11 @@ function createReviewCommentsStore(options = {}) {
   }
 
   function renumber() {
-    items.forEach((it, i) => { it.order = i + 1; });
+    const countBySession = new Map();
+    for (const item of items) {
+      item.order = (countBySession.get(item.sessionId) || 0) + 1;
+      countBySession.set(item.sessionId, item.order);
+    }
   }
 
   function snapshot() {
@@ -145,10 +149,19 @@ function createReviewCommentsStore(options = {}) {
     return removed;
   }
 
+  function restoreItems(drafts) {
+    const ids = new Set(items.map(item => item.id));
+    items.push(...drafts.filter(item => !ids.has(item.id)).map(item => ({ ...item })));
+    items.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    renumber();
+    persist();
+    notify();
+  }
+
   function restoreSnapshot(data) {
     if (!data || !Array.isArray(data.items)) return false;
     items = data.items.map((it) => ({ ...it }));
-    seq = Number(data.seq) || items.length;
+    seq = Math.max(seq, Number(data.seq) || 0, ...items.map(item => Number(item.id.slice(1)) || 0));
     renumber();
     persist();
     notify();
@@ -156,6 +169,7 @@ function createReviewCommentsStore(options = {}) {
   }
 
   load();
+  renumber();
 
   return Object.freeze({
     get,
@@ -166,6 +180,7 @@ function createReviewCommentsStore(options = {}) {
     remove,
     clear,
     restoreSnapshot,
+    restoreItems,
   });
 }
 

@@ -26,6 +26,16 @@ const global = window;
     const navigatorTarget = options.navigatorTarget || global.navigator || {};
     const isIOS = /iP(hone|od|ad)/.test(navigatorTarget.userAgent || "") ||
       (navigatorTarget.platform === "MacIntel" && navigatorTarget.maxTouchPoints && navigatorTarget.maxTouchPoints > 1);
+    const viewportSubscribers = new Set();
+    function viewportSnapshot() {
+      const viewport = windowTarget.visualViewport;
+      const height = viewport?.height || windowTarget.innerHeight;
+      return { height, bottomInset: Math.max(0, windowTarget.innerHeight - (viewport?.offsetTop || 0) - height) };
+    }
+    function subscribeViewport(callback) {
+      viewportSubscribers.add(callback);
+      return () => viewportSubscribers.delete(callback);
+    }
     let guardTimer = null;
     let guardUntil = 0;
 
@@ -79,6 +89,7 @@ const global = window;
 
     function onViewportShift() {
       updateAppHeightVar();
+      for (const callback of viewportSubscribers) callback();
       if (!isIOS) return;
       const activeEntry = activeTextEntryElement();
       if (activeEntry && activeEntry !== textarea) {
@@ -134,6 +145,8 @@ const global = window;
 
     return Object.freeze({
       isIOS: () => isIOS,
+      viewportSnapshot,
+      subscribeViewport,
       isIOSViewportGuardActive,
       runIOSViewportGuard,
       stopIOSViewportGuard,

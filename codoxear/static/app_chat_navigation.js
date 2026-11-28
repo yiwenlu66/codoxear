@@ -174,11 +174,11 @@
       return true;
     }
 
-    function rowForMatch(match) {
+    function rowForMatch(match, rows = loadedUserMessageRows()) {
       if (!match) return null;
       const id = typeof match.message_id === "string" ? match.message_id : "";
       const cursor = typeof match.history_cursor === "string" ? match.history_cursor : (typeof match.before_byte === "string" ? match.before_byte : "");
-      return loadedUserMessageRows().find((row) => (id && row.dataset && row.dataset.messageId === id) || (cursor && row.dataset && row.dataset.historyCursor === cursor)) || null;
+      return rows.find((row) => (id && row.dataset && row.dataset.messageId === id) || (cursor && row.dataset && row.dataset.historyCursor === cursor)) || null;
     }
 
     function syncButtons() {
@@ -242,6 +242,19 @@
         if (sessionState.get("selected") !== sid || currentGeneration() !== gen) return { stale: true };
         return { error: true };
       }
+    }
+
+    async function jumpToTranscriptAnchor(anchor) {
+      const session = sessionState.get("selected");
+      const generation = currentGeneration();
+      const match = { message_id: anchor.messageId, history_cursor: anchor.historyCursor };
+      let row = rowForMatch(match, assistantRows());
+      if (!row && anchor.historyCursor) {
+        const loaded = await loadTranscriptWindowAtCursor(anchor.historyCursor);
+        if (sessionState.get("selected") !== session || currentGeneration() !== generation || !loaded) return false;
+        row = rowForMatch(match, assistantRows());
+      }
+      return scrollToRow(row);
     }
 
     async function materializeNeighbor(direction, match) {
@@ -353,6 +366,7 @@
       jumpToLoadedUserMessage,
       jumpToAssistantTop,
       jumpToLoadedMessage,
+      jumpToTranscriptAnchor,
       chatNavigationShortcutBlocked,
       chatSearchShortcutBlocked,
       dispose,

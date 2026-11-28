@@ -54,6 +54,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       getSessionEditController: options.getSessionEditController,
       getQueueController: options.getQueueController,
       isFileViewerOpen: options.isFileViewerOpen,
+      onTranscriptCommit: options.onTranscriptCommit,
       upgradeCandidateFileRefs: options.upgradeCandidateFileRefs,
       isMobile: () => isMobile(),
       chatNavRail: options.chatNavRail,

@@ -29,7 +29,7 @@ const HEAD_TAIL_CHARS = 800;
 function quoteLines(text) {
   const s = String(text || "").trimEnd();
   if (!s) return ">";
-  return s.split("\n").map((line) => "> " + line).join("\n");
+  return s.split("\n").map((line) => line ? "> " + line : ">").join("\n");
 }
 
 function truncateQuote(text) {
@@ -48,25 +48,39 @@ function formatEntry(item) {
   return lines.join("\n");
 }
 
-function formatReviewComments(items) {
-  if (!Array.isArray(items) || items.length === 0) return "";
-
-  const groups = [];
-  const transcript = items.filter((it) => it.source === "transcript").sort((a, b) => a.order - b.order);
-  if (transcript.length) {
-    const entries = transcript.map(formatEntry).join("\n\n");
-    groups.push("comments/questions on previous responses:\n\n" + entries);
-  }
-
-  const files = items.filter((it) => it.source === "file");
-  const paths = [...new Set(files.map((it) => it.path))].filter(Boolean);
-  for (const path of paths) {
-    const fileItems = files.filter((it) => it.path === path).sort((a, b) => a.order - b.order);
-    const entries = fileItems.map(formatEntry).join("\n\n");
-    groups.push("comments/questions on " + path + ":\n\n" + entries);
-  }
-
-  return groups.join("\n\n") + "\n";
+function firstPassage(item) {
+  return item.anchor?.passages?.[0] || item.anchor || {};
 }
 
-export { formatReviewComments };
+function comparePosition(a, b, keys) {
+  for (const key of keys) {
+    const av = a[key] ?? Infinity;
+    const bv = b[key] ?? Infinity;
+    if (av !== bv) return av - bv;
+  }
+  return 0;
+}
+
+function groupReviewComments(items) {
+  const groups = [];
+  const transcript = items.filter(it => it.source === "transcript");
+  if (transcript.length) groups.push({ path: null, items: transcript.sort((a, b) =>
+    comparePosition(firstPassage(a), firstPassage(b), ['timestamp', 'startOffset']) || a.order - b.order) });
+  const byFile = new Map();
+  for (const item of items.filter(it => it.source === 'file' && it.path).sort((a,b) => a.order - b.order)) {
+    if (!byFile.has(item.path)) byFile.set(item.path, []);
+    byFile.get(item.path).push(item);
+  }
+  for (const [path, fileItems] of byFile) {
+    groups.push({ path, items: fileItems.sort((a, b) => comparePosition(a.anchor || {}, b.anchor || {}, ['page', 'line', 'column', 'startOffset']) || a.order - b.order) });
+  }
+  return groups;
+}
+
+function formatReviewComments(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const groups = groupReviewComments(items);
+  return groups.map(group => `comments/questions on ${group.path || 'previous responses'}:\n\n${group.items.map(formatEntry).join('\n\n')}`).join('\n\n') + '\n';
+}
+
+export { formatReviewComments, groupReviewComments };

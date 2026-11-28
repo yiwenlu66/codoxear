@@ -3,8 +3,7 @@ import * as CodoxearClipboard from "./app_file_ops.js";
 import * as CodoxearConversationCopy from "./app_conversation_copy.js";
 import * as CodoxearCodeCopy from "./app_code_copy.js";
 import { createReviewCommentsStore } from "./app_review_comments_store.js";
-import { formatReviewComments } from "./app_review_format.js";
-import { createTranscriptSelectionAdapter } from "./app_review_selection.js";
+import { createReviewSelectionController, createTranscriptReviewCapture } from "./app_review_selection.js";
 import { createReviewMarginController } from "./app_review_margin.js";
 import { createReviewTrayController } from "./app_review_tray.js";
 import * as CodoxearDiagnostics from "./app_diagnostics.js";
@@ -289,6 +288,9 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (unattendedController) unattendedController.dispose();
           if (fileOpsController) fileOpsController.dispose();
           filePickerSearchState.dispose();
+          reviewSelectionController?.dispose();
+          reviewTrayController?.dispose();
+          reviewMarginController?.dispose();
           if (iosViewportController) iosViewportController.dispose();
           if (chatSearchController) chatSearchController.dispose();
           if (sessionTitleController) sessionTitleController.dispose();
@@ -567,10 +569,10 @@ import * as CodoxearWiring from "./app_wiring.js";
         }
 
         // Review comments store
-        const reviewCommentsStore = createReviewCommentsStore({
-          storageGetItem,
-          storageSetItem,
-        });
+        const reviewCommentsStore = createReviewCommentsStore(wiring.createReviewStoreOptions({ storageGetItem, storageSetItem }));
+        let reviewMarginController = null;
+        let reviewTrayController = null;
+        let reviewSelectionController = null;
 
         const topbarController = codoxearTopbar.createTopbarController(wiring.createTopbarOptions({
           el,
@@ -668,7 +670,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           refreshQueueViewer: refreshQueueViewer,
           restoreUndeliveredDraft: restoreUndeliveredDraft,
           isAppDisposed: () => appDisposed,
-          isFileViewerOpen: () => fileOpsController.isFileViewerOpen(),
+          isFileViewerOpen: () => fileOpsController?.isFileViewerOpen() || false,
+          onTranscriptCommit: () => reviewMarginController?.render(),
           upgradeCandidateFileRefs: (...args) => fileOpsController.fileReferenceRuntime.upgradeCandidateRefs(...args),
           $: $,
           ATTACH_UPLOAD_MAX_BYTES: ATTACH_UPLOAD_MAX_BYTES,
@@ -1095,7 +1098,10 @@ import * as CodoxearWiring from "./app_wiring.js";
           restoreTranscriptPosition: (sessionId) => restoreTranscriptPosition(sessionId),
           clearTranscriptPosition: (sessionId) => clearTranscriptPosition(sessionId),
           setActiveTranscriptPending: () => transcriptSlotRuntime.setActivePending(),
-          deleteTranscriptSession: (sessionId) => transcriptSlotRuntime.deleteSession(sessionId),
+          deleteTranscriptSession: (sessionId) => {
+            transcriptSlotRuntime.deleteSession(sessionId);
+            reviewCommentsStore.clear(sessionId);
+          },
           dropPendingUserRows: (sessionId) => dropPendingUserRows(sessionId, () => true),
           sessionIdFromHash,
           rememberPendingHashSession,
@@ -1281,58 +1287,6 @@ import * as CodoxearWiring from "./app_wiring.js";
           consoleError: (...args) => console.error(...args),
         }));
 
-        // Review comments: selection, margin, tray
-        let reviewMarginController = null;
-        let reviewTrayController = null;
-        let reviewSelectionAdapter = null;
-
-        function initReviewComments() {
-          reviewMarginController = createReviewMarginController({
-            chat,
-            chatInner,
-            store: reviewCommentsStore,
-            sessionState,
-            isFileViewerOpen: () => fileOpsController && fileOpsController.isOpen && fileOpsController.isOpen(),
-            requestAnimationFrame,
-          });
-
-          reviewTrayController = createReviewTrayController({
-            composerCtlStack: composer.querySelector('.composerCtlStack'),
-            store: reviewCommentsStore,
-            sessionState,
-            setComposerDraft: (sessionId, text) => {
-              if (composerController) {
-                composerController.setDraftFromServer(sessionId, text);
-                if (draftSyncController) draftSyncController.noteDraftEdited(text);
-              }
-            },
-            getComposerText: () => (textarea ? textarea.value : ""),
-            focusComposer: () => { if (textarea) textarea.focus(); },
-            setToast,
-            confirmAction: confirmApp,
-            marginController: reviewMarginController,
-            formatReviewComments,
-          });
-
-          reviewSelectionAdapter = createTranscriptSelectionAdapter({
-            document,
-            store: reviewCommentsStore,
-            sessionState,
-            isCoarse: () => matchMedia('(pointer: coarse)').matches,
-          });
-
-          // Subscribe to store changes
-          reviewCommentsStore.subscribe(() => {
-            if (reviewTrayController) reviewTrayController.update();
-            if (reviewMarginController) reviewMarginController.render();
-          });
-
-          // Subscribe to session changes
-          sessionState.subscribe((state) => {
-            if (reviewTrayController) reviewTrayController.update();
-            if (reviewMarginController) reviewMarginController.render();
-          });
-        }
         composerHistoryController = codoxearComposerHistory.createComposerHistoryController(wiring.createComposerHistoryOptions({
           textarea,
           sessionState,
@@ -1393,6 +1347,49 @@ import * as CodoxearWiring from "./app_wiring.js";
           windowTarget: window,
           historyController: composerHistoryController,
         }));
+
+        const documentTarget = document;
+        const windowTarget = window;
+        const store = reviewCommentsStore;
+        const hintActive = () => hintModeController.isActive();
+        const selectionBlocked = () => hintActive() || modalIsolationTargets.some(isModalTargetOpen);
+        const readTranscriptSelection = createTranscriptReviewCapture(wiring.createTranscriptReviewCaptureOptions({ chatInner, documentTarget, sessionState }));
+        reviewSelectionController = createReviewSelectionController(wiring.createReviewSelectionOptions({
+          documentTarget, windowTarget, addAppEvent, store, sessionState,
+          readSelection: readTranscriptSelection,
+          shortcutBlocked: target => selectionBlocked() || isTextEntryElement(target),
+          selectionBlocked, hintActive,
+          isSheet: () => window.matchMedia('(max-width: 700px), (pointer: coarse)').matches,
+          viewportSnapshot: iosViewportController.viewportSnapshot,
+          subscribeViewport: iosViewportController.subscribeViewport,
+        }));
+        reviewMarginController = createReviewMarginController(wiring.createReviewMarginOptions({
+          chat, chatInner, store, sessionState, isFileViewerOpen, requestAnimationFrame, documentTarget, windowTarget, addAppEvent,
+        }));
+        reviewTrayController = createReviewTrayController(wiring.createReviewTrayOptions({
+          composerCtlStack: composer.querySelector('.composerCtlStack'),
+          store, sessionState, documentTarget, windowTarget, addAppEvent,
+          setComposerDraft: (sessionId, text) => {
+            composerController.setDraftFromServer(sessionId, text);
+            draftSyncController.noteDraftEdited(text);
+          },
+          getComposerText: () => textarea.value,
+          focusComposer: () => textarea.focus(),
+          setToast, confirmAction: confirmApp,
+          jumpToItem: async item => {
+            if (item.source !== 'transcript') return false;
+            const anchor = item.anchor.passages?.[0] || item.anchor;
+            if (!(await chatNavigationController.jumpToTranscriptAnchor(anchor))) return false;
+            reviewMarginController.flash(item.id);
+            return true;
+          },
+        }));
+        addAppEvent(window, 'keydown', event => {
+          if (event.defaultPrevented || event.isComposing || hintActive() || isModalTargetOpen(appConfirm)) return;
+          if (!(reviewSelectionController.handleKey(event) || (event.key === 'Escape' && reviewTrayController.handleEscape()))) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }, true);
 
         setActiveAppCleanup(cleanupApp);
         if (typeof window.__codoxearMarkBootstrapped === "function") window.__codoxearMarkBootstrapped();
