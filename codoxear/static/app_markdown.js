@@ -597,17 +597,24 @@ import * as CodoxearUrls from "./app_application.js";
   //    `$$` in ordinary prose can never pair across paragraphs;
   //  - a single-line `$$…$$` keeps the per-line rule this file has always had.
   // Inline `$…$` stays per-line too: its span cannot cross a newline at all.
+  // A display body must carry something to typeset: prose that names the
+  // delimiters - `($$ ... $$)` - is punctuation and spacing only, and turning it
+  // into a centered ellipsis equation is noise, not math.
   const INLINE_DISPLAY_DOLLAR_MATH_RE = /\$\$([^\n]+?)\$\$/g;
   const BLOCK_DISPLAY_DOLLAR_MATH_RE = /^[ \t]{0,3}\$\$((?:(?!\n[ \t]*\n)[\s\S])+?)\$\$[ \t]{0,3}$/gm;
+  const MATH_BODY_RE = /[^\s\p{P}\p{S}]/u;
+  function storeDisplayMath(store, body, match) {
+    return MATH_BODY_RE.test(body) ? storeMath(store, body, true) : match;
+  }
   function extractMathFromProse(text, store) {
     const blockMath = String(text)
       .replace(/\\\[([\s\S]+?)\\\]/g, (_m, body) => storeMath(store, body, true))
       .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body) => storeMath(store, body, false))
-      .replace(BLOCK_DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true));
+      .replace(BLOCK_DISPLAY_DOLLAR_MATH_RE, (match, body) => storeDisplayMath(store, body, match));
     return blockMath
       .split("\n")
       .map((line) => line
-        .replace(INLINE_DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true))
+        .replace(INLINE_DISPLAY_DOLLAR_MATH_RE, (match, body) => storeDisplayMath(store, body, match))
         // Pandoc tex_math_dollars: delimiters flank non-space, and a closing
         // dollar cannot be followed by a digit so ordinary dollar amounts remain literal.
         .replace(/\$(?!\$|\s)([^$]*?\S)\$(?!\$|\d)/g, (_m, body) => storeMath(store, body, false)))

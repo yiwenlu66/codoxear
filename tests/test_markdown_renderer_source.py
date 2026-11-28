@@ -116,6 +116,18 @@ class TestMarkdownRendererSource(unittest.TestCase):
         parsed, _html = run_renderer_with_marked_stub('call("$$$")\nand $$\\frac{a}{b}$$ end')
         self.assertEqual('call("$$$")\nand @@MATH0@@ end', parsed)
 
+    def test_display_math_body_must_have_something_to_typeset(self) -> None:
+        # Prose that names the delimiters must stay prose; padded real math
+        # (spaces around the body) must still render.
+        for markdown in ("why does ($$ ... $$) not render?", "a $$ $$ b", "a $$\t$$ b"):
+            with self.subTest(markdown=markdown):
+                parsed, html = run_renderer_with_marked_stub(markdown)
+                self.assertEqual(markdown, parsed)
+                self.assertNotIn("md-math-fallback", html)
+        parsed, html = run_renderer_with_marked_stub("padded $$ x $$ math")
+        self.assertEqual("padded @@MATH0@@ math", parsed)
+        self.assertIn('<span class="md-math-fallback md-math-display">\\[x\\]</span>', html)
+
     def test_inline_dollar_math_stays_within_a_line(self) -> None:
         parsed, _html = run_renderer_with_marked_stub("a $x\nb$ c")
         self.assertEqual("a $x\nb$ c", parsed)

@@ -51,7 +51,9 @@ PASSWORD = "math-render-password"
 # delimiters on their own lines, inline math around it, a fenced block that
 # must stay code, a same-line display equation, and a currency range that is
 # not math.
-MARKDOWN = r"""## 从定义看机制
+MARKDOWN = r"""为什么 ($$ ... $$) 不渲染？Prose that names the delimiters stays prose.
+
+## 从定义看机制
 
 给定真实文本 $x_1,\dots,x_N$，模型给出每个位置的条件概率：
 
@@ -127,7 +129,10 @@ PROBE = r'''(() => {
   }),
   fenceText: pre ? pre.textContent : null,
   fenceKatex: pre ? pre.querySelectorAll('.katex').length : -1,
-  paragraphTextsWithDollars: paragraphs.filter(t => t.includes('$$')),
+  // Rendered paragraphs are the ones that may still hold a literal `$$`, and
+  // the ones that may not hold typeset math at all.
+  paragraphsWithDollars: paragraphs.filter(t => t.includes('$$')),
+  paragraphsWithKatex: [...md.querySelectorAll('p')].filter(n => n.querySelector('.katex')).map(n => n.textContent),
   visibleDollarPairs: (md.textContent.match(/\$\$/g) || []).length,
  };
 })()'''
@@ -209,10 +214,12 @@ def main():
         probe = evaluate(PROBE)
         assert probe["displayCount"] == 2, probe
         assert probe["fallbackCount"] == 0, probe
-        # No `$$` anywhere in rendered prose: the two display equations and the
-        # fenced block are the only sources of `$$` in the source text.
-        assert probe["visibleDollarPairs"] == 2, probe
-        assert probe["paragraphTextsWithDollars"] == [], probe
+        # The only `$$` left in visible text are the ones written as prose: the
+        # fenced example (2) and the parenthesised delimiter mention (2), and the
+        # paragraph naming the delimiters typesets nothing.
+        assert probe["visibleDollarPairs"] == 4, probe
+        assert probe["paragraphsWithDollars"] == ["为什么 ($$ ... $$) 不渲染？Prose that names the delimiters stays prose."], probe
+        assert not any("$$ ... $$" in t for t in probe["paragraphsWithKatex"]), probe
         assert probe["inlineKatexCount"] >= 3, probe
         assert any("x_1,\\dots,x_N" in a for a in probe["annotations"]), probe
         # The display span reached KaTeX whole: `\exp\!` survives (markdown
