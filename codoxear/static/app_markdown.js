@@ -582,27 +582,49 @@ import * as CodoxearUrls from "./app_application.js";
     return `<span class="${cls}">${displayMode ? "\\[" : "\\("}${escapeHtml(src)}${displayMode ? "\\]" : "\\)"}</span>`;
   }
 
-  function extractMathFromPlainText(text, store) {
-    const push = (latex, display) => {
-      const id = store.length;
-      store.push({ latex: String(latex).trim(), display: !!display });
-      return mathToken(id);
-    };
-    return String(text)
-      .replace(/\\\[([\s\S]+?)\\\]/g, (_m, body) => push(body, true))
-      .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body) => push(body, false));
+  function storeMath(store, latex, display) {
+    const id = store.length;
+    store.push({ latex: String(latex).trim(), display: !!display });
+    return mathToken(id);
   }
 
+  // One prose run: the text between code fences, with code spans already
+  // removed. The block delimiters (`\[...\]`, `\(...\)`, `$$...$$`) are
+  // matched over the whole run, because `$$` on a line of its own — how every
+  // agent writes display math — puts its delimiters on separate lines. Like
+  // Pandoc's tex_math_dollars, the span may not contain a blank line: that is
+  // the boundary that keeps two stray `$$` in ordinary prose from swallowing
+  // the paragraphs between them. Inline `$...$` stays per-line, because its
+  // span cannot cross a newline at all.
+  const DISPLAY_DOLLAR_MATH_RE = /\$\$((?:(?!\n[ \t]*\n)[\s\S])+?)\$\$/g;
+  function extractMathFromProse(text, store) {
+    const blockMath = String(text)
+      .replace(/\\\[([\s\S]+?)\\\]/g, (_m, body) => storeMath(store, body, true))
+      .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body) => storeMath(store, body, false))
+      .replace(DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true));
+    return blockMath
+      .split("\n")
+      // Pandoc tex_math_dollars: delimiters flank non-space, and a closing
+      // dollar cannot be followed by a digit so ordinary dollar amounts remain literal.
+      .map((line) => line.replace(/\$(?!\$|\s)([^$]*?\S)\$(?!\$|\d)/g, (_m, body) => storeMath(store, body, false)))
+      .join("\n");
+  }
+
+  // Fenced code is never math: fences are located first, then each prose run
+  // between them is scanned on its own. Doing it the other way around would
+  // hand a fence's `$$` delimiters to the extractor and let a display block
+  // span from one code example into the next.
   function extractMathFromText(input, store) {
-    // First pass: extract \[...\] and \(...\) from the FULL text, including
-    // multi-line display math. Code fence detection runs on the result.
-    let text = String(input ?? "").replaceAll("\r\n", "\n");
-    text = extractMathFromPlainText(text, store);
-    // Second pass: code fence detection on the math-stripped text.
-    // Only $$...$$ and remaining $...$ need per-line code-fence protection.
-    const lines = text.split("\n");
+    const lines = String(input ?? "").replaceAll("\r\n", "\n").split("\n");
     const out = [];
     let fence = null;
+    let prose = [];
+    const flushProse = () => {
+      if (!prose.length) return;
+      // Code spans (`` `...` ``) are opaque to math, same as fences.
+      out.push(prose.join("\n").split(/(`+[^`]*`+)/g).map((part, index) => (index % 2 ? part : extractMathFromProse(part, store))).join(""));
+      prose = [];
+    };
     for (const line of lines) {
       const openOrClose = line.match(/^\s{0,3}(`{3,}|~{3,})/);
       if (fence) {
@@ -611,27 +633,15 @@ import * as CodoxearUrls from "./app_application.js";
         continue;
       }
       if (openOrClose) {
+        flushProse();
         fence = { delimiter: openOrClose[1][0], length: openOrClose[1].length };
         out.push(line);
         continue;
       }
-      const parts = line.split(/(`+[^`]*`+)/g);
-      out.push(parts.map((part, index) => (index % 2 ? part : extractDollarMath(part, store))).join(""));
+      prose.push(line);
     }
+    flushProse();
     return out.join("\n");
-  }
-
-  function extractDollarMath(text, store) {
-    const push = (latex, display) => {
-      const id = store.length;
-      store.push({ latex: String(latex).trim(), display: !!display });
-      return mathToken(id);
-    };
-    return String(text)
-      .replace(/\$\$([\s\S]+?)\$\$/g, (_m, body) => push(body, true))
-      // Pandoc tex_math_dollars: delimiters flank non-space, and a closing
-      // dollar cannot be followed by a digit so ordinary dollar amounts remain literal.
-      .replace(/\$(?!\$|\s)([^$\n]*?\S)\$(?!\$|\d)/g, (_m, body) => push(body, false));
   }
 
   function substituteMath(html, store) {

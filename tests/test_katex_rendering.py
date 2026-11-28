@@ -51,3 +51,25 @@ def test_vendored_katex_renders_inline_and_display_math_through_markdown_pipelin
     assert '<annotation encoding="application/x-tex">\\frac{a}{b}</annotation>' in html
     assert 'class="katex-display"' in html
     assert "md-math-fallback" not in html
+
+
+def test_multiline_display_math_block_renders_as_katex_display() -> None:
+    # Agents write display math with the delimiters on their own lines; the
+    # span crosses a newline and must still reach KaTeX intact (including the
+    # backslash-escaped `\!` thin negative space, which markdown would
+    # otherwise eat as an escaped `!`).
+    markdown = """从定义看机制：
+
+$$
+\\mathrm{PPL} = \\exp\\!\\left(-\\frac{1}{N}\\sum_{i=1}^{N}\\log p(x_i \\mid x_{<i})\\right)
+$$
+
+其中 $H$ 是交叉熵。
+"""
+    html = render_markdown_with_vendored_katex(markdown)
+
+    assert 'class="katex-display"' in html
+    assert "$$" not in html
+    assert "\\mathrm" not in html.split("<annotation")[0]
+    assert '<annotation encoding="application/x-tex">\\mathrm{PPL} = \\exp\\!\\left(-\\frac{1}{N}' in html
+    assert "md-math-fallback" not in html

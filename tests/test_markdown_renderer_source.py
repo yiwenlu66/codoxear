@@ -70,6 +70,44 @@ class TestMarkdownRendererSource(unittest.TestCase):
         self.assertIn("`$code$`", parsed)
         self.assertIn("$also_code$", parsed)
 
+    def test_display_math_delimiters_may_occupy_their_own_lines(self) -> None:
+        markdown = "before\n\n$$\n\\frac{a}{b}\n$$\n\nafter"
+        parsed, html = run_renderer_with_marked_stub(markdown)
+        self.assertNotIn("$$", parsed)
+        self.assertIn("@@MATH0@@", parsed)
+        self.assertIn("before", parsed)
+        self.assertIn("after", parsed)
+        self.assertIn('<span class="md-math-fallback md-math-display">\\[\\frac{a}{b}\\]</span>', html)
+
+    def test_code_fences_are_never_math(self) -> None:
+        for markdown in (
+            "```text\n$$\nnot math\n$$\n```",
+            "```text\n\\[\nnot math\n\\]\n```",
+            "```text\n\\(not math\\)\n```",
+        ):
+            with self.subTest(markdown=markdown):
+                parsed, html = run_renderer_with_marked_stub(markdown)
+                self.assertIn("not math", parsed)
+                self.assertNotIn("@@MATH", parsed)
+                self.assertNotIn("md-math-fallback", html)
+
+    def test_display_math_does_not_pair_a_fence_with_later_prose(self) -> None:
+        markdown = "```text\n$$\n```\n\nprose half $$ and half $$ again"
+        parsed, _html = run_renderer_with_marked_stub(markdown)
+        self.assertIn("@@MATH0@@", parsed)
+        self.assertIn("prose half @@MATH0@@ again", parsed)
+        self.assertEqual(parsed.count("$$\n"), 1)
+
+    def test_display_math_does_not_span_a_blank_line(self) -> None:
+        markdown = "prose with a stray $$ here\n\nand another $$ later"
+        parsed, html = run_renderer_with_marked_stub(markdown)
+        self.assertEqual(markdown, parsed)
+        self.assertNotIn("md-math-fallback", html)
+
+    def test_inline_dollar_math_stays_within_a_line(self) -> None:
+        parsed, _html = run_renderer_with_marked_stub("a $x\nb$ c")
+        self.assertEqual("a $x\nb$ c", parsed)
+
     def test_citation_rewrite_happens_before_marked(self) -> None:
         parsed, _html = run_renderer_with_marked_stub(
             "<oai-mem-citation><citation_entries>notes/plan.md:7-9|note=[Plan]</citation_entries><rollout_ids>r1</rollout_ids></oai-mem-citation>"
