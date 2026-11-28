@@ -4,16 +4,17 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
+STATIC = ROOT / "codoxear" / "static"
 
-from frontend_module_loader import module_path
-
-STORE_SOURCE = module_path("app_review_comments_store.js").read_text(encoding="utf-8")
-FORMAT_SOURCE = module_path("app_review_format.js").read_text(encoding="utf-8")
+STORE_SOURCE = (STATIC / "app_review_comments_store.js").read_text(encoding="utf-8")
+FORMAT_SOURCE = (STATIC / "app_review_format.js").read_text(encoding="utf-8")
 
 
 def test_store_add_and_get():
     """Store adds drafts and retrieves by session."""
+    # Strip export statement for VM execution
+    store_code = STORE_SOURCE.replace('export { createReviewCommentsStore };', '')
+    
     script = f"""
     const vm = require("vm");
     const store = {{}};
@@ -22,10 +23,9 @@ def test_store_add_and_get():
         getItem: (k) => store[k],
         setItem: (k, v) => {{ store[k] = v; }},
       }},
-      exports: {{}},
     }};
     vm.createContext(ctx);
-    vm.runInContext({json.dumps(STORE_SOURCE)}, ctx);
+    vm.runInContext({json.dumps(store_code)}, ctx);
     
     const reviewStore = ctx.createReviewCommentsStore({{
       storageGetItem: (k) => ctx.localStorage.getItem(k),
@@ -64,6 +64,8 @@ def test_store_add_and_get():
 
 def test_store_remove():
     """Store removes drafts by id."""
+    store_code = STORE_SOURCE.replace('export { createReviewCommentsStore };', '')
+    
     script = f"""
     const vm = require("vm");
     const store = {{}};
@@ -72,10 +74,9 @@ def test_store_remove():
         getItem: (k) => store[k],
         setItem: (k, v) => {{ store[k] = v; }},
       }},
-      exports: {{}},
     }};
     vm.createContext(ctx);
-    vm.runInContext({json.dumps(STORE_SOURCE)}, ctx);
+    vm.runInContext({json.dumps(store_code)}, ctx);
     
     const reviewStore = ctx.createReviewCommentsStore({{
       storageGetItem: (k) => ctx.localStorage.getItem(k),
@@ -120,11 +121,13 @@ def test_store_remove():
 
 def test_formatter_transcript_items():
     """Formatter produces spec-compliant output for transcript items."""
+    format_code = FORMAT_SOURCE.replace('export { formatReviewComments };', '')
+    
     script = f"""
     const vm = require("vm");
-    const ctx = {{ exports: {{}} }};
+    const ctx = {{}};
     vm.createContext(ctx);
-    vm.runInContext({json.dumps(FORMAT_SOURCE)}, ctx);
+    vm.runInContext({json.dumps(format_code)}, ctx);
     
     const items = [
       {{
@@ -155,11 +158,13 @@ def test_formatter_transcript_items():
 
 def test_formatter_file_items():
     """Formatter groups file items by path."""
+    format_code = FORMAT_SOURCE.replace('export { formatReviewComments };', '')
+    
     script = f"""
     const vm = require("vm");
-    const ctx = {{ exports: {{}} }};
+    const ctx = {{}};
     vm.createContext(ctx);
-    vm.runInContext({json.dumps(FORMAT_SOURCE)}, ctx);
+    vm.runInContext({json.dumps(format_code)}, ctx);
     
     const items = [
       {{
