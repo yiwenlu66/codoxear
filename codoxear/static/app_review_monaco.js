@@ -32,21 +32,36 @@ function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelecti
     const node = doc.createElement('div');
     node.className = 'pcMonacoZone';
     node.dataset.reviewId = item.id;
-    const label = doc.createElement('span');
-    label.className = 'pcNum';
-    label.textContent = String(item.order);
-    const body = doc.createElement('button');
-    body.className = 'pcMonacoEdit';
-    body.type = 'button';
-    body.title = 'Edit comment';
-    body.textContent = item.comment || item.quote;
-    body.onclick = () => edit(item, node.getBoundingClientRect());
-    const del = doc.createElement('button');
-    del.className = 'pcLink';
-    del.type = 'button';
-    del.textContent = 'Delete';
-    del.onclick = () => remove(item.id);
-    node.append(label, body, del);
+    
+    const head = doc.createElement('div');
+    head.className = 'pcCardHead';
+    const num = doc.createElement('span');
+    num.className = 'pcNum';
+    num.textContent = String(item.order);
+    const quote = doc.createElement('span');
+    quote.className = 'pcQuote';
+    quote.textContent = item.quote;
+    head.append(num, quote);
+    
+    const text = doc.createElement('div');
+    text.className = 'pcCardText';
+    text.textContent = item.comment;
+    
+    const foot = doc.createElement('div');
+    foot.className = 'pcCardFoot';
+    const editLink = doc.createElement('button');
+    editLink.className = 'pcLink';
+    editLink.type = 'button';
+    editLink.textContent = 'Edit';
+    editLink.onclick = () => edit(item, node.getBoundingClientRect());
+    const delLink = doc.createElement('button');
+    delLink.className = 'pcLink';
+    delLink.type = 'button';
+    delLink.textContent = 'Delete';
+    delLink.onclick = () => remove(item.id);
+    foot.append(editLink, delLink);
+    
+    node.append(head, text, foot);
     return node;
   }
 
@@ -68,9 +83,24 @@ function createMonacoReviewAdapter({ editor, documentTarget: doc, refreshSelecti
     }))));
     editor.changeViewZones(access => {
       for (const zone of zones) access.removeZone(zone);
-      zones = resolved.map(({ lastLine, item }) => access.addZone({
-        afterLineNumber: lastLine, heightInPx: 46, suppressMouseDown: false, domNode: makeZone(item),
-      }));
+      zones = resolved.map(({ lastLine, item }) => {
+        const domNode = makeZone(item);
+        const measureId = access.addZone({
+          afterLineNumber: lastLine, heightInPx: 1, suppressMouseDown: false, domNode,
+        });
+        requestAnimationFrame(() => {
+          const measured = domNode.offsetHeight;
+          if (measured > 1) {
+            editor.changeViewZones(a => {
+              a.removeZone(measureId);
+              a.addZone({
+                afterLineNumber: lastLine, heightInPx: measured, suppressMouseDown: false, domNode,
+              });
+            });
+          }
+        });
+        return measureId;
+      });
     });
   }
 

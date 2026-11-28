@@ -4792,14 +4792,19 @@ select {
 @media (hover: none) { .pcCard .pcX { opacity: 1; } }
 .pcMarker {
   position: absolute; box-sizing: border-box;
-  width: 20px; height: 20px; min-height: 0; min-width: 0; padding: 0;
+  min-width: 22px; height: 22px; padding: 0 var(--space-1);
   border: 2px solid var(--paper); border-radius: var(--radius-pill);
   background: var(--accent); color: var(--on-accent);
-  font: 600 var(--font-2xs)/1 var(--font-mono); text-align: center;
+  box-shadow: var(--shadow-pop);
+  font: 600 var(--font-2xs)/18px var(--font-mono); text-align: center;
   cursor: pointer; pointer-events: auto;
+  transition: transform 120ms, box-shadow 120ms;
 }
-.pcMarker::after { content: ""; position: absolute; inset: -12px; }
-.pcMarker.active { transform: scale(1.15); }
+.pcMarker::after { content: ""; position: absolute; inset: -11px; }
+.pcMarker.active {
+  transform: scale(1.15);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
 
 .toast.pcToast { pointer-events: auto; }
 .pcToastUndo {
@@ -4923,14 +4928,150 @@ select {
 .fileDiff .monaco-editor .view-zones:has(.pcMonacoZone) { z-index: 2; pointer-events: none; }
 .pcMonacoZone {
   pointer-events: auto;
-  box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2);
-  max-width: min(75%, 540px); height: 38px; padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border-subtle); border-left: 2px solid var(--accent);
-  border-radius: var(--radius-control); color: var(--text); background: var(--paper);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: min(75%, 540px);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-pop);
+  background: var(--panel);
+  color: var(--text);
+  font: var(--font-md)/1.4 var(--font-ui);
+}
+.pcMonacoZone .pcCardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.pcMonacoZone .pcNum {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 var(--font-2xs)/18px var(--font-mono);
+  text-align: center;
+}
+.pcMonacoZone .pcQuote {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-left: 2px solid var(--accent);
+  padding-left: var(--space-3);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.pcMonacoZone .pcCardText {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.pcMonacoZone .pcCardFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.pcMonacoZone .pcLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
   font: var(--font-sm) var(--font-ui);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms, background 120ms, color 120ms;
+}
+.pcMonacoZone:hover .pcLink,
+.pcMonacoZone:focus-within .pcLink {
+  opacity: 1;
+}
+.pcMonacoZone .pcLink:hover {
+  background: var(--wash);
+  color: var(--text);
+}
+.pcMonacoZone .pcLink::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+@media (hover: none) {
+  .pcMonacoZone .pcLink {
+    opacity: 1;
+  }
 }
 .pcMonacoEdit {
   min-width: 0; flex: 1 1 auto; text-align: left; padding: 0 var(--space-2); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: inherit;
   font: inherit; cursor: pointer;
+}
+
+/* Additional polish: gutter cards full/compact, phone sheet, popover, transitions */
+.pcCard .pcQuote {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-left: 2px solid var(--accent);
+  padding-left: var(--space-3);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.pcBox.pcSheet .pcQuote3 {
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+.pcBox.pcSheet .pcInput {
+  font-size: 16px;
+}
+.pcBox.pcSheet button {
+  min-height: 44px;
+}
+@media (pointer: fine) {
+  .pcBox.pcSheet .pcHint {
+    display: none;
+  }
+}
+
+.pcPop {
+  width: min(320px, calc(100vw - 24px));
+}
+.pcPop .pcCardText {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.pcCard,
+.pcMarker,
+.pcChip,
+.pcX,
+.pcLink,
+.composer .icon-btn.pcReviewBtn,
+.pcBox button,
+.pcPanel button {
+  transition: background 140ms, border-color 140ms, color 140ms, box-shadow 140ms, transform 120ms, opacity 120ms;
 }
