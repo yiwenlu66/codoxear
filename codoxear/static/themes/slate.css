@@ -102,7 +102,8 @@
 
 :root[data-theme="slate"][data-mode="dark"] {
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
-  --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
+  /* Light accent is painted on dark prose; the active tint must not wash the text out. */
+  --comment-highlight-active: color-mix(in srgb, var(--accent) 32%, transparent);
   color-scheme: dark;
   --ink: #ececec;
   --paper: #2f2f2f;
