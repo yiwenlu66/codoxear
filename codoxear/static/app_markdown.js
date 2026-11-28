@@ -425,6 +425,7 @@ import * as CodoxearUrls from "./app_application.js";
         prepareImageForDisplay(image, src);
         image.src = src;
       }
+      image.dataset.codoxearImageOriginalSrc = rawSrc;
       image.loading = "lazy";
     }
     scheduleMarkedImageHydration();

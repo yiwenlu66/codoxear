@@ -182,7 +182,7 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
   function handleKey(event) {
     if (event.defaultPrevented || event.isComposing || hintActive()) return false;
     if (event.key === 'Escape') return closeBox();
-    if (event.key.toLowerCase() !== 'm' || !event.altKey || !(event.ctrlKey || event.metaKey) || event.shiftKey || shortcutBlocked(event.target)) return false;
+    if (!(event.code === 'KeyM' || event.key.toLowerCase() === 'm') || !event.altKey || !(event.ctrlKey || event.metaKey) || event.shiftKey || shortcutBlocked(event.target)) return false;
     const selection = readSelection();
     if (!selection) return false;
     openBox(selection);

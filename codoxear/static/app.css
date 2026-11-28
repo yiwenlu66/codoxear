@@ -4893,3 +4893,36 @@ select {
   min-height: var(--ctl-chrome); padding: 0 var(--space-5);
   font: 600 var(--font-md) var(--font-ui);
 }
+
+/* Review projections inside the file viewer. The positioned layer is a
+   sibling of the scroller/frame, so controls do not alter document flow. */
+::highlight(codoxear-file-comment) { background-color: var(--comment-highlight); }
+::highlight(codoxear-file-comment-active) { background-color: var(--comment-highlight-active); }
+.pcFileLayer { position: absolute; overflow: hidden; pointer-events: none; }
+.pcFileLayer .pcMarker { right: var(--space-3); }
+.pcElementOutline {
+  position: absolute; box-sizing: border-box;
+  border: 1px dashed var(--accent); border-radius: var(--radius-control);
+}
+.pcElementOutline.active { border-width: 2px; }
+.pcElementTag {
+  display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--ink); color: var(--paper); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control); font: var(--font-xs) var(--font-mono);
+}
+.fileViewerHeader .pcFileCount { width: auto; padding-inline: var(--space-2); gap: var(--space-1); }
+.pcMonacoHighlight { background: var(--comment-highlight); }
+.pcMonacoGlyph { display: grid; place-items: center; }
+.pcMonacoGlyph::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-dot); background: var(--accent); }
+.pcMonacoZone {
+  box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2);
+  max-width: min(75%, 540px); height: 38px; padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle); border-left: 2px solid var(--accent);
+  border-radius: var(--radius-control); color: var(--text); background: var(--paper);
+  font: var(--font-sm) var(--font-ui);
+}
+.pcMonacoEdit {
+  min-width: 0; flex: 1 1 auto; text-align: left; padding: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: inherit;
+  font: inherit; cursor: pointer;
+}

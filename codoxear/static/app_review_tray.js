@@ -1,4 +1,4 @@
-import { formatReviewComments, groupReviewComments } from "./app_review_format.js";
+import { formatReviewComments, groupReviewComments, formatReviewLocation } from "./app_review_format.js";
 
 /**
  * Review comments: composer tray (Review chip + panel)
@@ -29,6 +29,7 @@ function createReviewTrayController(options = {}) {
 
   let chipElement = null;
   let panelElement = null;
+  let panelTrigger = null;
   let undoState = null;
 
   function ensureChip() {
@@ -44,7 +45,7 @@ function createReviewTrayController(options = {}) {
     
     chip.addEventListener("click", (e) => {
       e.preventDefault();
-      togglePanel();
+      togglePanel(chip);
     });
     
     const attachBtn = composerCtlStack.querySelector("#attachBtn");
@@ -81,19 +82,20 @@ function createReviewTrayController(options = {}) {
     if (panelElement) {
       panelElement.remove();
       panelElement = null;
+      panelTrigger = null;
     }
     updateChip();
   }
 
-  function togglePanel() {
-    if (panelElement) {
+  function togglePanel(trigger) {
+    if (panelElement && panelTrigger === trigger) {
       closePanel();
       return;
     }
-    openPanel();
+    openPanel(trigger);
   }
 
-  function openPanel() {
+  function openPanel(trigger = chipElement) {
     closePanel();
     
     const sessionId = sessionState.get("selected");
@@ -185,6 +187,7 @@ function createReviewTrayController(options = {}) {
     
     document.body.appendChild(panel);
     panelElement = panel;
+    panelTrigger = trigger;
     
     // Position above composer
     const composer = document.querySelector(".composer");
@@ -192,14 +195,15 @@ function createReviewTrayController(options = {}) {
       const composerRect = composer.getBoundingClientRect();
       const width = Math.min(440, view.innerWidth - 24);
       panel.style.width = width + "px";
-      const height = panel.offsetHeight;
-      const left = Math.max(12, Math.min(view.innerWidth - width - 12, composerRect.left));
-      const bottom = view.innerHeight - composerRect.top + 8;
+      const anchor = trigger?.id === "fileReviewBtn" ? trigger.getBoundingClientRect() : null;
+      const left = Math.max(12, Math.min(view.innerWidth - width - 12, anchor ? anchor.right - width : composerRect.left));
+      const bottom = anchor ? Math.max(12, view.innerHeight - anchor.bottom - 8 - panel.offsetHeight) : view.innerHeight - composerRect.top + 8;
       panel.style.left = left + "px";
       panel.style.bottom = bottom + "px";
     }
     
     updateChip();
+    closeBtn.focus({ preventScroll: true });
   }
 
   function createItemElement(item) {
@@ -231,7 +235,7 @@ function createReviewTrayController(options = {}) {
     
     const loc = document.createElement("span");
     loc.className = "pcLoc";
-    loc.textContent = item.source === "transcript" ? "reply" : item.location || "";
+    loc.textContent = item.source === "transcript" ? "reply" : formatReviewLocation(item);
     foot.appendChild(loc);
     
     const footSpacer = document.createElement("span");
@@ -258,8 +262,7 @@ function createReviewTrayController(options = {}) {
       store.remove(item.id);
       if (panelElement) {
         // Re-render panel
-        closePanel();
-        openPanel();
+        openPanel(panelTrigger);
       }
     });
     foot.appendChild(deleteBtn);
@@ -269,7 +272,8 @@ function createReviewTrayController(options = {}) {
     return row;
   }
 
-  function insertComments(sessionId, items) {
+  async function insertComments(sessionId, items) {
+    if (!(await options.prepareInsert()) || sessionState.get("selected") !== sessionId) return;
     const formatted = formatReviewComments(items);
     if (!formatted) return;
     
@@ -343,12 +347,13 @@ function createReviewTrayController(options = {}) {
   updateChip();
 
   return Object.freeze({
-    open: openPanel,
+    open: togglePanel,
     close: closePanel,
     handleEscape() {
       if (!panelElement) return false;
+      const trigger = panelTrigger;
       closePanel();
-      chipElement?.focus({ preventScroll: true });
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
       return true;
     },
     dispose() {

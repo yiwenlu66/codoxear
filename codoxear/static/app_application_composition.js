@@ -4,6 +4,7 @@ import * as CodoxearConversationCopy from "./app_conversation_copy.js";
 import * as CodoxearCodeCopy from "./app_code_copy.js";
 import { createReviewCommentsStore } from "./app_review_comments_store.js";
 import { createReviewSelectionController, createTranscriptReviewCapture } from "./app_review_selection.js";
+import { createFileReviewController } from "./app_review_file.js";
 import { createReviewMarginController } from "./app_review_margin.js";
 import { createReviewTrayController } from "./app_review_tray.js";
 import * as CodoxearDiagnostics from "./app_diagnostics.js";
@@ -288,6 +289,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (unattendedController) unattendedController.dispose();
           if (fileOpsController) fileOpsController.dispose();
           filePickerSearchState.dispose();
+          fileReviewController?.dispose();
           reviewSelectionController?.dispose();
           reviewTrayController?.dispose();
           reviewMarginController?.dispose();
@@ -570,6 +572,7 @@ import * as CodoxearWiring from "./app_wiring.js";
 
         // Review comments store
         const reviewCommentsStore = createReviewCommentsStore(wiring.createReviewStoreOptions({ storageGetItem, storageSetItem }));
+        let fileReviewController = null;
         let reviewMarginController = null;
         let reviewTrayController = null;
         let reviewSelectionController = null;
@@ -875,7 +878,10 @@ import * as CodoxearWiring from "./app_wiring.js";
           // hands over a blob whose name and type it owns. Resolved per click
           // because the iOS viewport controller is created later in this scope.
           shouldBufferDownload: () => iosViewportController.isIOS(),
-          onReviewSurfaceChanged: () => reviewMarginController?.render(),
+          onReviewSurfaceChanged: () => {
+            fileReviewController?.surfaceChanged();
+            reviewMarginController?.render();
+          },
           subscribeTheme: (subscriber) => themeController.subscribe(subscriber),
           sessionLaunchFailed, normalizeLineNumber, markdownPreviewHtml,
           blockedFileMessage, listFromFilesField, listFromFileRecords, baseName,
@@ -1353,12 +1359,19 @@ import * as CodoxearWiring from "./app_wiring.js";
         const windowTarget = window;
         const store = reviewCommentsStore;
         const hintActive = () => hintModeController.isActive();
-        const selectionBlocked = () => hintActive() || modalIsolationTargets.some(isModalTargetOpen);
+        const selectionBlocked = () => hintActive() || (isFileViewerOpen()
+          ? fileOpsController.hasBlockingFileEditorModal() : modalIsolationTargets.some(isModalTargetOpen));
+        function reviewShortcutBlocked(target) {
+          if (selectionBlocked()) return true;
+          if (target?.ownerDocument !== document) return Boolean(target?.closest?.('textarea, input, [contenteditable]'));
+          if (isFileViewerOpen() && target?.closest?.('.monaco-editor')) return !fileOpsController.fileReviewEditorAvailable();
+          return isTextEntryElement(target);
+        }
         const readTranscriptSelection = createTranscriptReviewCapture(wiring.createTranscriptReviewCaptureOptions({ chatInner, documentTarget, sessionState }));
         reviewSelectionController = createReviewSelectionController(wiring.createReviewSelectionOptions({
           documentTarget, windowTarget, addAppEvent, store, sessionState,
-          readSelection: readTranscriptSelection,
-          shortcutBlocked: target => selectionBlocked() || isTextEntryElement(target),
+          readSelection: () => isFileViewerOpen() ? fileReviewController?.readSelection() : readTranscriptSelection(),
+          shortcutBlocked: reviewShortcutBlocked,
           selectionBlocked, hintActive,
           isSheet: () => window.matchMedia('(max-width: 700px), (pointer: coarse)').matches,
           viewportSnapshot: iosViewportController.viewportSnapshot,
@@ -1377,20 +1390,38 @@ import * as CodoxearWiring from "./app_wiring.js";
           getComposerText: () => textarea.value,
           focusComposer: () => textarea.focus(),
           setToast, confirmAction: confirmApp,
+          prepareInsert: async () => !isFileViewerOpen() || (await fileOpsController.requestHideFileViewer()),
           jumpToItem: async item => {
-            if (item.source !== 'transcript') return false;
+            if (item.source === 'file') return fileReviewController.jump(item);
+            if (isFileViewerOpen() && !(await fileOpsController.requestHideFileViewer())) return false;
             const anchor = item.anchor.passages?.[0] || item.anchor;
             if (!(await chatNavigationController.jumpToTranscriptAnchor(anchor))) return false;
             reviewMarginController.flash(item.id);
             return true;
           },
         }));
-        addAppEvent(window, 'keydown', event => {
-          if (event.defaultPrevented || event.isComposing || hintActive() || isModalTargetOpen(appConfirm)) return;
-          if (!(reviewSelectionController.handleKey(event) || (event.key === 'Escape' && reviewTrayController.handleEscape()))) return;
+        function handleReviewKey(event) {
+          if (event.defaultPrevented || event.isComposing || selectionBlocked()) return;
+          if (!(reviewSelectionController.handleKey(event) || (event.key === 'Escape' &&
+            (reviewTrayController.handleEscape() || fileReviewController?.handleEscape())))) return;
           event.preventDefault();
           event.stopPropagation();
-        }, true);
+        }
+        fileReviewController = createFileReviewController(wiring.createFileReviewOptions({
+          documentTarget, windowTarget, viewer: fileViewer, host: fileDiff, addAppEvent, sessionState, store,
+          currentSurface: fileOpsController.currentFileReviewSurface,
+          openFile: fileOpsController.showFileViewer,
+          canSelectEditor: fileOpsController.fileReviewEditorAvailable,
+          refreshSelection: reviewSelectionController.refreshSelection,
+          editComment: reviewSelectionController.edit,
+          openComment: reviewSelectionController.open,
+          resetSelection: reviewSelectionController.reset,
+          openReview: reviewTrayController.open,
+          closeReview: reviewTrayController.close,
+          subscribeTheme: callback => themeController.subscribe(callback),
+          handleReviewKey, selectionBlocked,
+        }));
+        addAppEvent(window, 'keydown', handleReviewKey, true);
 
         setActiveAppCleanup(cleanupApp);
         if (typeof window.__codoxearMarkBootstrapped === "function") window.__codoxearMarkBootstrapped();

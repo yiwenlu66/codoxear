@@ -42,10 +42,19 @@ function truncateQuote(text) {
 
 function formatEntry(item) {
   const lines = [];
-  if (item.location) lines.push("(" + item.location + ")");
+  const location = formatReviewLocation(item);
+  if (location) lines.push(location);
   lines.push(quoteLines(truncateQuote(item.quote)));
   if (item.comment) lines.push("comment: " + item.comment);
   return lines.join("\n");
+}
+
+function formatReviewLocation(item) {
+  const { line, endLine, page, selector } = item.anchor || {};
+  if (page) return `(page ${page}${item.kind === 'office' ? ' of converted preview' : ''})`;
+  const lines = line ? (endLine > line ? `(lines ${line}–${endLine})` : `(line ${line})`) : '';
+  if (selector) return [("(element: " + selector + ")"), lines].filter(Boolean).join(' ');
+  return lines || (item.location ? `(${item.location})` : '');
 }
 
 function firstPassage(item) {
@@ -83,4 +92,4 @@ function formatReviewComments(items) {
   return groups.map(group => `comments/questions on ${group.path || 'previous responses'}:\n\n${group.items.map(formatEntry).join('\n\n')}`).join('\n\n') + '\n';
 }
 
-export { formatReviewComments, groupReviewComments };
+export { formatReviewComments, groupReviewComments, formatReviewLocation };

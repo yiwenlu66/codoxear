@@ -1297,6 +1297,7 @@ syncFileButtonState();
       currentFileDirty,
       isFileViewerOpen,
       showFileViewer,
+      requestHideFileViewer,
       currentFileReviewSurface: () => reviewSurface,
       hasBlockingFileEditorModal,
       fileReviewEditorAvailable: () => !currentFileEditMode() || Boolean(fileVimRef.controller?.isNormalMode()),
