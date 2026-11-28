@@ -244,7 +244,7 @@
       }
     }
 
-    async function jumpToTranscriptAnchor(anchor) {
+    async function jumpToTranscriptAnchor(anchor, passageRect) {
       const session = sessionState.get("selected");
       const generation = currentGeneration();
       const match = { message_id: anchor.messageId, history_cursor: anchor.historyCursor };
@@ -254,7 +254,12 @@
         if (sessionState.get("selected") !== session || currentGeneration() !== generation || !loaded) return false;
         row = rowForMatch(match, assistantRows());
       }
-      return scrollToRow(row);
+      if (!row) return false;
+      const rect = passageRect(row, anchor);
+      if (!chatEl || !rect) return scrollToRow(row);
+      chatEl.scrollBy({ top: rect.top - chatEl.getBoundingClientRect().top - chatEl.clientHeight / 3, behavior: 'auto' });
+      pulseNavigatedRow(row);
+      return true;
     }
 
     async function materializeNeighbor(direction, match) {

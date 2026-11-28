@@ -81,7 +81,11 @@ function groupReviewComments(items) {
     byFile.get(item.path).push(item);
   }
   for (const [path, fileItems] of byFile) {
-    groups.push({ path, items: fileItems.sort((a, b) => comparePosition(a.anchor || {}, b.anchor || {}, ['page', 'line', 'column', 'startOffset']) || a.order - b.order) });
+    const oneSurface = new Set(fileItems.map(item => item.anchor?.surface)).size === 1;
+    const allLocated = fileItems.every(item => item.anchor?.line || item.anchor?.page);
+    const keys = oneSurface && !allLocated && fileItems.every(item => item.anchor?.startOffset !== undefined)
+      ? ['page', 'startOffset'] : ['page', 'line', 'column', 'startOffset'];
+    groups.push({ path, items: fileItems.sort((a, b) => comparePosition(a.anchor || {}, b.anchor || {}, keys) || a.order - b.order) });
   }
   return groups;
 }

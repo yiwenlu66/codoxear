@@ -50,7 +50,7 @@ function makeQuoteAnchor(text, start, end) {
   };
 }
 
-function captureReviewRange(projection, range) {
+function captureReviewRange(projection, range, { trim = true } = {}) {
   let start = null;
   let end = null;
   for (const part of projection.parts) {
@@ -65,6 +65,7 @@ function captureReviewRange(projection, range) {
   if (start === null) return null;
   const exact = projection.text.slice(start, end);
   if (!exact.trim()) return null;
+  if (!trim) return makeQuoteAnchor(projection.text, start, end);
   return makeQuoteAnchor(projection.text, start + exact.length - exact.trimStart().length, start + exact.trimEnd().length);
 }
 

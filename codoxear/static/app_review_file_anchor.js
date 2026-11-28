@@ -5,7 +5,7 @@ function lineAt(text, offset) {
 }
 
 function sourceLines(text, start, end) {
-  return { line: lineAt(text, start), endLine: lineAt(text, Math.max(start, end - 1)), column: start - text.lastIndexOf('\n', start - 1) };
+  return { line: lineAt(text, start), endLine: lineAt(text, Math.max(start, end - 1)), column: start - text.slice(0, start).lastIndexOf('\n') };
 }
 
 // Rendered selections can span Markdown markup or HTML tags. Use a unique

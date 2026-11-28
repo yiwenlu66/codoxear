@@ -14,7 +14,7 @@ function createReviewMarginController(options = {}) {
   const chatInner = options.chatInner;
   const store = options.store;
   const sessionState = options.sessionState;
-  const { isFileViewerOpen, requestAnimationFrame, documentTarget: document, windowTarget: view, addAppEvent } = options;
+  const { isFileViewerOpen, requestAnimationFrame, documentTarget: document, windowTarget: view, addAppEvent, subscribeTranscriptCommit, subscribeFileReviewSurface } = options;
   
   if (!chat || !chatInner) throw new TypeError("chat/chatInner required");
   if (!store || typeof store.get !== "function") throw new TypeError("store required");
@@ -265,6 +265,13 @@ function createReviewMarginController(options = {}) {
     });
   }
 
+  function passageRect(row, passage) {
+    const body = row?.querySelector('.md');
+    if (!body) return null;
+    const projection = projectReviewText(body);
+    return reviewRects(reviewRanges(projection, resolveQuoteAnchor(projection.text, passage)))[0] || null;
+  }
+
   function flash(id) {
     view.clearTimeout(activeTimer);
     setActive(id);
@@ -280,17 +287,21 @@ function createReviewMarginController(options = {}) {
   observer?.observe(chatInner);
   const unwatchStore = store.subscribe(scheduleRender);
   const unwatchSession = sessionState.subscribe('selected', scheduleRender);
+  const unwatchTranscript = subscribeTranscriptCommit(scheduleRender);
+  const unwatchViewer = subscribeFileReviewSurface(scheduleRender);
   scheduleRender();
 
   return Object.freeze({
-    render: scheduleRender,
     flash,
+    passageRect,
     dispose() {
       view.cancelAnimationFrame(rafHandle);
       view.clearTimeout(activeTimer);
       observer?.disconnect();
       unwatchStore();
       unwatchSession();
+      unwatchTranscript();
+      unwatchViewer();
       closePopover();
       layer?.remove();
       paintReviewHighlights(view, 'codoxear-comment', []);

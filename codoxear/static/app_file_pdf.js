@@ -175,23 +175,24 @@
       return container;
     }
 
-    function renderPageIntoSlot(state, pdfjs, firstPage, scale, slot) {
+    function renderPageIntoSlot(state, pdfjs, firstPage, fitWidth, slot) {
       const pageNumber = Number(slot.dataset.pageNumber);
       if (state.rendered.has(pageNumber)) return Promise.resolve(slot);
       if (state.rendering.has(pageNumber)) return state.rendering.get(pageNumber);
-      const promise = renderPage(state, pdfjs, firstPage, scale, slot, pageNumber)
+      const promise = renderPage(state, pdfjs, firstPage, fitWidth, slot, pageNumber)
         .finally(() => state.rendering.delete(pageNumber));
       state.rendering.set(pageNumber, promise);
       return promise;
     }
 
-    async function renderPage(state, pdfjs, firstPage, scale, slot, pageNumber) {
+    async function renderPage(state, pdfjs, firstPage, fitWidth, slot, pageNumber) {
       const { pdf, request } = state;
       slot.classList.add("rendering");
       try {
         const page = pageNumber === 1 ? firstPage : await pdf.getPage(pageNumber);
         if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return;
-        const viewport = page.getViewport({ scale });
+        const unit = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: fitWidth / Math.max(1, unit.width) });
         const outputScale = devicePixelRatio() || 1;
         const canvas = createCanvas();
         const context = canvas.getContext("2d", { alpha: false });
@@ -210,6 +211,8 @@
         state.renderTasks.add(task);
         try { await task.promise; } finally { state.renderTasks.delete(task); }
         if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return;
+        slot.style.width = canvas.style.width;
+        slot.style.minHeight = canvas.style.height;
         slot.replaceChildren(canvas);
         slot.classList.remove("rendering");
         // The text layer shares the page, scale, and lifecycle of the canvas;
@@ -335,12 +338,12 @@
         ensureCurrentPage = pageNumber => {
           const slot = slots[pageNumber - 1];
           if (!slot || !isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return Promise.resolve(null);
-          return renderPageIntoSlot(state, pdfjs, firstPage, scale, slot);
+          return renderPageIntoSlot(state, pdfjs, firstPage, maxWidth, slot);
         };
         state.observer = new IntersectionObserverCtor(
           (entries) => {
             for (const entry of entries) {
-              if (entry.isIntersecting) void renderPageIntoSlot(state, pdfjs, firstPage, scale, entry.target);
+              if (entry.isIntersecting) void renderPageIntoSlot(state, pdfjs, firstPage, maxWidth, entry.target);
             }
           },
           { root: host, rootMargin: "900px 0px" }

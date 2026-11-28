@@ -2,11 +2,11 @@ import * as CodoxearChatInteraction from "./app_chat_interaction.js";
 import * as CodoxearClipboard from "./app_file_ops.js";
 import * as CodoxearConversationCopy from "./app_conversation_copy.js";
 import * as CodoxearCodeCopy from "./app_code_copy.js";
-import { createReviewCommentsStore } from "./app_review_comments_store.js";
-import { createReviewSelectionController, createTranscriptReviewCapture } from "./app_review_selection.js";
-import { createFileReviewController } from "./app_review_file.js";
-import { createReviewMarginController } from "./app_review_margin.js";
-import { createReviewTrayController } from "./app_review_tray.js";
+import * as CodoxearReviewStore from "./app_review_comments_store.js";
+import * as CodoxearReviewSelection from "./app_review_selection.js";
+import * as CodoxearReviewFile from "./app_review_file.js";
+import * as CodoxearReviewMargin from "./app_review_margin.js";
+import * as CodoxearReviewTray from "./app_review_tray.js";
 import * as CodoxearDiagnostics from "./app_diagnostics.js";
 import * as CodoxearDialogMenu from "./app_dialog_menu.js";
 import * as CodoxearFileEditorOps from "./app_file_editor_ops.js";
@@ -571,7 +571,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         }
 
         // Review comments store
-        const reviewCommentsStore = createReviewCommentsStore(wiring.createReviewStoreOptions({ storageGetItem, storageSetItem }));
+        const reviewCommentsStore = CodoxearReviewStore.createReviewCommentsStore(wiring.createReviewStoreOptions({ storageGetItem, storageSetItem }));
         let fileReviewController = null;
         let reviewMarginController = null;
         let reviewTrayController = null;
@@ -674,7 +674,6 @@ import * as CodoxearWiring from "./app_wiring.js";
           restoreUndeliveredDraft: restoreUndeliveredDraft,
           isAppDisposed: () => appDisposed,
           isFileViewerOpen: () => fileOpsController?.isFileViewerOpen() || false,
-          onTranscriptCommit: () => reviewMarginController?.render(),
           upgradeCandidateFileRefs: (...args) => fileOpsController.fileReferenceRuntime.upgradeCandidateRefs(...args),
           $: $,
           ATTACH_UPLOAD_MAX_BYTES: ATTACH_UPLOAD_MAX_BYTES,
@@ -759,7 +758,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         }));
         ({ attachmentsController, messageFlowController } = chatInteractionController);
         const {
-          chatSearchController, chatNavigationController, hintModeController, sidebarController, transcriptSlotRuntime,
+          chatSearchController, chatNavigationController, hintModeController, sidebarController, transcriptSlotRuntime, subscribeTranscriptCommit,
           transcriptScrollRuntime, transcriptView, markClickLoad, olderLoadRuntime,
           saveTranscriptPosition, restoreTranscriptPosition, clearTranscriptPosition,
           resetChatRenderState, clearOlderLoadError,
@@ -878,10 +877,6 @@ import * as CodoxearWiring from "./app_wiring.js";
           // hands over a blob whose name and type it owns. Resolved per click
           // because the iOS viewport controller is created later in this scope.
           shouldBufferDownload: () => iosViewportController.isIOS(),
-          onReviewSurfaceChanged: () => {
-            fileReviewController?.surfaceChanged();
-            reviewMarginController?.render();
-          },
           subscribeTheme: (subscriber) => themeController.subscribe(subscriber),
           sessionLaunchFailed, normalizeLineNumber, markdownPreviewHtml,
           blockedFileMessage, listFromFilesField, listFromFileRecords, baseName,
@@ -1358,6 +1353,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         const documentTarget = document;
         const windowTarget = window;
         const store = reviewCommentsStore;
+        const { subscribeFileReviewSurface } = fileOpsController;
         const hintActive = () => hintModeController.isActive();
         const selectionBlocked = () => hintActive() || (isFileViewerOpen()
           ? fileOpsController.hasBlockingFileEditorModal() : modalIsolationTargets.some(isModalTargetOpen));
@@ -1367,8 +1363,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (isFileViewerOpen() && target?.closest?.('.monaco-editor')) return !fileOpsController.fileReviewEditorAvailable();
           return isTextEntryElement(target);
         }
-        const readTranscriptSelection = createTranscriptReviewCapture(wiring.createTranscriptReviewCaptureOptions({ chatInner, documentTarget, sessionState }));
-        reviewSelectionController = createReviewSelectionController(wiring.createReviewSelectionOptions({
+        const readTranscriptSelection = CodoxearReviewSelection.createTranscriptReviewCapture(wiring.createTranscriptReviewCaptureOptions({ chatInner, documentTarget, sessionState }));
+        reviewSelectionController = CodoxearReviewSelection.createReviewSelectionController(wiring.createReviewSelectionOptions({
           documentTarget, windowTarget, addAppEvent, store, sessionState,
           readSelection: () => isFileViewerOpen() ? fileReviewController?.readSelection() : readTranscriptSelection(),
           shortcutBlocked: reviewShortcutBlocked,
@@ -1377,10 +1373,11 @@ import * as CodoxearWiring from "./app_wiring.js";
           viewportSnapshot: iosViewportController.viewportSnapshot,
           subscribeViewport: iosViewportController.subscribeViewport,
         }));
-        reviewMarginController = createReviewMarginController(wiring.createReviewMarginOptions({
+        reviewMarginController = CodoxearReviewMargin.createReviewMarginController(wiring.createReviewMarginOptions({
           chat, chatInner, store, sessionState, isFileViewerOpen, requestAnimationFrame, documentTarget, windowTarget, addAppEvent,
+          subscribeTranscriptCommit, subscribeFileReviewSurface,
         }));
-        reviewTrayController = createReviewTrayController(wiring.createReviewTrayOptions({
+        reviewTrayController = CodoxearReviewTray.createReviewTrayController(wiring.createReviewTrayOptions({
           composerCtlStack: composer.querySelector('.composerCtlStack'),
           store, sessionState, documentTarget, windowTarget, addAppEvent,
           setComposerDraft: (sessionId, text) => {
@@ -1394,8 +1391,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           jumpToItem: async item => {
             if (item.source === 'file') return fileReviewController.jump(item);
             if (isFileViewerOpen() && !(await fileOpsController.requestHideFileViewer())) return false;
-            const anchor = item.anchor.passages?.[0] || item.anchor;
-            if (!(await chatNavigationController.jumpToTranscriptAnchor(anchor))) return false;
+            const anchor = item.anchor.passages?.[0] || { ...item.anchor, exact: item.quote };
+            if (!(await chatNavigationController.jumpToTranscriptAnchor(anchor, reviewMarginController.passageRect))) return false;
             reviewMarginController.flash(item.id);
             return true;
           },
@@ -1407,9 +1404,10 @@ import * as CodoxearWiring from "./app_wiring.js";
           event.preventDefault();
           event.stopPropagation();
         }
-        fileReviewController = createFileReviewController(wiring.createFileReviewOptions({
+        fileReviewController = CodoxearReviewFile.createFileReviewController(wiring.createFileReviewOptions({
           documentTarget, windowTarget, viewer: fileViewer, host: fileDiff, addAppEvent, sessionState, store,
           currentSurface: fileOpsController.currentFileReviewSurface,
+          subscribeFileReviewSurface,
           openFile: fileOpsController.showFileViewer,
           canSelectEditor: fileOpsController.fileReviewEditorAvailable,
           refreshSelection: reviewSelectionController.refreshSelection,

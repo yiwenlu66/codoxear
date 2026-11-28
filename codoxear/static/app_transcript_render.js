@@ -566,6 +566,12 @@ function clearTranscriptPosition(sessionId) {
   return transcriptPositionController.clear(sessionId);
 }
 
+const transcriptCommitListeners = new Set();
+function subscribeTranscriptCommit(listener) {
+  transcriptCommitListeners.add(listener);
+  return () => transcriptCommitListeners.delete(listener);
+}
+
 const transcriptDomRuntime = CodoxearTranscript.createTranscriptDomRuntime(wiring.createTranscriptDomOptions({
   root: chatInner,
   olderWrap,
@@ -579,10 +585,10 @@ const transcriptDomRuntime = CodoxearTranscript.createTranscriptDomRuntime(wirin
   scrollRuntime: transcriptScrollRuntime,
   defaultWindowRows: CHAT_DOM_WINDOW,
   afterDecorate: () => {
-    options.onTranscriptCommit?.();
     updateChatNavButtons();
     syncMessageCopyTabStops();
     if (chatSearchController.isOpen()) chatSearchController.refreshLoaded({ jump: false, preserveCurrent: true });
+    for (const listener of transcriptCommitListeners) listener();
   },
 }));
 
@@ -899,7 +905,7 @@ function prependOlderEvents(events, { preserveViewport = false, historyCursor = 
 
     return Object.freeze({
       transcriptSlotRuntime, typingRowRuntime, transcriptScrollRuntime, transcriptDomRuntime, transcriptPositionController,
-      transcriptEventRuntime, chatSearchController, chatNavigationController,
+      transcriptEventRuntime, chatSearchController, chatNavigationController, subscribeTranscriptCommit,
       resetChatRenderState, clearOlderLoadError, showOlderLoadError, setOlderState,
       clearTranscriptDom, clearRenderedTranscriptRange: () => getHistoryController().clearRenderedTranscriptRange(),
       initPageLimit, activeTranscriptSnapshot, updateSessionTranscriptSlot, getSessionTranscriptSlot,

@@ -28,7 +28,7 @@ function previewContext(surface) {
 }
 
 function createFileReviewController({ documentTarget: doc, windowTarget: view, viewer, host, addAppEvent, sessionState, store,
-  currentSurface, openFile, canSelectEditor, refreshSelection, editComment, openComment, resetSelection,
+  currentSurface, subscribeFileReviewSurface, openFile, canSelectEditor, refreshSelection, editComment, openComment, resetSelection,
   openReview, closeReview, subscribeTheme, handleReviewKey, selectionBlocked }) {
   const actions = viewer.querySelector('.fileViewerHeader .actions');
   const pick = doc.createElement('button');
@@ -115,7 +115,7 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     const textRoot = paged ? from?.closest('.filePdfTextLayer') : root;
     if (!textRoot || (paged && (!root.contains(textRoot) || !textRoot.contains(to)))) return null;
     const projection = projectReviewText(textRoot);
-    const anchor = captureReviewRange(projection, range);
+    const anchor = captureReviewRange(projection, range, { trim: context.mode !== 'source' });
     if (!anchor) return null;
     const rect = reviewRects(reviewRanges(projection, { start: anchor.startOffset, end: anchor.endOffset })).at(-1);
     if (!rect) return null;
@@ -151,8 +151,9 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     const quote = elementReviewQuote(element);
     setPicking(false);
     if (!selector || !quote) return;
-    const position = Array.from(context.root.querySelectorAll('*')).indexOf(element);
-    const anchor = { surface: 'preview', selector, startOffset: position, ...locateReviewElementSource(surface.raw, element, context.root, quote, surface.kind) };
+    const projection = projectReviewText(context.root);
+    const firstPart = projection.parts.find(({ node }) => element.contains(node) || (element.compareDocumentPosition(node) & 4));
+    const anchor = { surface: 'preview', selector, startOffset: firstPart?.start ?? projection.text.length, ...locateReviewElementSource(surface.raw, element, context.root, quote, surface.kind) };
     openComment(capture({ anchor, quote, rect: translateRect(element.getBoundingClientRect(), context.frame) }));
   }
 
@@ -427,10 +428,11 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
   resize.observe(host);
   const unsubscribeStore = store.subscribe(refreshComments);
   const unsubscribeSession = sessionState.subscribe('selected', surfaceChanged);
+  const unsubscribeFileSurface = subscribeFileReviewSurface(surfaceChanged);
   const unsubscribeTheme = subscribeTheme(() => view.requestAnimationFrame(updateFrameStyle));
   updateControls();
 
-  return Object.freeze({ readSelection, surfaceChanged, jump, handleEscape() {
+  return Object.freeze({ readSelection, jump, handleEscape() {
     if (picking) { setPicking(false); return true; }
     if (popover) { closePopover(); return true; }
     return false;
@@ -439,6 +441,7 @@ function createFileReviewController({ documentTarget: doc, windowTarget: view, v
     view.clearTimeout(activeTimer);
     unsubscribeStore();
     unsubscribeSession();
+    unsubscribeFileSurface();
     unsubscribeTheme();
     resize.disconnect();
     monaco?.dispose();

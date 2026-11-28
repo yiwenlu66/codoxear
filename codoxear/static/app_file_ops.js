@@ -398,7 +398,7 @@ import * as CodoxearSessionEdit from "./app_session_edit.js";
       filePasteBackdrop, filePasteDialog, filePasteInput, fileEditBtn, fileVimModeChip, chatInner,
       codeBlockCopyRuntime, appConfirm, appConfirmFocusableControls, resolveAppConfirm,
       sendChoice, closeSendChoiceDialog, queueViewer, hideQueueViewer, helpViewer,
-      hideHelpViewer, diagViewer, hideDiagViewer, onReviewSurfaceChanged,
+      hideHelpViewer, diagViewer, hideDiagViewer,
     } = options;
     requireObject(wiring, "wiring");
     requireObject(codoxearFilePicker, "codoxearFilePicker");
@@ -547,7 +547,7 @@ const filePdfRenderRuntime = codoxearFileViewer.createFilePdfRenderRuntime(wirin
   setActivePdfRenderState: (state) => fileViewerController.setActivePdfRenderState(state),
   isActivePdfRenderState: (state) => fileViewerController.isActivePdfRenderState(state),
   updateFileTouchToolbar: () => updateFileTouchToolbar(),
-  onPageTextReady: () => onReviewSurfaceChanged?.(),
+  onPageTextReady: publishFileReviewSurface,
   IntersectionObserverCtor: typeof IntersectionObserver === "function" ? IntersectionObserver : null,
 }));
 const filePasteDialogRuntime = codoxearFileViewer.createFilePasteDialogRuntime(wiring.createFilePasteDialogOptions({
@@ -671,9 +671,17 @@ function setFileRenderSurface(surface) {
 }
 
 let reviewSurface = null;
+const fileReviewListeners = new Set();
+function subscribeFileReviewSurface(listener) {
+  fileReviewListeners.add(listener);
+  return () => fileReviewListeners.delete(listener);
+}
+function publishFileReviewSurface() {
+  for (const listener of fileReviewListeners) listener();
+}
 function resetFileViewerPanel() {
   reviewSurface = null;
-  onReviewSurfaceChanged?.();
+  publishFileReviewSurface();
   return fileViewerPanelRuntime.resetPanel();
 }
 
@@ -1031,7 +1039,7 @@ const fileViewerLifecycleRuntime = codoxearFileViewer.createFileViewerLifecycleR
   hideDisplay: () => fileViewerModalRuntime.hideDisplay(),
   finishHide: (state) => {
     fileViewerModalRuntime.finishHide(state);
-    onReviewSurfaceChanged?.();
+    publishFileReviewSurface();
     // Closing the viewer abandons any pending vim prefix (g/d) and sub-mode
     // so it cannot leak into the next viewer session.
     if (fileVimRef.controller) fileVimRef.controller.syncEditMode();
@@ -1056,7 +1064,7 @@ const fileViewerLifecycleRuntime = codoxearFileViewer.createFileViewerLifecycleR
   },
   showModal: ({ wasOpen = false, queryOpen = false } = {}) => {
     fileViewerModalRuntime.show({ wasOpen, queryOpen, activeElement: document.activeElement, ElementCtor: HTMLElement });
-    onReviewSurfaceChanged?.();
+    publishFileReviewSurface();
   },
   setFileViewMode: (nextMode) => setFileViewMode(nextMode),
   applyFileMode: () => applyFileMode(),
@@ -1216,7 +1224,7 @@ async function applyFileLoadResult(rel, result, request, { viewMode = "file" } =
     editor, root, frame,
     ensurePdfPage: filePdfRenderRuntime.ensurePage,
   });
-  onReviewSurfaceChanged?.();
+  publishFileReviewSurface();
   return true;
 }
 
@@ -1299,6 +1307,7 @@ syncFileButtonState();
       showFileViewer,
       requestHideFileViewer,
       currentFileReviewSurface: () => reviewSurface,
+      subscribeFileReviewSurface,
       hasBlockingFileEditorModal,
       fileReviewEditorAvailable: () => !currentFileEditMode() || Boolean(fileVimRef.controller?.isNormalMode()),
       handleFileViewerSessionUnavailable,
