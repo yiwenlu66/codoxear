@@ -160,7 +160,8 @@
     const setActivePdfRenderState = requireFunction(options.setActivePdfRenderState, "setActivePdfRenderState");
     const isActivePdfRenderState = requireFunction(options.isActivePdfRenderState, "isActivePdfRenderState");
     const updateFileTouchToolbar = requireFunction(options.updateFileTouchToolbar, "updateFileTouchToolbar");
-    const IntersectionObserverCtor = options.IntersectionObserverCtor;
+    const { IntersectionObserverCtor, onPageTextReady } = options;
+    let ensureCurrentPage = () => Promise.resolve(null);
 
     function preparePdfSurface(rel) {
       disposeFileEditor();
@@ -174,10 +175,18 @@
       return container;
     }
 
-    async function renderPageIntoSlot(state, pdf, firstPage, scale, slot, request) {
-      const pageNumber = Number(slot.dataset.pageNumber || "0");
-      if (!pageNumber || state.rendered.has(pageNumber) || state.rendering.has(pageNumber)) return;
-      state.rendering.add(pageNumber);
+    function renderPageIntoSlot(state, pdfjs, firstPage, scale, slot) {
+      const pageNumber = Number(slot.dataset.pageNumber);
+      if (state.rendered.has(pageNumber)) return Promise.resolve(slot);
+      if (state.rendering.has(pageNumber)) return state.rendering.get(pageNumber);
+      const promise = renderPage(state, pdfjs, firstPage, scale, slot, pageNumber)
+        .finally(() => state.rendering.delete(pageNumber));
+      state.rendering.set(pageNumber, promise);
+      return promise;
+    }
+
+    async function renderPage(state, pdfjs, firstPage, scale, slot, pageNumber) {
+      const { pdf, request } = state;
       slot.classList.add("rendering");
       try {
         const page = pageNumber === 1 ? firstPage : await pdf.getPage(pageNumber);
@@ -199,20 +208,41 @@
           background: "rgb(255, 255, 255)",
         });
         state.renderTasks.add(task);
-        await task.promise;
-        state.renderTasks.delete(task);
+        try { await task.promise; } finally { state.renderTasks.delete(task); }
         if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return;
         slot.replaceChildren(canvas);
         slot.classList.remove("rendering");
+        // The text layer shares the page, scale, and lifecycle of the canvas;
+        // the review projection never reopens the PDF or races its lazy loader.
+        if (typeof pdfjs.renderTextLayer === "function" && typeof page.streamTextContent === "function") {
+          const layer = el("div", { class: "filePdfTextLayer textLayer" });
+          layer.style.setProperty("--scale-factor", String(viewport.scale));
+          slot.appendChild(layer);
+          let textTask;
+          try {
+            textTask = pdfjs.renderTextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport });
+            state.renderTasks.add(textTask);
+            await textTask.promise;
+          } catch (error) {
+            layer.remove();
+            if (isActivePdfRenderState(state) && isCurrentFileOpenRequest(request)) {
+              console.warn(`PDF page ${pageNumber} text layer unavailable`, error);
+            }
+          } finally {
+            if (textTask) state.renderTasks.delete(textTask);
+          }
+        }
+        if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return null;
         state.rendered.add(pageNumber);
+        onPageTextReady?.();
+        return slot;
       } catch (e) {
         if (e && e.name === "RenderingCancelledException") return;
         if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return;
         slot.textContent = `Page ${pageNumber} failed to render: ${e && e.message ? e.message : "PDF renderer unavailable"}. Use Download for the original file.`;
         slot.classList.add("failed");
-      } finally {
-        state.rendering.delete(pageNumber);
       }
+      return null;
     }
 
     function documentPreviewError(stage, message) {
@@ -259,6 +289,7 @@
 
     async function render(rel, url, request, { downloadUrl = url, prepareDocument = false } = {}) {
       if (!isCurrentFileOpenRequest(request)) return false;
+      ensureCurrentPage = () => Promise.resolve(null);
       const container = preparePdfSurface(rel);
       try {
         if (prepareDocument) container.textContent = "Preparing document preview…";
@@ -275,7 +306,7 @@
           observer: null,
           renderTasks: new Set(),
           rendered: new Set(),
-          rendering: new Set(),
+          rendering: new Map(),
           pdf: null,
         };
         setActivePdfRenderState(state);
@@ -285,7 +316,7 @@
         const firstPage = await pdf.getPage(1);
         if (!isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return false;
         const unitViewport = firstPage.getViewport({ scale: 1 });
-        const maxWidth = Math.max(240, container.clientWidth - 24);
+        const maxWidth = Math.max(1, container.clientWidth - 32);
         const scale = maxWidth / Math.max(1, unitViewport.width);
         const pageWidth = Math.floor(unitViewport.width * scale);
         const pageHeight = Math.floor(unitViewport.height * scale);
@@ -300,15 +331,21 @@
           ]);
           container.appendChild(slot);
         }
+        const slots = Array.from(container.querySelectorAll(".filePdfPage"));
+        ensureCurrentPage = pageNumber => {
+          const slot = slots[pageNumber - 1];
+          if (!slot || !isActivePdfRenderState(state) || !isCurrentFileOpenRequest(request)) return Promise.resolve(null);
+          return renderPageIntoSlot(state, pdfjs, firstPage, scale, slot);
+        };
         state.observer = new IntersectionObserverCtor(
           (entries) => {
             for (const entry of entries) {
-              if (entry.isIntersecting) void renderPageIntoSlot(state, pdf, firstPage, scale, entry.target, request);
+              if (entry.isIntersecting) void renderPageIntoSlot(state, pdfjs, firstPage, scale, entry.target);
             }
           },
           { root: host, rootMargin: "900px 0px" }
         );
-        container.querySelectorAll(".filePdfPage").forEach((slot) => state.observer.observe(slot));
+        slots.forEach((slot) => state.observer.observe(slot));
         updateFileTouchToolbar();
         return true;
       } catch (e) {
@@ -337,7 +374,7 @@
       }
     }
 
-    return Object.freeze({ render });
+    return Object.freeze({ render, ensurePage: pageNumber => ensureCurrentPage(pageNumber) });
   }
 
 export { createFilePdfRenderRuntime };

@@ -2956,6 +2956,8 @@ select {
         background: var(--surface-pdf);
       }
       .filePdfPage {
+        position: relative;
+        box-sizing: content-box;
         max-width: 100%;
         display: flex;
         align-items: center;
@@ -2972,6 +2974,29 @@ select {
         height: auto;
         border-radius: var(--radius-card);
       }
+      /* PDF.js 4.2 renderTextLayer supplies inline offsets, transforms and
+         --scale-factor sizes. Its glyphs are transparent, not hidden, so the
+         browser uses the canvas-aligned native ranges for selection. */
+      .filePdfTextLayer {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        line-height: 1;
+        text-align: initial;
+        text-size-adjust: none;
+        -webkit-text-size-adjust: none;
+        transform-origin: 0 0;
+        user-select: text;
+      }
+      .filePdfTextLayer :is(span, br) {
+        position: absolute;
+        color: transparent;
+        white-space: pre;
+        cursor: text;
+        transform-origin: 0 0;
+      }
+      .filePdfTextLayer .markedContent { top: 0; height: 0; }
+      .filePdfTextLayer ::selection { background: var(--comment-highlight-active); }
       .filePdfPage.failed {
         color: var(--danger);
       }

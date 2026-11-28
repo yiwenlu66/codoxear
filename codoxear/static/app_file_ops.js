@@ -398,7 +398,7 @@ import * as CodoxearSessionEdit from "./app_session_edit.js";
       filePasteBackdrop, filePasteDialog, filePasteInput, fileEditBtn, fileVimModeChip, chatInner,
       codeBlockCopyRuntime, appConfirm, appConfirmFocusableControls, resolveAppConfirm,
       sendChoice, closeSendChoiceDialog, queueViewer, hideQueueViewer, helpViewer,
-      hideHelpViewer, diagViewer, hideDiagViewer
+      hideHelpViewer, diagViewer, hideDiagViewer, onReviewSurfaceChanged,
     } = options;
     requireObject(wiring, "wiring");
     requireObject(codoxearFilePicker, "codoxearFilePicker");
@@ -547,6 +547,7 @@ const filePdfRenderRuntime = codoxearFileViewer.createFilePdfRenderRuntime(wirin
   setActivePdfRenderState: (state) => fileViewerController.setActivePdfRenderState(state),
   isActivePdfRenderState: (state) => fileViewerController.isActivePdfRenderState(state),
   updateFileTouchToolbar: () => updateFileTouchToolbar(),
+  onPageTextReady: () => onReviewSurfaceChanged?.(),
   IntersectionObserverCtor: typeof IntersectionObserver === "function" ? IntersectionObserver : null,
 }));
 const filePasteDialogRuntime = codoxearFileViewer.createFilePasteDialogRuntime(wiring.createFilePasteDialogOptions({
@@ -669,7 +670,10 @@ function setFileRenderSurface(surface) {
   return fileRenderSurfaceRuntime.setSurface(surface);
 }
 
+let reviewSurface = null;
 function resetFileViewerPanel() {
+  reviewSurface = null;
+  onReviewSurfaceChanged?.();
   return fileViewerPanelRuntime.resetPanel();
 }
 
@@ -1027,6 +1031,7 @@ const fileViewerLifecycleRuntime = codoxearFileViewer.createFileViewerLifecycleR
   hideDisplay: () => fileViewerModalRuntime.hideDisplay(),
   finishHide: (state) => {
     fileViewerModalRuntime.finishHide(state);
+    onReviewSurfaceChanged?.();
     // Closing the viewer abandons any pending vim prefix (g/d) and sub-mode
     // so it cannot leak into the next viewer session.
     if (fileVimRef.controller) fileVimRef.controller.syncEditMode();
@@ -1049,12 +1054,10 @@ const fileViewerLifecycleRuntime = codoxearFileViewer.createFileViewerLifecycleR
   setStatus: (status) => {
     fileStatus.textContent = status;
   },
-  showModal: ({ wasOpen = false, queryOpen = false } = {}) => fileViewerModalRuntime.show({
-    wasOpen,
-    queryOpen,
-    activeElement: document.activeElement,
-    ElementCtor: HTMLElement,
-  }),
+  showModal: ({ wasOpen = false, queryOpen = false } = {}) => {
+    fileViewerModalRuntime.show({ wasOpen, queryOpen, activeElement: document.activeElement, ElementCtor: HTMLElement });
+    onReviewSurfaceChanged?.();
+  },
   setFileViewMode: (nextMode) => setFileViewMode(nextMode),
   applyFileMode: () => applyFileMode(),
   openFilePickerSearchQuery: (query, options) => openFilePickerSearchQuery(query, options),
@@ -1184,13 +1187,13 @@ function syncFileButtonState() {
   fileBtn.setAttribute("aria-label", label);
 }
 
-async function showFileViewer({ path = "", mode = "", manual = false, line = null, pickerQuery = "" } = {}) {
+async function showFileViewer({ path = "", mode = "", manual = false, line = null, pickerQuery = "", awaitFile = false } = {}) {
   void manual;
   if (selectedSessionLaunchFailed()) {
     setToast("failed launch has no file browser");
     return false;
   }
-  return await fileViewerLifecycleRuntime.show({ path, mode, line, pickerQuery });
+  return await fileViewerLifecycleRuntime.show({ path, mode, line, pickerQuery, awaitFile });
 }
 function hideFileViewer() {
   return fileViewerLifecycleRuntime.hide();
@@ -1199,7 +1202,22 @@ function handleFileViewerSessionUnavailable(sessionId) {
   return fileViewerController.handleFileViewerSessionUnavailable(sessionId);
 }
 async function applyFileLoadResult(rel, result, request, { viewMode = "file" } = {}) {
-  return await fileLoadResultRuntime.apply(rel, result, request, { viewMode });
+  const applied = await fileLoadResultRuntime.apply(rel, result, request, { viewMode });
+  if (!applied || !isCurrentFileOpenRequest(request)) return false;
+  const path = typeof result.path === "string" && result.path.startsWith("/") ? result.path : "";
+  if (!path) return true;
+  const editorKind = currentFileEditorKind();
+  const editor = editorKind === "file" ? fileEditorRuntime.activeCodeEditor(editorKind) : null;
+  const root = fileDiff.querySelector('.fileMarkdownPreview, .filePlainFallbackText, .filePdfPages');
+  const frame = fileDiff.querySelector('.fileHtmlPreview');
+  reviewSurface = Object.freeze({
+    path, sessionId: request.sessionId, kind: result.kind, displayPath: rel,
+    raw: typeof result.text === "string" ? result.text : "",
+    editor, root, frame,
+    ensurePdfPage: filePdfRenderRuntime.ensurePage,
+  });
+  onReviewSurfaceChanged?.();
+  return true;
 }
 
 const filePickerOpsBinding = filePickerOpsModule;
@@ -1278,6 +1296,10 @@ syncFileButtonState();
       ensureCurrentFileViewerSession,
       currentFileDirty,
       isFileViewerOpen,
+      showFileViewer,
+      currentFileReviewSurface: () => reviewSurface,
+      hasBlockingFileEditorModal,
+      fileReviewEditorAvailable: () => !currentFileEditMode() || Boolean(fileVimRef.controller?.isNormalMode()),
       handleFileViewerSessionUnavailable,
       refreshFileCandidates,
       dispose() {

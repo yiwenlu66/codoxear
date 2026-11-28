@@ -278,7 +278,7 @@
       };
     }
 
-    async function show({ path = "", mode = "", line = null, pickerQuery = "" } = {}) {
+    async function show({ path = "", mode = "", line = null, pickerQuery = "", awaitFile = false } = {}) {
       const deps = ensureSessionDeps();
       const transition = sessionTransitionDeps();
       const ui = showDeps();
@@ -321,10 +321,11 @@
       const target = transition.resolveOpenTarget({ sessionId: sid, explicitPath, explicitLine: line });
       if (target.kind === "path") {
         deps.setFilePath(target.path, { line: target.line, gitPath: target.gitPath, apiPath: target.apiPath });
-        void deps.openFilePathWithResolvedMode(target.path, { line: target.line, changed: target.changed, gitPath: target.gitPath, apiPath: target.apiPath, mode: explicitOpenMode, isCurrent: () => isSessionCurrent(sid, syncToken) }).catch((error) => {
-          if (!isSessionCurrent(sid, syncToken)) return;
-          deps.setStatus(`error: ${error && error.message ? error.message : "unable to inspect path"}`);
+        const opened = deps.openFilePathWithResolvedMode(target.path, { line: target.line, changed: target.changed, gitPath: target.gitPath, apiPath: target.apiPath, mode: explicitOpenMode, isCurrent: () => isSessionCurrent(sid, syncToken) }).catch((error) => {
+          if (isSessionCurrent(sid, syncToken)) deps.setStatus(`error: ${error && error.message ? error.message : "unable to inspect path"}`);
+          return false;
         });
+        if (awaitFile) return Boolean(await opened) && isSessionCurrent(sid, syncToken);
         return true;
       }
       deps.renderEmptyFileViewerTarget();

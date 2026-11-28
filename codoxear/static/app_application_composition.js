@@ -875,6 +875,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           // hands over a blob whose name and type it owns. Resolved per click
           // because the iOS viewport controller is created later in this scope.
           shouldBufferDownload: () => iosViewportController.isIOS(),
+          onReviewSurfaceChanged: () => reviewMarginController?.render(),
           subscribeTheme: (subscriber) => themeController.subscribe(subscriber),
           sessionLaunchFailed, normalizeLineNumber, markdownPreviewHtml,
           blockedFileMessage, listFromFilesField, listFromFileRecords, baseName,
