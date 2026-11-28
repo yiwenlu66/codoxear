@@ -589,24 +589,28 @@ import * as CodoxearUrls from "./app_application.js";
   }
 
   // One prose run: the text between code fences, with code spans already
-  // removed. The block delimiters (`\[...\]`, `\(...\)`, `$$...$$`) are
-  // matched over the whole run, because `$$` on a line of its own — how every
-  // agent writes display math — puts its delimiters on separate lines. Like
-  // Pandoc's tex_math_dollars, the span may not contain a blank line: that is
-  // the boundary that keeps two stray `$$` in ordinary prose from swallowing
-  // the paragraphs between them. Inline `$...$` stays per-line, because its
-  // span cannot cross a newline at all.
-  const DISPLAY_DOLLAR_MATH_RE = /\$\$((?:(?!\n[ \t]*\n)[\s\S])+?)\$\$/g;
+  // removed. Display delimiters are matched over the whole run, because an
+  // agent writes display math with `$$` on lines of its own. The two forms are
+  // kept apart so neither widens the other's blast radius:
+  //  - a block equation opens its line and closes its line, and may not
+  //    contain a blank line (Pandoc's tex_math_dollars boundary), so stray
+  //    `$$` in ordinary prose can never pair across paragraphs;
+  //  - a single-line `$$…$$` keeps the per-line rule this file has always had.
+  // Inline `$…$` stays per-line too: its span cannot cross a newline at all.
+  const INLINE_DISPLAY_DOLLAR_MATH_RE = /\$\$([^\n]+?)\$\$/g;
+  const BLOCK_DISPLAY_DOLLAR_MATH_RE = /^[ \t]{0,3}\$\$((?:(?!\n[ \t]*\n)[\s\S])+?)\$\$[ \t]{0,3}$/gm;
   function extractMathFromProse(text, store) {
     const blockMath = String(text)
       .replace(/\\\[([\s\S]+?)\\\]/g, (_m, body) => storeMath(store, body, true))
       .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body) => storeMath(store, body, false))
-      .replace(DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true));
+      .replace(BLOCK_DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true));
     return blockMath
       .split("\n")
-      // Pandoc tex_math_dollars: delimiters flank non-space, and a closing
-      // dollar cannot be followed by a digit so ordinary dollar amounts remain literal.
-      .map((line) => line.replace(/\$(?!\$|\s)([^$]*?\S)\$(?!\$|\d)/g, (_m, body) => storeMath(store, body, false)))
+      .map((line) => line
+        .replace(INLINE_DISPLAY_DOLLAR_MATH_RE, (_m, body) => storeMath(store, body, true))
+        // Pandoc tex_math_dollars: delimiters flank non-space, and a closing
+        // dollar cannot be followed by a digit so ordinary dollar amounts remain literal.
+        .replace(/\$(?!\$|\s)([^$]*?\S)\$(?!\$|\d)/g, (_m, body) => storeMath(store, body, false)))
       .join("\n");
   }
 

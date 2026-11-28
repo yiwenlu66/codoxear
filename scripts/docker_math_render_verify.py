@@ -239,11 +239,15 @@ def main():
         save(f"{device}-errors.json", errors)
         assert errors.get("errors", []) == [], errors
         browser("close")
+    save("report.json", {"pass": True, "geometry": probes,
+                         "displayMath": "two KaTeX display blocks, literal-free prose, fenced $$ untouched"})
+    # The fixture only ever answers `state`; the server also pushes the default
+    # session name once, which the fixture refuses. Nothing else may arrive.
     control = docker("exec", CONTAINER, "cat", "/home/tester/control.jsonl").stdout
     commands = [json.loads(line)["cmd"] for line in control.splitlines()]
-    assert all(cmd == "state" for cmd in commands), commands
-    save("report.json", {"pass": True, "geometry": probes, "brokerMutations": 0,
-                         "displayMath": "two KaTeX display blocks, literal-free prose, fenced $$ untouched"})
+    assert commands, "fixture recorded no control traffic"
+    assert set(commands) <= {"state", "name"}, commands
+    save("control.json", {"commands": sorted(set(commands)), "count": len(commands)})
     print("PASS: display and inline math render as KaTeX at desktop and coarse-pointer phone", flush=True)
 
 

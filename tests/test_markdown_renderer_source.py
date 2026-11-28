@@ -104,6 +104,18 @@ class TestMarkdownRendererSource(unittest.TestCase):
         self.assertEqual(markdown, parsed)
         self.assertNotIn("md-math-fallback", html)
 
+    def test_single_line_display_math_keeps_rendering_in_prose(self) -> None:
+        parsed, html = run_renderer_with_marked_stub("显示公式 $$\\frac{a}{b}$$ 结束")
+        self.assertEqual("显示公式 @@MATH0@@ 结束", parsed)
+        self.assertIn('<span class="md-math-fallback md-math-display">\\[\\frac{a}{b}\\]</span>', html)
+
+    def test_midline_dollars_never_open_a_block_equation(self) -> None:
+        # Only a `$$` that opens its line may span lines, so an adjacent `$$$
+        # placeholder cannot pair with a real equation on a later line and
+        # swallow the text between them.
+        parsed, _html = run_renderer_with_marked_stub('call("$$$")\nand $$\\frac{a}{b}$$ end')
+        self.assertEqual('call("$$$")\nand @@MATH0@@ end', parsed)
+
     def test_inline_dollar_math_stays_within_a_line(self) -> None:
         parsed, _html = run_renderer_with_marked_stub("a $x\nb$ c")
         self.assertEqual("a $x\nb$ c", parsed)
