@@ -33,3 +33,4 @@ Boundary rule: broker/server/session/tmux verification is Docker-only. Host thro
   image's default executable-search locations (not only `/usr/local/bin`).
   Mocked voice/HLS unit tests must patch `voice_hls.resolve_executable`, so they
   remain runnable without optional FFmpeg/ffprobe installed.
+- Math-rendering acceptance: `scripts/docker_math_render_verify.py` serves a Pi transcript whose assistant message carries display math written with `$$` on their own lines, inline `$…$`, a fenced block containing `$$`, and a currency range, then reads the rendered DOM at desktop and coarse-pointer-phone metrics. It requires two `.katex-display` blocks, no `md-math-fallback`, no `$$` left in prose, the `\exp\!` / `\mid` annotations intact (markdown eats `\!` when a span leaks to marked), the fenced `$$` still literal with zero KaTeX inside `<pre>`, per-display `overflow-x: auto`, and zero page overflow. Artifacts stay under `/tmp/codoxear-math-render-results.*`.
