@@ -2,6 +2,11 @@ import * as CodoxearChatInteraction from "./app_chat_interaction.js";
 import * as CodoxearClipboard from "./app_file_ops.js";
 import * as CodoxearConversationCopy from "./app_conversation_copy.js";
 import * as CodoxearCodeCopy from "./app_code_copy.js";
+import { createReviewCommentsStore } from "./app_review_comments_store.js";
+import { formatReviewComments } from "./app_review_format.js";
+import { createTranscriptSelectionAdapter } from "./app_review_selection.js";
+import { createReviewMarginController } from "./app_review_margin.js";
+import { createReviewTrayController } from "./app_review_tray.js";
 import * as CodoxearDiagnostics from "./app_diagnostics.js";
 import * as CodoxearDialogMenu from "./app_dialog_menu.js";
 import * as CodoxearFileEditorOps from "./app_file_editor_ops.js";
@@ -560,6 +565,12 @@ import * as CodoxearWiring from "./app_wiring.js";
         function setToast(text) {
           return toastController.show(text);
         }
+
+        // Review comments store
+        const reviewCommentsStore = createReviewCommentsStore({
+          storageGetItem,
+          storageSetItem,
+        });
 
         const topbarController = codoxearTopbar.createTopbarController(wiring.createTopbarOptions({
           el,
@@ -1269,6 +1280,59 @@ import * as CodoxearWiring from "./app_wiring.js";
           clearTimeout,
           consoleError: (...args) => console.error(...args),
         }));
+
+        // Review comments: selection, margin, tray
+        let reviewMarginController = null;
+        let reviewTrayController = null;
+        let reviewSelectionAdapter = null;
+
+        function initReviewComments() {
+          reviewMarginController = createReviewMarginController({
+            chat,
+            chatInner,
+            store: reviewCommentsStore,
+            sessionState,
+            isFileViewerOpen: () => fileOpsController && fileOpsController.isOpen && fileOpsController.isOpen(),
+            requestAnimationFrame,
+          });
+
+          reviewTrayController = createReviewTrayController({
+            composerCtlStack: composer.querySelector('.composerCtlStack'),
+            store: reviewCommentsStore,
+            sessionState,
+            setComposerDraft: (sessionId, text) => {
+              if (composerController) {
+                composerController.setDraftFromServer(sessionId, text);
+                if (draftSyncController) draftSyncController.noteDraftEdited(text);
+              }
+            },
+            getComposerText: () => (textarea ? textarea.value : ""),
+            focusComposer: () => { if (textarea) textarea.focus(); },
+            setToast,
+            confirmAction: confirmApp,
+            marginController: reviewMarginController,
+            formatReviewComments,
+          });
+
+          reviewSelectionAdapter = createTranscriptSelectionAdapter({
+            document,
+            store: reviewCommentsStore,
+            sessionState,
+            isCoarse: () => matchMedia('(pointer: coarse)').matches,
+          });
+
+          // Subscribe to store changes
+          reviewCommentsStore.subscribe(() => {
+            if (reviewTrayController) reviewTrayController.update();
+            if (reviewMarginController) reviewMarginController.render();
+          });
+
+          // Subscribe to session changes
+          sessionState.subscribe((state) => {
+            if (reviewTrayController) reviewTrayController.update();
+            if (reviewMarginController) reviewMarginController.render();
+          });
+        }
         composerHistoryController = codoxearComposerHistory.createComposerHistoryController(wiring.createComposerHistoryOptions({
           textarea,
           sessionState,
