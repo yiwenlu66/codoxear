@@ -2,10 +2,13 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
+
 from codoxear.control_routes import ControlRouteDeps
 from codoxear.control_routes import handle_control_get_route
 from codoxear.control_routes import handle_control_post_route
 from codoxear.server import _match_session_route
+from codoxear.session_errors import SessionTextRequiredError
 
 
 class NotReady(Exception):
@@ -199,6 +202,35 @@ def test_send_route_preserves_allow_pending_and_commit_unknown_status() -> None:
     ) is True
     assert manager.calls == [("send", "s1", "go", True)]
     assert responses == [(504, {"error": "maybe sent", "commit_unknown": True})]
+
+
+@pytest.mark.parametrize(("body", "staged", "status", "dispatched"), [
+    ({"text": "", "allow_pending_attachment": True}, True, 200, True),
+    ({"text": "", "allow_pending_attachment": True}, False, 400, True),
+    ({"text": "", "allow_pending_attachment": True}, None, 400, True),
+    ({"text": ""}, True, 400, False),
+    ({"text": None, "allow_pending_attachment": True}, True, 400, False),
+])
+def test_send_route_requires_text_except_for_opted_in_staged_files(body, staged, status, dispatched) -> None:
+    class AttachmentManager(Manager):
+        def send(self, session_id, text, *, allow_pending_attachment=False):
+            result = super().send(session_id, text, allow_pending_attachment=allow_pending_attachment)
+            if staged is None:
+                raise KeyError(session_id)
+            if not staged:
+                raise SessionTextRequiredError()
+            return result
+
+    manager = AttachmentManager()
+    responses = []
+    assert handle_control_post_route(
+        Handler(body), path="/api/sessions/s1/send", manager=manager,
+        deps=_deps(responses), match_session_route=_match_session_route,
+    ) is True
+    assert manager.calls == ([('send', 's1', '', True)] if dispatched else [])
+    assert responses[0][0] == status
+    if status == 400:
+        assert responses[0][1] == {"error": "text required"}
 
 
 def test_send_route_forwards_only_valid_optional_send_id() -> None:

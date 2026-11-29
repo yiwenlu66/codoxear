@@ -284,6 +284,33 @@ def test_stop_unsubscribes_from_the_catalog() -> None:
     assert result == {"restores": 0}
 
 
+def test_undelivered_attachment_only_send_retracts_echo_without_restoring_blank_text() -> None:
+    result = run_flow(
+        """
+        const t = harness({ normalizedStagedAttachments: (list) => list ?? [] });
+        (async () => {
+          t.publish({ pending_attachment: true });
+          const rejectedEmpty = await t.controller.sendText('');
+          t.publish({ pending_attachment: true, staged_attachments: [{id: 'a1'}] });
+          const accepted = await t.controller.sendText('');
+          const submission = t.log.posts[0].body;
+          t.publish({ send_verdict: verdict(submission.send_id) });
+          t.publish({ send_verdict: verdict(submission.send_id) });
+          out({rejectedEmpty, accepted, submission, postCount: t.log.posts.length,
+            echo: t.log.appended[0].text, restores: t.log.restores, removed: t.log.removedRows,
+            toast: t.log.toasts.at(-1), running: t.sessionState.get('running')});
+        })().catch(e => { console.error(e); process.exitCode = 1; });
+        """
+    )
+    assert result["submission"].pop("send_id")
+    assert result == {
+        "rejectedEmpty": False, "accepted": True, "postCount": 1,
+        "submission": {"text": "", "allow_pending_attachment": True},
+        "echo": "1 attachment", "restores": [], "removed": ["local-1"],
+        "toast": "prompt did not reach the backend; reattach the files to retry", "running": False,
+    }
+
+
 def test_review_submissions_preserve_unacknowledged_drafts_and_restore_separate_inputs() -> None:
     result = run_flow(
         """

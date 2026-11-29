@@ -72,7 +72,7 @@ def run_controller_harness() -> dict[str, Any]:
         }}
         const noop = () => {{}};
 
-        function composerHarness({{ running = false, attachments = [], slashCommands = null }} = {{}}) {{
+        function composerHarness({{ running = false, attachments = [], catalogAttachments = [], slashCommands = null }} = {{}}) {{
           let submitCount = 0;
           const form = node({{ requestSubmit: () => {{ submitCount += 1; }} }});
           const textarea = node();
@@ -83,7 +83,7 @@ def run_controller_harness() -> dict[str, Any]:
           const sessionState = ctx.window.CodoxearSessionState.createSessionState({{ consoleError: noop }});
           sessionState.applyRuntime({{ selected: "sid", running }});
           const sessionCatalog = ctx.window.CodoxearSessionCatalog.createSessionCatalog({{ consoleError: noop }});
-          const sessionRow = {{ session_id: "sid", launch_state: "ready" }};
+          const sessionRow = {{ session_id: "sid", launch_state: "ready", staged_attachments: catalogAttachments }};
           if (slashCommands) sessionRow.slash_commands = slashCommands;
           sessionCatalog.set("latestSessions", [sessionRow]);
           const controller = ctx.window.CodoxearComposer.createComposerController({{
@@ -112,8 +112,13 @@ def run_controller_harness() -> dict[str, Any]:
         text.textarea.emit("input");
         await text.form.onsubmit({{ preventDefault: noop }});
 
-        const queuedWithAttachment = composerHarness({{ running: true, attachments: [{{ id: "a1" }}] }});
-        queuedWithAttachment.textarea.value = "wait";
+        const attachmentOnly = composerHarness({{ attachments: [{{ id: "a1" }}] }});
+        await attachmentOnly.form.onsubmit({{ preventDefault: noop }});
+
+        const catalogAttachmentOnly = composerHarness({{ catalogAttachments: [{{ id: "a1" }}] }});
+        await catalogAttachmentOnly.form.onsubmit({{ preventDefault: noop }});
+
+        const queuedWithAttachment = composerHarness({{ running: true, catalogAttachments: [{{ id: "a1" }}] }});
         await queuedWithAttachment.form.onsubmit({{ preventDefault: noop }});
 
         const attachBtn = node();
@@ -183,6 +188,8 @@ def run_controller_harness() -> dict[str, Any]:
           empty: {{ disabled: empty.sendBtn.disabled, calls: empty.calls }},
           text: {{ disabled: text.sendBtn.disabled, calls: text.calls }},
           queuedWithAttachment: {{ queueDisabled: queuedWithAttachment.sendChoiceLaterBtn.disabled }},
+          attachmentOnly: {{ disabled: attachmentOnly.sendBtn.disabled, calls: attachmentOnly.calls }},
+          catalogAttachmentOnly: {{ disabled: catalogAttachmentOnly.sendBtn.disabled, calls: catalogAttachmentOnly.calls }},
           stagedAttachment: {{ attachDisabled: attachBtn.disabled }},
           emptyQueue: {{ disabled: queueBtn.disabled }},
           slashPicker: {{
@@ -215,6 +222,13 @@ def test_text_draft_enables_send_and_reaches_the_send_boundary() -> None:
     result = run_controller_harness()
 
     assert result["text"] == {"disabled": False, "calls": [["send", "send this"]]}
+
+
+def test_empty_draft_can_send_a_locally_staged_or_catalog_attachment() -> None:
+    result = run_controller_harness()
+
+    assert result["attachmentOnly"] == {"disabled": False, "calls": [["send", ""]]}
+    assert result["catalogAttachmentOnly"] == {"disabled": False, "calls": [["send", ""]]}
 
 
 def test_staged_attachment_disables_the_send_after_current_choice() -> None:

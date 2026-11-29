@@ -7,6 +7,7 @@ from typing import Any, Callable, MutableMapping, TextIO
 from .file_upload import attachment_inject_text
 from .send_journal import SendJournal
 
+from .session_errors import SessionTextRequiredError
 from .session_input import apply_confirmed_send_success
 from .session_input import parse_confirmed_send_response
 from .session_input import require_send_preconditions
@@ -118,6 +119,11 @@ class SessionSendCoordinator:
                 session = self.sessions().get(session_id)
                 if not session:
                     raise KeyError("unknown session")
+                staged_entries = self.staged_attachments_for_session(session_id) if allow_pending_attachment else []
+                if not text.strip():
+                    if not staged_entries:
+                        raise SessionTextRequiredError()
+                    text = ""
                 local_queue_len = self.queue_len(session_id)
                 sock = require_send_preconditions(
                     session,
@@ -137,12 +143,11 @@ class SessionSendCoordinator:
                 current = self.sessions().get(session_id)
                 pre_send_log_path = current.log_path if current is not None else None
                 pre_send_log_size = self.log_size_or_none(pre_send_log_path)
-                staged_entries = self.staged_attachments_for_session(session_id) if allow_pending_attachment else []
             attachment_prefix = "".join(
                 attachment_inject_text(idx, Path(str(entry.get("path") or "")))
                 for idx, entry in enumerate(staged_entries, start=1)
             )
-            committed_text = f"{attachment_prefix}{text}" if attachment_prefix else text
+            committed_text = attachment_prefix + text if text else attachment_prefix.rstrip()
 
             journal_id, journal_warning = self._journal_submit(
                 session_id,

@@ -16,7 +16,7 @@ from codoxear.server import SessionManager
 from codoxear.server import _match_session_route
 from codoxear.session_manager_factories import CleanupFactoryDeps
 from codoxear.session_manager_factories import cleanup_coordinator_for_manager
-from codoxear.session_errors import SessionInjectionError
+from codoxear.session_errors import SessionInjectionError, SessionTextRequiredError
 
 
 def _rows(journal: SendJournal, sid: str) -> list[dict[str, Any]]:
@@ -212,6 +212,50 @@ class TestSendJournalSendPath(unittest.TestCase):
         self.assertEqual(submit["display_text"], "use this")
         self.assertEqual(submit["attachment_paths"], ["/tmp/uploads/s1/1_one.txt"])
         self.assertEqual(outcome["outcome"], "ack")
+
+    def test_attachment_only_send_commits_prefix_without_trailing_whitespace(self) -> None:
+        sid = "attachment-only"
+        mgr = self._mgr()
+        mgr._sessions[sid] = _make_session(sid)
+        mgr._sessions[sid].pending_attachment = True
+        mgr._pending_attachment_ids.add(sid)
+        paths = ["/tmp/uploads/one.png", "/tmp/uploads/two.txt"]
+        mgr._staged_attachments[sid] = [
+            {"id": f"a{idx}", "display_name": Path(path).name, "filename": Path(path).name,
+             "path": path, "size": 3, "created_ts": 1.0}
+            for idx, path in enumerate(paths)
+        ]
+        journal = self._journal(mgr)
+        expected = f"Attachment 1: {paths[0]}\nAttachment 2: {paths[1]}"
+        dispatched = []
+
+        def sock_call(_sock, req, **_kwargs):
+            dispatched.append(req["text"])
+            self.assertEqual([row["type"] for row in _rows(journal, sid)], ["submit"])
+            return {"queued": False, "queue_len": 0}
+
+        mgr._sock_call = sock_call
+        with self.assertRaises(SessionTextRequiredError):
+            mgr.send(sid, "")  # An actual staged file still requires opt-in.
+        result = mgr.send(sid, " \n\t", allow_pending_attachment=True)
+        self.assertEqual(dispatched, [expected])
+        self.assertEqual(result["attachments"], [])
+        self.assertFalse(result["pending_attachment"])
+        submit, outcome = _rows(journal, sid)
+        self.assertEqual((submit["text"], submit["display_text"], submit["attachment_paths"]), (expected, "", paths))
+        self.assertEqual((outcome["id"], outcome["outcome"]), (submit["id"], "ack"))
+
+    def test_empty_send_cannot_use_a_legacy_pending_flag_as_a_staged_file(self) -> None:
+        sid = "pending-only"
+        mgr = self._mgr()
+        mgr._sessions[sid] = _make_session(sid)
+        mgr._sock_call = lambda *_a, **_k: self.fail("invalid send reached broker")
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                mgr._sessions[sid].pending_attachment = pending
+                with self.assertRaises(SessionTextRequiredError):
+                    mgr.send(sid, "", allow_pending_attachment=True)
+        self.assertFalse(self._journal(mgr).path_for(sid).exists())
 
     def test_broker_call_raising_leaves_submit_and_error_outcome(self) -> None:
         sid = "s1"

@@ -1020,11 +1020,16 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       });
     }
 
+    function stagedAttachmentCount(sessionInfo) {
+      return getStagedAttachments().length || sessionInfo?.staged_attachments?.length || 0;
+    }
+
     function showSendChoice(raw, { opener = null } = {}) {
       prepareModalOpen();
       const focused = activeElement();
       sendChoiceReturnFocusEl = isHTMLElement(opener) ? opener : isHTMLElement(focused) ? focused : null;
-      sendChoicePending = { sid: sessionState.get("selected"), text: raw, attachmentCount: getStagedAttachments().length };
+      const sid = sessionState.get("selected");
+      sendChoicePending = { sid, text: raw, attachmentCount: stagedAttachmentCount(getSessionInfo(sid)) };
       syncSendChoiceAttachmentPolicy();
       sendChoiceBackdrop.style.display = "block";
       sendChoice.style.display = "flex";
@@ -1112,10 +1117,11 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       if (quickSession.isStarting()) { setToast("Session starting…"); return; }
       const sessionId = sessionState.get("selected");
       if (!sessionId) { setToast("select a session first"); return; }
-      if (sessionLaunchFailed(getSessionInfo(sessionId))) { setToast("failed session cannot receive messages"); return; }
-      const raw = textarea.value;
-      if ((!raw.trim() && !options.reviewCommentsStore?.get(sessionId).length) || sessionState.get("sending")) return;
       const sessionInfo = getSessionInfo(sessionId);
+      if (sessionLaunchFailed(sessionInfo)) { setToast("failed session cannot receive messages"); return; }
+      const raw = textarea.value;
+      if (sessionState.get("sending")) return;
+      if (!raw.trim() && !options.reviewCommentsStore?.get(sessionId).length && !stagedAttachmentCount(sessionInfo)) return;
       if (unsupportedPiThinkingCommand(raw, sessionInfo)) {
         setToast("this session runs an older bridge — send /reload to enable /effort");
         return;

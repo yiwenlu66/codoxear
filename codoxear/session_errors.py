@@ -17,6 +17,11 @@ class SessionNotReadyError(RuntimeError):
     pass
 
 
+class SessionTextRequiredError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("text required")
+
+
 class SessionInjectionError(RuntimeError):
     pass
 

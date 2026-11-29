@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .attachment_resource import AttachmentPersistenceUncertain, upload_id_value
 from .quick_workspace import release_workspace
 from .server_http import BadRequestError, RequestPayloadTooLargeError
+from .session_errors import SessionTextRequiredError
 from .session_store import public_staged_attachment
 
 
@@ -315,10 +316,11 @@ def _handle_send(handler: Any, *, session_id: str, manager: Any, deps: ControlRo
         return
     obj = deps.read_json_body(handler)
     text = obj.get("text")
-    if not isinstance(text, str) or not text.strip():
+    allow_pending_attachment = bool(obj.get("allow_pending_attachment"))
+    has_text = isinstance(text, str) and bool(text.strip())
+    if not isinstance(text, str) or (not has_text and not allow_pending_attachment):
         deps.json_response(handler, 400, {"error": "text required"})
         return
-    allow_pending_attachment = bool(obj.get("allow_pending_attachment"))
     raw_send_id = obj.get("send_id")
     send_id = raw_send_id.strip() if isinstance(raw_send_id, str) else None
     if not isinstance(send_id, str) or re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", send_id) is None:
@@ -328,8 +330,14 @@ def _handle_send(handler: Any, *, session_id: str, manager: Any, deps: ControlRo
         if send_id is not None:
             send_kwargs["send_id"] = send_id
         res = manager.send(session_id, text, **send_kwargs)
+    except SessionTextRequiredError as e:
+        deps.json_response(handler, 400, {"error": str(e)})
+        return
     except KeyError:
-        deps.json_response(handler, 404, {"error": "unknown session"})
+        if has_text:
+            deps.json_response(handler, 404, {"error": "unknown session"})
+        else:
+            deps.json_response(handler, 400, {"error": "text required"})
         return
     except deps.session_not_ready_error as e:
         deps.json_response(handler, 409, {"error": str(e)})

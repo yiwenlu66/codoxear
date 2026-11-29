@@ -173,7 +173,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
         if (!verdict || typeof verdict !== "object" || verdict.verdict !== "undelivered" || verdict.send_id !== sendId) continue;
         outstandingDeliveries.delete(sendId);
         record.undelivered = true;
-        const { sessionId, localId, text, outgoing } = record;
+        const { sessionId, localId, text, outgoing, attachmentCount } = record;
         const recoveredComments = outgoing?.recover();
         dropPendingUser(sessionId, localId);
         removePendingUserRow(localId);
@@ -181,11 +181,14 @@ import * as CodoxearTranscript from "./app_transcript.js";
           sessionState.set("turnOpen", false);
           sessionState.applyRuntime({ running: false });
         }
-        const restored = (!text.trim() && recoveredComments) || restoreUndeliveredDraft(sessionId, text);
-        setToast(restored
+        const hasText = Boolean(text.trim());
+        const restored = hasText && restoreUndeliveredDraft(sessionId, text);
+        const notice = restored || (!hasText && recoveredComments)
           ? "prompt did not reach the backend — restored to draft"
           : recoveredComments ? "comments restored — recall the prompt with ↑ on an empty composer"
-          : "prompt did not reach the backend — recall it with ↑ on an empty composer");
+          : hasText ? "prompt did not reach the backend — recall it with ↑ on an empty composer"
+          : "prompt did not reach the backend";
+        setToast(attachmentCount ? `${notice}; reattach the files to retry` : notice);
       }
     }
 
@@ -646,7 +649,6 @@ import * as CodoxearTranscript from "./app_transcript.js";
       if (!sessionId || sessionState.get("sending")) return false;
       const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
       const text = outgoing?.text ?? raw;
-      if (!text?.trim()) return false;
       if (CodoxearNetwork.browserOffline(navigatorValue())) {
         setToast("Offline — reconnect to send.");
         return false;
@@ -668,8 +670,10 @@ import * as CodoxearTranscript from "./app_transcript.js";
         setToast("wait for the attachment upload to finish");
         return false;
       }
-      const localAttachmentCount = renderHere ? stagedAttachments.length : normalizedStagedAttachments(sessionInfo && sessionInfo.staged_attachments).length;
-      let allowPendingAttachment = localAttachmentCount > 0;
+      const attachmentCount = (renderHere && stagedAttachments.length) || normalizedStagedAttachments(sessionInfo?.staged_attachments).length;
+      const hasText = Boolean(text?.trim());
+      if (!hasText && !attachmentCount) return false;
+      let allowPendingAttachment = attachmentCount > 0;
       if (!allowPendingAttachment && sessionInfo && sessionInfo.pending_attachment) {
         const confirmed = await confirmAction({
           title: "Send pending attachment?",
@@ -690,15 +694,18 @@ import * as CodoxearTranscript from "./app_transcript.js";
       // send into a busy turn, or a control command, has no new turn to miss.
       const awaitsVerdict = renderHere && !sessionInfo?.external && !continuesOpenTurn && !isControlSlashCommand;
       const sendId = awaitsVerdict ? nextSendId(now()) : null;
-      const deliveryRecord = { sessionId, localId, text: raw, outgoing, ts: startedAt, undelivered: false };
+      const deliveryRecord = { sessionId, localId, text: raw, outgoing, attachmentCount, ts: startedAt, undelivered: false };
       if (sendId) recordOutstandingDelivery(sendId, deliveryRecord);
       if (renderHere && !continuesOpenTurn && !isControlSlashCommand) typingRowRuntime.resetTypingStats();
       if (renderHere && !renewsTranscript && !isControlSlashCommand) {
         // NEVER clear the transcript on send. Just scroll to bottom
         // so the user sees the new message and the response.
         const slot = getSessionTranscriptSlot(sessionId);
-        addPendingUser({ id: localId, sessionId, epoch: slot.epoch, text, t0: startedAt });
-        appendEvents([{ role: "user", text, pending: true, localId, ts: startedAt }]);
+        // Public staged entries have no paths. Show a nonempty pending row;
+        // the backend transcript supplies the real attachment refs on commit.
+        const echoText = hasText ? text : `${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"}`;
+        addPendingUser({ id: localId, sessionId, epoch: slot.epoch, text: echoText, t0: startedAt });
+        appendEvents([{ role: "user", text: echoText, pending: true, localId, ts: startedAt }]);
         sessionState.set("turnOpen", true);
         sessionState.applyRuntime({ running: true });
       }

@@ -129,6 +129,7 @@ from .session_errors import SessionCommitUnknownError
 from .session_errors import SessionInjectionError
 from .session_errors import SessionLaunchError
 from .session_errors import SessionNotReadyError
+from .session_errors import SessionTextRequiredError
 from .session_launcher import drain_stream as _drain_stream_impl
 from .session_launcher import wait_for_spawned_broker_meta as _wait_for_spawned_broker_meta_impl
 from .session_launcher import wait_or_raise as _wait_or_raise_impl
@@ -1588,6 +1589,8 @@ class SessionManager:
         send_id: str | None = None,
     ) -> dict[str, Any]:
         if session_id.startswith("external-pi-"):
+            if not text.strip():
+                raise SessionTextRequiredError()
             try:
                 reply = self.external_sessions().call(session_id, "send", text=text)
             except (OSError, ValueError) as exc:

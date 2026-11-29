@@ -38,6 +38,21 @@ an already committed upload removes its active attachment without resurrecting
 it on a later retry. List/delete/clear routes return the same current resource.
 Public responses omit server filesystem paths.
 
+### Sending staged attachments without text
+
+Direct Send accepts an empty or whitespace-only `text` only when
+`allow_pending_attachment` is set and the coordinator's staged-file snapshot
+contains entries. The legacy pending flag alone is not a file. The broker
+receives just the generated attachment references with no final newline; the
+journal stores that committed text and the paths separately from the empty
+display text. The pending transcript row shows the attachment count until the
+backend log supplies the file references for normal image/link rendering.
+
+If a send is reported undelivered after acknowledgement, the browser retracts
+the pending row and recovers typed text and review comments as usual. Files
+are not automatically restaged; the retry notice asks the user to reattach them.
+The queue continues to carry text only.
+
 ## Identity and commit boundary
 
 One random upload ID names one logical selected file and is reused for every
