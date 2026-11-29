@@ -1096,10 +1096,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
         blurComposer();
         return;
       }
-      // Plain Enter sends when comments are staged; Shift+Enter still writes
-      // a newline. Preserve the text-only composer's existing key behavior.
-      const hasComments = options.reviewCommentsStore?.get(sessionState.get("selected")).length;
-      if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey || (hasComments && !event.shiftKey && !event.altKey))) return;
+      if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
       form.requestSubmit();
     });
