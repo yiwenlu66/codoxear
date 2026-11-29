@@ -155,3 +155,34 @@ assert.equal(locateReviewSource(after, 'alpha\nquoted').line, 3);
 assert.equal(locateReviewSource(after, 'alpha\nquoted').endLine, 4);
 assert.equal(sourceLines('one\ntwo\n', 4, 8).endLine, 2);
 """)
+
+
+def test_compose_outgoing_and_acknowledge_only_submitted_comment_versions():
+    run_review_vm(r"""
+import { composeOutgoing } from './app_review_format.js';
+import { createReviewCommentsStore } from './app_review_comments_store.js';
+const store = createReviewCommentsStore({storageGetItem: () => null, storageSetItem: () => {}});
+const initial = store.add({sessionId: 'demo', quote: 'Full jitter', comment: 'Why?'});
+const block = 'comments/questions on previous responses:\n\n> Full jitter\ncomment: Why?\n';
+assert.equal(composeOutgoing('', [initial]), block);
+assert.equal(composeOutgoing('  \n', [initial]), block);
+assert.equal(composeOutgoing('hi\n  ', [initial]), `hi\n\n${block}`);
+assert.equal(composeOutgoing('  /reload', [initial]), '  /reload');
+assert.equal(composeOutgoing('just text\n', []), 'just text\n');
+const slash = store.prepareOutgoing('demo', '/reload');
+slash.confirm();
+assert.equal(store.get('demo').length, 1);
+const success = store.prepareOutgoing('demo', 'hi');
+assert.equal(success.text, `hi\n\n${block}`);
+assert.equal(store.get('demo').length, 1);
+const newItem = store.add({sessionId: 'demo', quote: 'newer note'});
+success.confirm();
+assert.deepEqual(store.get('demo').map(x => x.id), [newItem.id]);
+assert.equal(success.recover(), true);
+assert.equal(success.recover(), false);
+assert.deepEqual(store.get('demo').map(x => x.id), [initial.id, newItem.id]);
+const pending = store.prepareOutgoing('demo', 'next');
+store.update(initial.id, {comment: 'A newer question'});
+pending.confirm();
+assert.deepEqual(store.get('demo').map(x => x.comment), ['A newer question']);
+""")

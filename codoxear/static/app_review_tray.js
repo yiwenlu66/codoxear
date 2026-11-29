@@ -11,7 +11,7 @@ import { REVIEW_ICON } from "./app_review_selection.js";
 function createReviewTrayController(options = {}) {
   if (!options || typeof options !== "object") throw new TypeError("review tray options required");
   
-  const composerCtlStack = options.composerCtlStack;
+  const { stagedTray, showToastAction } = options;
   const store = options.store;
   const sessionState = options.sessionState;
   const setComposerDraft = options.setComposerDraft;
@@ -21,73 +21,55 @@ function createReviewTrayController(options = {}) {
   const confirmAction = options.confirmAction;
   const { jumpToItem, documentTarget: document, windowTarget: view, addAppEvent } = options;
   
-  if (!composerCtlStack) throw new TypeError("composerCtlStack required");
+  if (!stagedTray) throw new TypeError("staged tray required");
   if (!store || typeof store.get !== "function") throw new TypeError("store required");
   if (!sessionState || typeof sessionState.get !== "function") throw new TypeError("sessionState required");
   if (typeof setComposerDraft !== "function") throw new TypeError("setComposerDraft required");
   if (typeof getComposerText !== "function") throw new TypeError("getComposerText required");
   if (typeof formatReviewComments !== "function") throw new TypeError("formatReviewComments required");
 
-  let chipElement = null;
   let panelElement = null;
   let panelTrigger = null;
-  let undoState = null;
+  const pill = document.createElement('div');
+  pill.className = 'stagedAttachmentChip pcReviewPill';
+  const triggerButton = document.createElement('button');
+  triggerButton.type = 'button';
+  triggerButton.id = 'pcReviewBtn';
+  triggerButton.setAttribute('aria-haspopup', 'dialog');
+  triggerButton.innerHTML = `${REVIEW_ICON}<span></span>`;
+  triggerButton.onclick = () => togglePanel(triggerButton);
+  const removeButton = document.createElement('button');
+  removeButton.type = 'button';
+  removeButton.className = 'stagedAttachmentRemove';
+  removeButton.setAttribute('aria-label', 'Discard draft comments');
+  removeButton.title = 'Discard draft comments';
+  removeButton.textContent = '×';
+  removeButton.onclick = () => discard(sessionState.get('selected'));
+  pill.append(triggerButton, removeButton);
+  stagedTray.append(pill);
 
-  function ensureChip() {
-    if (chipElement) return chipElement;
-    
-    const chip = document.createElement("button");
-    chip.id = "pcReviewBtn";
-    chip.className = "icon-btn pcReviewBtn";
-    chip.type = "button";
-    chip.title = "Review comments";
-    chip.setAttribute("aria-label", "Review comments");
-    chip.setAttribute("aria-haspopup", "dialog");
-    
-    chip.addEventListener("click", (e) => {
-      e.preventDefault();
-      togglePanel(chip);
-    });
-    
-    const attachBtn = composerCtlStack.querySelector("#attachBtn");
-    if (attachBtn) {
-      composerCtlStack.insertBefore(chip, attachBtn);
-    } else {
-      composerCtlStack.appendChild(chip);
-    }
-    
-    chipElement = chip;
-    return chip;
-  }
-
-  function updateChip() {
-    const sessionId = sessionState.get("selected");
-    const items = sessionId ? store.get(sessionId) : [];
-    const count = items.length;
-    
-    if (count === 0) {
-      if (chipElement) {
-        chipElement.style.display = "none";
-      }
-      return;
-    }
-    
-    const chip = ensureChip();
-    chip.style.display = "";
-    chip.dataset.n = String(count);
-    chip.innerHTML = `${REVIEW_ICON}<span>Review</span><b class="pcCount">${count}</b>`;
-    const expanded = panelTrigger === chip;
-    chip.classList.toggle("active", expanded);
-    chip.setAttribute("aria-expanded", String(expanded));
+  function updatePill() {
+    const count = store.get(sessionState.get('selected')).length;
+    if (!count && panelElement) closePanel();
+    pill.hidden = !count;
+    triggerButton.lastElementChild.textContent = `${count} comment${count === 1 ? '' : 's'}`;
+    const expanded = panelTrigger === triggerButton;
+    pill.classList.toggle('active', expanded);
+    triggerButton.setAttribute('aria-expanded', String(expanded));
   }
 
   function closePanel() {
-    if (panelElement) {
-      panelElement.remove();
-      panelElement = null;
-      panelTrigger = null;
-    }
-    updateChip();
+    panelElement?.remove();
+    panelElement = panelTrigger = null;
+    updatePill();
+  }
+
+  function discard(sessionId) {
+    const drafts = store.get(sessionId);
+    if (!drafts.length) return;
+    store.clear(sessionId);
+    closePanel();
+    showToastAction('Draft comments discarded', 'Undo', () => store.restoreItems(drafts));
   }
 
   function togglePanel(trigger) {
@@ -98,7 +80,7 @@ function createReviewTrayController(options = {}) {
     openPanel(trigger);
   }
 
-  function openPanel(trigger = chipElement) {
+  function openPanel(trigger = triggerButton) {
     closePanel();
     
     const sessionId = sessionState.get("selected");
@@ -166,8 +148,7 @@ function createReviewTrayController(options = {}) {
         });
         if (!confirmed) return;
       }
-      store.clear(sessionId);
-      closePanel();
+      discard(sessionId);
     });
     foot.appendChild(discardBtn);
     
@@ -178,7 +159,7 @@ function createReviewTrayController(options = {}) {
     const insertBtn = document.createElement("button");
     insertBtn.className = "primary";
     insertBtn.type = "button";
-    insertBtn.textContent = "Insert into composer";
+    insertBtn.textContent = "Edit as text";
     insertBtn.addEventListener("click", () => insertComments(sessionId, items));
     foot.appendChild(insertBtn);
     
@@ -186,7 +167,7 @@ function createReviewTrayController(options = {}) {
     
     const note = document.createElement("div");
     note.className = "pcFootNote";
-    note.textContent = "Appends to the composer. Does not send.";
+    note.textContent = "Comments are sent with your next message.";
     panel.appendChild(note);
     
     document.body.appendChild(panel);
@@ -202,7 +183,7 @@ function createReviewTrayController(options = {}) {
     panel.style.left = left + "px";
     panel.style.bottom = bottom + "px";
     
-    updateChip();
+    updatePill();
     closeBtn.focus({ preventScroll: true });
   }
 
@@ -280,71 +261,27 @@ function createReviewTrayController(options = {}) {
     const currentText = getComposerText();
     const newText = currentText ? currentText + "\n\n" + formatted : formatted;
     
-    // Save undo state
-    undoState = {
-      sessionId,
-      text: currentText,
-      inserted: newText,
-      drafts: items,
-    };
-    
     setComposerDraft(sessionId, newText);
     store.clear(sessionId);
     closePanel();
-    
-    if (focusComposer) focusComposer();
-    
-    if (setToast) {
-      showUndoToast(`${items.length} comment${items.length === 1 ? "" : "s"} inserted · Undo`);
-    }
-  }
-
-  function showUndoToast(message) {
-    const toast = document.getElementById("toast");
-    if (!toast) {
-      if (setToast) setToast(message.replace(" · Undo", ""));
-      return;
-    }
-    
-    const undo = undoState;
-    toast.textContent = message.split(" · ")[0] + " · ";
-    toast.classList.add("pcToast");
-    
-    const undoBtn = document.createElement("button");
-    undoBtn.className = "pcToastUndo";
-    undoBtn.textContent = "Undo";
-    undoBtn.addEventListener("click", () => {
-      if (undoState !== undo) return;
-      if (sessionState.get("selected") === undo.sessionId && getComposerText() === undo.inserted) {
-        setComposerDraft(undo.sessionId, undo.text);
+    focusComposer?.();
+    showToastAction('Comments moved to composer', 'Undo', () => {
+      if (sessionState.get("selected") === sessionId && getComposerText() === newText) {
+        setComposerDraft(sessionId, currentText);
+        store.restoreItems(items);
+        focusComposer?.();
       } else {
-        setToast("Composer changed; restored comments without overwriting it");
+        setToast('Composer changed; comments remain in its text');
       }
-      store.restoreItems(undo.drafts);
-      undoState = null;
-      
-      if (undoBtn.isConnected) toast.textContent = "";
-      toast.classList.remove("pcToast");
-      
-      if (focusComposer) focusComposer();
     });
-    toast.appendChild(undoBtn);
-    
-    view.setTimeout(() => {
-      if (undoState === undo) undoState = null;
-      if (undoBtn.isConnected) {
-        toast.textContent = "";
-        toast.classList.remove("pcToast");
-      }
-    }, 9000);
   }
 
   addAppEvent(document, "pointerdown", (event) => {
-    if (panelElement && !event.target.closest?.(".pcPanel, #pcReviewBtn, #fileReviewBtn, .appConfirmBackdrop")) closePanel();
+    if (panelElement && !event.target.closest?.(".pcPanel, .pcReviewPill, #fileReviewBtn, .appConfirmBackdrop")) closePanel();
   }, true);
-  const unwatchStore = store.subscribe(updateChip);
+  const unwatchStore = store.subscribe(updatePill);
   const unwatchSession = sessionState.subscribe("selected", closePanel);
-  updateChip();
+  updatePill();
 
   return Object.freeze({
     open: togglePanel,
@@ -360,7 +297,7 @@ function createReviewTrayController(options = {}) {
       unwatchStore();
       unwatchSession();
       closePanel();
-      chipElement?.remove();
+      pill.remove();
     },
   });
 }

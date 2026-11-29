@@ -1,3 +1,5 @@
+import * as CodoxearReviewFormat from "./app_review_format.js";
+
 /**
  * Review comments store: per-session drafts persisted in localStorage.
  *
@@ -158,6 +160,35 @@ function createReviewCommentsStore(options = {}) {
     notify();
   }
 
+  // Freeze the submission at dispatch. ACK consumes only versions included
+  // in that payload; newer edits and comments still belong to the composer.
+  function prepareOutgoing(sessionId, typed) {
+    const drafts = String(typed ?? '').trimStart().startsWith('/') ? [] : get(sessionId);
+    const versions = new Map(drafts.map(item => [item.id, item]));
+    let removed = [];
+    return {
+      text: CodoxearReviewFormat.composeOutgoing(typed, drafts),
+      confirm() {
+        removed = items.filter(item => {
+          const submitted = versions.get(item.id);
+          return submitted && item.comment === submitted.comment && item.anchor === submitted.anchor && item.location === submitted.location;
+        });
+        if (!removed.length) return;
+        const ids = new Set(removed.map(item => item.id));
+        items = items.filter(item => !ids.has(item.id));
+        renumber();
+        persist();
+        notify();
+      },
+      recover() {
+        if (!removed.length) return false;
+        restoreItems(removed);
+        removed = [];
+        return true;
+      },
+    };
+  }
+
   function restoreSnapshot(data) {
     if (!data || !Array.isArray(data.items)) return false;
     items = data.items.map((it) => ({ ...it }));
@@ -181,6 +212,7 @@ function createReviewCommentsStore(options = {}) {
     clear,
     restoreSnapshot,
     restoreItems,
+    prepareOutgoing,
   });
 }
 

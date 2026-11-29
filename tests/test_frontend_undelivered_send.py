@@ -17,6 +17,8 @@ SOURCES = [
         "app_polling.js",
         "app_transcript.js",
         "app_message_flow.js",
+        "app_review_format.js",
+        "app_review_comments_store.js",
         "app_session_catalog.js",
         "app_session_state.js",
     )
@@ -280,3 +282,48 @@ def test_stop_unsubscribes_from_the_catalog() -> None:
         """
     )
     assert result == {"restores": 0}
+
+
+def test_review_submissions_preserve_unacknowledged_drafts_and_restore_separate_inputs() -> None:
+    result = run_flow(
+        """
+        const store = ctx.window.CodoxearReviewStore.createReviewCommentsStore({
+          storageGetItem: () => null, storageSetItem: noop,
+        });
+        store.add({sessionId: 'sid', quote: 'Full jitter', comment: 'Why?'});
+        const count = () => store.get('sid').length;
+        const ack = [];
+        const posts = [];
+        const t = harness({ reviewCommentsStore: store, api: (_url, init) => {
+          posts.push(init.body);
+          return new Promise((resolve, reject) => ack.push({ resolve, reject }));
+        } });
+        (async () => {
+          const rejected = t.controller.sendText('draft text');
+          const whilePending = count();
+          ack.shift().reject(new Error('rejected'));
+          const rejectedResult = await rejected;
+          const afterRejected = count();
+          const accepted = t.controller.sendText('draft text');
+          ack.shift().resolve({ok: true});
+          const acceptedResult = await accepted;
+          const afterAck = count();
+          t.publish({send_verdict: verdict(posts.at(-1).send_id)});
+          t.publish({send_verdict: verdict(posts.at(-1).send_id)});
+          const afterVerdict = count();
+          const empty = t.controller.sendText('');
+          ack.shift().resolve({ok: true});
+          const emptyResult = await empty;
+          out({whilePending, rejectedResult, afterRejected, acceptedResult, afterAck, afterVerdict, emptyResult,
+            restores: t.log.restores, posts: posts.map(p => p.text), echo: t.log.appended.map(e => e.text)});
+        })().catch(e => { console.error(e); process.exitCode = 1; });
+        """
+    )
+    block = "comments/questions on previous responses:\n\n> Full jitter\ncomment: Why?\n"
+    assert result == {
+        "whilePending": 1, "rejectedResult": False, "afterRejected": 1,
+        "acceptedResult": True, "afterAck": 0, "afterVerdict": 1, "emptyResult": True,
+        "restores": [["sid", "draft text"]],
+        "posts": ["draft text\n\n" + block, "draft text\n\n" + block, block],
+        "echo": ["draft text\n\n" + block, "draft text\n\n" + block, block],
+    }

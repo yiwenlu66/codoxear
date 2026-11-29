@@ -42,14 +42,16 @@ function createTranscriptReviewCapture({ chatInner, documentTarget, sessionState
 
 const REVIEW_ICON = '<svg class="pcIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg>';
 
-function createReviewSelectionController({ documentTarget: doc, windowTarget: view, addAppEvent, store, sessionState, readSelection, shortcutBlocked, selectionBlocked, hintActive, isSheet, viewportSnapshot, subscribeViewport }) {
+function createReviewSelectionController({ documentTarget: doc, windowTarget: view, addAppEvent, store, sessionState, readSelection, shortcutBlocked, selectionBlocked, hintActive, isSheet, viewportSnapshot, subscribeViewport, coarsePointer, selectionDock }) {
   let chip = null;
   let box = null;
   let timer = null;
+  let touchingChip = false;
 
   function hideChip() {
     chip?.remove();
     chip = null;
+    touchingChip = false;
   }
 
   function closeBox({ restoreFocus = true } = {}) {
@@ -150,15 +152,33 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
   }
 
   function showChip(selection) {
+    if (touchingChip) return;
     hideChip();
     if (!selection || box || selectionBlocked()) return;
+    const dock = coarsePointer() && selectionDock(selection.source);
     const node = doc.createElement('button');
-    node.className = 'pcChip';
+    node.className = coarsePointer() ? 'pcChip pcDockedComment icon-btn' : 'pcChip';
     node.type = 'button';
     node.innerHTML = `${REVIEW_ICON}<span>Comment</span>`;
-    node.onpointerdown = (event) => event.preventDefault();
+    node.onpointerdown = event => {
+      touchingChip = Boolean(dock);
+      event.preventDefault();
+    };
+    if (dock) {
+      // Safari may collapse its DOM selection before dispatching click.
+      // Hold this node through the gesture; click uses the captured anchor.
+      node.addEventListener('touchstart', () => { touchingChip = true; }, { passive: true });
+      node.addEventListener('touchcancel', () => { touchingChip = false; refreshSelection(); });
+      node.addEventListener('pointercancel', () => { touchingChip = false; refreshSelection(); });
+    }
     node.onclick = () => openBox(selection);
     chip = node;
+    if (coarsePointer()) {
+      const attach = dock && dock.querySelector('#attachBtn');
+      if (attach) attach.before(node);
+      else if (dock) dock.prepend(node);
+      return;
+    }
     doc.body.append(node);
     const { rect } = selection;
     const width = node.offsetWidth;
@@ -185,8 +205,14 @@ function createReviewSelectionController({ documentTarget: doc, windowTarget: vi
   addAppEvent(doc, 'pointerdown', event => {
     if (!event.target.closest?.('.pcChip')) hideChip();
   }, true);
+  addAppEvent(doc, 'pointerup', () => {
+    if (touchingChip) {
+      touchingChip = false;
+      refreshSelection(250);
+    }
+  }, true);
   addAppEvent(doc, 'selectionchange', () => { if (isSheet()) refreshSelection(250); });
-  addAppEvent(view, 'scroll', hideChip, true);
+  addAppEvent(view, 'scroll', () => { if (!coarsePointer()) hideChip(); }, true);
   const unwatchViewport = subscribeViewport(sheetGeometry);
   const unwatchSession = sessionState.subscribe('selected', reset);
 

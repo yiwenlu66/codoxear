@@ -97,7 +97,8 @@ function requireFunction(value, name) {
     const topActions = el("div", { class: "actions topActions" }, [fileBtn, diagBtn, unattendedBtn]);
     const topbar = el("div", { class: "topbar" }, [el("div", { class: "pill" }, [toggleSidebarBtn, titleWrap, networkStatus]), topActions]);
     const composer = el("div", { class: "composer" });
-    const stagedTray = el("div", { class: "stagedAttachments", id: "stagedAttachments", "aria-live": "polite" });
+    const stagedFiles = el("div", { class: "stagedFiles", id: "stagedFiles" });
+    const stagedTray = el("div", { class: "stagedAttachments", id: "stagedAttachments", "aria-live": "polite" }, [stagedFiles]);
     const textarea = el("textarea", { id: "msg", placeholder: "", "aria-label": "Message", "data-hint": "i", spellcheck: "false", autocorrect: "off", autocapitalize: "off", autocomplete: "off" });
     const msgPh = el("div", { class: "ph", id: "msgPh", text: "Message" });
     const modelPicker = el("div", { class: "modelPicker", id: "modelPicker", role: "listbox", "aria-label": "Available Pi models" });

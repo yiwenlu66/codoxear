@@ -172,15 +172,19 @@ import * as CodoxearTranscript from "./app_transcript.js";
         const verdict = row && row.send_verdict;
         if (!verdict || typeof verdict !== "object" || verdict.verdict !== "undelivered" || verdict.send_id !== sendId) continue;
         outstandingDeliveries.delete(sendId);
-        const { sessionId, localId, text } = record;
+        record.undelivered = true;
+        const { sessionId, localId, text, outgoing } = record;
+        const recoveredComments = outgoing?.recover();
         dropPendingUser(sessionId, localId);
         removePendingUserRow(localId);
         if (!hasPendingForSession(sessionId) && sessionState.get("selected") === sessionId) {
           sessionState.set("turnOpen", false);
           sessionState.applyRuntime({ running: false });
         }
-        setToast(restoreUndeliveredDraft(sessionId, text)
+        const restored = (!text.trim() && recoveredComments) || restoreUndeliveredDraft(sessionId, text);
+        setToast(restored
           ? "prompt did not reach the backend — restored to draft"
+          : recoveredComments ? "comments restored — recall the prompt with ↑ on an empty composer"
           : "prompt did not reach the backend — recall it with ↑ on an empty composer");
       }
     }
@@ -639,7 +643,10 @@ import * as CodoxearTranscript from "./app_transcript.js";
 
     async function sendText(raw, { sid = null } = {}) {
       const sessionId = sid || sessionState.get("selected");
-      if (!sessionId || !raw || !raw.trim() || sessionState.get("sending")) return false;
+      if (!sessionId || sessionState.get("sending")) return false;
+      const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
+      const text = outgoing?.text ?? raw;
+      if (!text?.trim()) return false;
       if (CodoxearNetwork.browserOffline(navigatorValue())) {
         setToast("Offline — reconnect to send.");
         return false;
@@ -683,19 +690,24 @@ import * as CodoxearTranscript from "./app_transcript.js";
       // send into a busy turn, or a control command, has no new turn to miss.
       const awaitsVerdict = renderHere && !sessionInfo?.external && !continuesOpenTurn && !isControlSlashCommand;
       const sendId = awaitsVerdict ? nextSendId(now()) : null;
-      if (sendId) recordOutstandingDelivery(sendId, { sessionId, localId, text: raw, ts: startedAt });
+      const deliveryRecord = { sessionId, localId, text: raw, outgoing, ts: startedAt, undelivered: false };
+      if (sendId) recordOutstandingDelivery(sendId, deliveryRecord);
       if (renderHere && !continuesOpenTurn && !isControlSlashCommand) typingRowRuntime.resetTypingStats();
       if (renderHere && !renewsTranscript && !isControlSlashCommand) {
         // NEVER clear the transcript on send. Just scroll to bottom
         // so the user sees the new message and the response.
         const slot = getSessionTranscriptSlot(sessionId);
-        addPendingUser({ id: localId, sessionId, epoch: slot.epoch, text: raw, t0: startedAt });
-        appendEvents([{ role: "user", text: raw, pending: true, localId, ts: startedAt }]);
+        addPendingUser({ id: localId, sessionId, epoch: slot.epoch, text, t0: startedAt });
+        appendEvents([{ role: "user", text, pending: true, localId, ts: startedAt }]);
         sessionState.set("turnOpen", true);
         sessionState.applyRuntime({ running: true });
       }
       try {
-        const response = await api(`/api/sessions/${sessionId}/send`, { method: "POST", body: { text: raw, allow_pending_attachment: allowPendingAttachment, ...(sendId ? { send_id: sendId } : {}) } });
+        const response = await api(`/api/sessions/${sessionId}/send`, { method: "POST", body: { text, allow_pending_attachment: allowPendingAttachment, ...(sendId ? { send_id: sendId } : {}) } });
+        // A matching verdict can win the race with the HTTP response. In
+        // that case reconciliation already retracted the echo; don't clear.
+        if (sendId && deliveryRecord.undelivered) return false;
+        outgoing?.confirm();
         if (renderHere && renewsTranscript) {
           deleteTailCache(sessionId);
           beginTranscriptRenewal(sessionId);
@@ -746,7 +758,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
           setToast("send status unknown; check transcript before retrying");
           sessionCatalog.patchSession(sessionId, {
             commit_unknown_send: true,
-            commit_unknown_send_text: raw,
+            commit_unknown_send_text: text,
             commit_unknown_send_ts: now() / 1000,
           });
           setPollFastUntilMs(now() + 4000);

@@ -1096,7 +1096,10 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
         blurComposer();
         return;
       }
-      if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+      // Plain Enter sends when comments are staged; Shift+Enter still writes
+      // a newline. Preserve the text-only composer's existing key behavior.
+      const hasComments = options.reviewCommentsStore?.get(sessionState.get("selected")).length;
+      if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey || (hasComments && !event.shiftKey && !event.altKey))) return;
       event.preventDefault();
       form.requestSubmit();
     });
@@ -1114,7 +1117,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       if (!sessionId) { setToast("select a session first"); return; }
       if (sessionLaunchFailed(getSessionInfo(sessionId))) { setToast("failed session cannot receive messages"); return; }
       const raw = textarea.value;
-      if (!raw || !raw.trim() || sessionState.get("sending")) return;
+      if ((!raw.trim() && !options.reviewCommentsStore?.get(sessionId).length) || sessionState.get("sending")) return;
       const sessionInfo = getSessionInfo(sessionId);
       if (unsupportedPiThinkingCommand(raw, sessionInfo)) {
         setToast("this session runs an older bridge — send /reload to enable /effort");
@@ -1135,7 +1138,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       const raw = sendChoicePending && sendChoicePending.text;
       const sessionId = sendChoicePending && sendChoicePending.sid;
       hideSendChoice({ restoreFocus: true });
-      if (!raw || !sessionId) return;
+      if (raw == null || !sessionId) return;
       const ok = await sendText(raw, { sid: sessionId });
       if (ok && historyController) historyController.reset();
       if (ok) blurComposer();
@@ -1148,7 +1151,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       if (getSessionInfo(sessionId)?.external) return;
       if (hasAttachments) { setToast("attachments can only be sent now; wait until idle to queue text with files"); return; }
       hideSendChoice({ restoreFocus: true });
-      if (!raw || !sessionId) return;
+      if (raw == null || !sessionId) return;
       const ok = await enqueueComposerText(raw, { sid: sessionId });
       if (ok && sessionId === sessionState.get("selected") && textarea.value === raw) clearComposer();
     };

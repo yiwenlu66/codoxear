@@ -96,4 +96,11 @@ function formatReviewComments(items) {
   return groups.map(group => `comments/questions on ${group.path || 'previous responses'}:\n\n${group.items.map(formatEntry).join('\n\n')}`).join('\n\n') + '\n';
 }
 
-export { formatReviewComments, groupReviewComments, formatReviewLocation };
+function composeOutgoing(typed, drafts) {
+  const text = String(typed ?? '');
+  if (text.trimStart().startsWith('/')) return text;
+  const block = formatReviewComments(drafts);
+  return block ? (text.trim() ? `${text.trimEnd()}\n\n${block}` : block) : text;
+}
+
+export { composeOutgoing, formatReviewComments, groupReviewComments, formatReviewLocation };

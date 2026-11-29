@@ -64,17 +64,37 @@ import * as CodoxearWiring from "./app_wiring.js";
     const setTimeoutFn = typeof options.setTimeout === "function" ? options.setTimeout : setTimeout;
     const dismissAfterMs = Number.isFinite(options.dismissAfterMs) ? Math.max(0, options.dismissAfterMs) : 2200;
 
+    let generation = 0;
     function show(value) {
+      const seq = ++generation;
+      toast.classList?.remove('pcToast');
       const text = value ? String(value) : "";
       toast.textContent = text;
       if (!text) return "";
       setTimeoutFn(() => {
-        if (toast.textContent === text) toast.textContent = "";
+        if (generation === seq) toast.textContent = "";
       }, dismissAfterMs);
       return text;
     }
 
-    return Object.freeze({ show });
+    function showAction(text, label, action) {
+      const seq = ++generation;
+      toast.textContent = `${text} · `;
+      toast.classList.add('pcToast');
+      const button = toast.ownerDocument.createElement('button');
+      button.type = 'button';
+      button.className = 'pcToastUndo';
+      button.textContent = label;
+      button.onclick = () => {
+        if (generation !== seq) return;
+        show('');
+        action();
+      };
+      toast.append(button);
+      setTimeoutFn(() => { if (generation === seq) show(''); }, 9000);
+    }
+
+    return Object.freeze({ show, showAction });
   }
 
   function createApplicationComposition(deps = {}) {
@@ -672,6 +692,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           queueViewer: queueViewer,
           refreshQueueViewer: refreshQueueViewer,
           restoreUndeliveredDraft: restoreUndeliveredDraft,
+          reviewCommentsStore,
           isAppDisposed: () => appDisposed,
           isFileViewerOpen: () => fileOpsController?.isFileViewerOpen() || false,
           upgradeCandidateFileRefs: (...args) => fileOpsController.fileReferenceRuntime.upgradeCandidateRefs(...args),
@@ -935,6 +956,7 @@ import * as CodoxearWiring from "./app_wiring.js";
             clearCommitUnknownSend,
             refreshSessions,
             getComposerText: () => (textarea ? textarea.value : ""),
+            reviewCommentsStore,
             clearComposerInput,
             kickPoll,
             setPollFastUntilMs,
@@ -1348,6 +1370,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           consoleError: (...args) => console.error(...args),
           windowTarget: window,
           historyController: composerHistoryController,
+          reviewCommentsStore,
         }));
 
         const documentTarget = document;
@@ -1371,14 +1394,19 @@ import * as CodoxearWiring from "./app_wiring.js";
           selectionBlocked, hintActive,
           isSheet: () => window.matchMedia('(max-width: 700px), (pointer: coarse)').matches,
           viewportSnapshot: iosViewportController.viewportSnapshot,
+          coarsePointer: () => window.matchMedia('(pointer: coarse)').matches,
+          selectionDock: source => source === 'file'
+            ? fileViewer.querySelector('.fileViewerHeader .actions')
+            : composer.querySelector('.composerCtlStack'),
           subscribeViewport: iosViewportController.subscribeViewport,
         }));
         reviewMarginController = CodoxearReviewMargin.createReviewMarginController(wiring.createReviewMarginOptions({
-          chat, chatInner, store, sessionState, isFileViewerOpen, requestAnimationFrame, documentTarget, windowTarget, addAppEvent,
+          chat, chatInner, jumpBtn, store, sessionState, isFileViewerOpen, requestAnimationFrame, documentTarget, windowTarget, addAppEvent,
           subscribeTranscriptCommit, subscribeFileReviewSurface,
         }));
         reviewTrayController = CodoxearReviewTray.createReviewTrayController(wiring.createReviewTrayOptions({
-          composerCtlStack: composer.querySelector('.composerCtlStack'),
+          stagedTray: composer.querySelector('.stagedAttachments'),
+          showToastAction: toastController.showAction,
           store, sessionState, documentTarget, windowTarget, addAppEvent,
           setComposerDraft: (sessionId, text) => {
             composerController.setDraftFromServer(sessionId, text);

@@ -198,8 +198,10 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
     async function enqueueComposerText(raw, { sid = null } = {}) {
       const selected = sessionState.get("selected");
       const sessionId = sid || selected;
-      const text = String(raw || "");
-      if (!sessionId || !text.trim()) return false;
+      if (!sessionId) return false;
+      const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
+      const text = outgoing?.text ?? String(raw || "");
+      if (!text.trim()) return false;
       if (CodoxearNetwork.browserOffline(typeof navigator === "undefined" ? undefined : navigator)) {
         setToast("Offline — reconnect to queue.");
         return false;
@@ -227,6 +229,7 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
       syncQueueSubmitState();
       try {
         const res = await api(`/api/sessions/${sessionId}/enqueue`, { method: "POST", body: { text } });
+        outgoing?.confirm();
         const qn = res && typeof res.queue_len === "number" ? res.queue_len : null;
         if (res && res.commit_unknown) setToast("send status unknown; queued item needs review");
         else if (res && res.queued) setToast(`queued (${qn ?? "?"})`);
@@ -234,9 +237,14 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
         setPollFastUntilMs(nowFn() + 5000);
         kickPoll(0);
         applyQueueMutationRuntime(sessionId, res);
-        await refreshSessions();
-        if (queueViewer.style.display === "flex" && (queueViewerSid || selected) === sessionId) {
-          await refreshQueueViewer();
+        // The mutation already committed. A failed refresh must not leave
+        // the composer offering the same accepted submission again.
+        try {
+          await refreshSessions();
+          if (queueViewer.style.display === "flex" && (queueViewerSid || selected) === sessionId) await refreshQueueViewer();
+        } catch (error) {
+          if (error?.status === 401) handleAppAuthLoss();
+          else setToast("Message accepted, but the queue could not refresh");
         }
         return true;
       } catch (e) {
@@ -544,7 +552,7 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
         return;
       }
       const raw = getComposerText();
-      if (raw && raw.trim()) {
+      if (raw?.trim() || options.reviewCommentsStore?.get(selected).length) {
         if (!selected) return;
         const sid = selected;
         void enqueueComposerText(raw, { sid }).then((ok) => {

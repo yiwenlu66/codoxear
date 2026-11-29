@@ -12,6 +12,7 @@ function createReviewMarginController(options = {}) {
   
   const chat = options.chat;
   const chatInner = options.chatInner;
+  const jumpBtn = options.jumpBtn;
   const store = options.store;
   const sessionState = options.sessionState;
   const { isFileViewerOpen, requestAnimationFrame, documentTarget: document, windowTarget: view, addAppEvent, subscribeTranscriptCommit, subscribeFileReviewSurface } = options;
@@ -233,6 +234,10 @@ function createReviewMarginController(options = {}) {
         prevBottom = top + height;
       }
     } else {
+      // Reserve the jump control's lane even when it is hidden, so a
+      // scroll that reveals it cannot cover a comment marker.
+      const jumpStyle = view.getComputedStyle(jumpBtn);
+      const jumpLane = (parseFloat(jumpStyle.right) || 0) + (parseFloat(jumpStyle.width) || 0) + 12;
       let prevY = -1e9;
       
       for (const { item, y, row } of placed) {
@@ -254,9 +259,9 @@ function createReviewMarginController(options = {}) {
         
         const top = Math.max(y, prevY + 24);
         // Keep the marker's painted face out of the passage's text column.
-        marker.style.left = Math.round(Math.min(bubbleRect.right - chatRect.left - 6, chat.clientWidth - 32)) + "px";
         marker.style.top = Math.round(top) + "px";
         layer.appendChild(marker);
+        marker.style.left = Math.round(Math.min(bubbleRect.right - chatRect.left - 6, chat.clientWidth - jumpLane - marker.offsetWidth)) + "px";
         
         prevY = top;
       }
