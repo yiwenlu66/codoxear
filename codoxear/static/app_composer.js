@@ -944,6 +944,58 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       autoGrow();
     }
 
+    function clampOffset(offset, length) {
+      const n = Number(offset);
+      if (!Number.isFinite(n)) return length;
+      return Math.max(0, Math.min(length, Math.trunc(n)));
+    }
+
+    // Exactly one blank line between an inserted block and the neighbouring
+    // draft text, on whichever side the neighbour sits.
+    function paragraphGap(neighbour, side) {
+      if (!neighbour) return "";
+      if (side === "before") {
+        if (/\n\s*\n\s*$/.test(neighbour)) return "";
+        return /\n\s*$/.test(neighbour) ? "\n" : "\n\n";
+      }
+      if (/^\s*\n\s*\n/.test(neighbour)) return "";
+      return /^\s*\n/.test(neighbour) ? "\n" : "\n\n";
+    }
+
+    function setCaret(offset) {
+      try {
+        textarea.setSelectionRange(offset, offset);
+        return;
+      } catch (_) {}
+      textarea.selectionStart = offset;
+      textarea.selectionEnd = offset;
+    }
+
+    // Insert a block at the composer caret (replacing any selection) instead of
+    // appending it. The block is kept a paragraph apart from the draft around
+    // it and the caret lands after it, so a draft written around the block
+    // keeps its structure. Returns the resulting full value (null without a
+    // session), which is what an Undo compares against.
+    function insertComposerText(sessionId, text) {
+      if (!sessionId) return null;
+      const block = String(text || "").trimEnd();
+      const value = String(textarea.value || "");
+      if (!block) return value;
+      hideModelPicker();
+      const start = clampOffset(textarea.selectionStart, value.length);
+      const end = Math.max(start, clampOffset(textarea.selectionEnd, value.length));
+      const before = value.slice(0, start);
+      const after = value.slice(end);
+      const lead = paragraphGap(before, "before");
+      const tail = paragraphGap(after, "after");
+      const inserted = `${before}${lead}${block}${tail}${after}`;
+      textarea.value = inserted;
+      setCaret(before.length + lead.length + block.length);
+      saveSessionDraft(sessionId);
+      autoGrow();
+      return inserted;
+    }
+
     function dismissDraftUndo() {
       clearedDraft = null;
       syncExpandBtn();
@@ -1177,6 +1229,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       clearSessionDraft,
       loadSessionDraft,
       saveSessionDraft,
+      insertComposerText,
       setDraftFromServer,
       sendText,
       showSendChoice,

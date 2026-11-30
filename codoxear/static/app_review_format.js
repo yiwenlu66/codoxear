@@ -1,6 +1,7 @@
 /**
- * Review comments formatter: produces the plain-text block inserted into the
- * composer.
+ * Review comments formatter: produces the plain-text block that carries draft
+ * comments into a prompt (or into the composer, via the review panel's
+ * "Edit as text").
  *
  * Output format:
  *   comments/questions on previous responses:
@@ -25,6 +26,11 @@
  *   lazy continuation folds the comment into the blockquote.
  * - Location line: (line n), (lines a–b), (page n), (element: selector), combinable.
  * - Quotes > 2000 chars: keep head + "…" + tail.
+ *
+ * Send composition puts the block first, because it carries the subject (the
+ * quoted passage and the question about it) and the composer draft is the
+ * instruction that acts on it. `---` keeps the quoted material and the
+ * instruction from reading as one message.
  */
 
 const MAX_QUOTE_LENGTH = 2000;
@@ -104,7 +110,10 @@ function composeOutgoing(typed, drafts) {
   const text = String(typed ?? '');
   if (text.trimStart().startsWith('/')) return text;
   const block = formatReviewComments(drafts);
-  return block ? (text.trim() ? `${text.trimEnd()}\n\n${block}` : block) : text;
+  if (!block) return text;
+  const instruction = text.trim();
+  if (!instruction) return block;
+  return `${block}\n---\n\n${instruction}`;
 }
 
 export { composeOutgoing, formatReviewComments, groupReviewComments, formatReviewLocation };

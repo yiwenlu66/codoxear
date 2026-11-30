@@ -347,10 +347,13 @@ def test_review_submissions_preserve_unacknowledged_drafts_and_restore_separate_
         """
     )
     block = "comments/questions on previous responses:\n\n> Full jitter\n\ncomment: Why?\n"
+    # Comment first, then the instruction the comment asks about, separated by a
+    # rule; a comment-only send is the block by itself.
+    with_instruction = block + "\n---\n\ndraft text"
     assert result == {
         "whilePending": 1, "rejectedResult": False, "afterRejected": 1,
         "acceptedResult": True, "afterAck": 0, "afterVerdict": 1, "emptyResult": True,
         "restores": [["sid", "draft text"]],
-        "posts": ["draft text\n\n" + block, "draft text\n\n" + block, block],
-        "echo": ["draft text\n\n" + block, "draft text\n\n" + block, block],
+        "posts": [with_instruction, with_instruction, block],
+        "echo": [with_instruction, with_instruction, block],
     }

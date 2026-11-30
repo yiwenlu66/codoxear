@@ -18,9 +18,13 @@ SESSION_STATE_SOURCE = module_path("app_session_state.js").read_text(encoding="u
 
 
 def _run_node(script: str) -> dict:
+    # The script carries four whole module sources, which exceeds Linux'
+    # per-argument limit (128 KiB) once the composer grows; stdin has no such
+    # bound and is the same node contract (`node -` reads the program).
     completed = subprocess.run(
-        ["node", "-e", script],
+        ["node", "-"],
         cwd=ROOT,
+        input=script,
         check=False,
         text=True,
         capture_output=True,

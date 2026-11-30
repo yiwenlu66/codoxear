@@ -15,6 +15,7 @@ function createReviewTrayController(options = {}) {
   const store = options.store;
   const sessionState = options.sessionState;
   const setComposerDraft = options.setComposerDraft;
+  const insertComposerText = options.insertComposerText;
   const getComposerText = options.getComposerText;
   const focusComposer = options.focusComposer;
   const setToast = options.setToast;
@@ -25,6 +26,7 @@ function createReviewTrayController(options = {}) {
   if (!store || typeof store.get !== "function") throw new TypeError("store required");
   if (!sessionState || typeof sessionState.get !== "function") throw new TypeError("sessionState required");
   if (typeof setComposerDraft !== "function") throw new TypeError("setComposerDraft required");
+  if (typeof insertComposerText !== "function") throw new TypeError("insertComposerText required");
   if (typeof getComposerText !== "function") throw new TypeError("getComposerText required");
   if (typeof formatReviewComments !== "function") throw new TypeError("formatReviewComments required");
 
@@ -253,21 +255,24 @@ function createReviewTrayController(options = {}) {
     return row;
   }
 
+  // "Edit as text" moves the formatted block into the draft at the caret
+  // instead of appending it: the user's draft already has a shape, and the
+  // comments belong where they are writing. The drafts leave the store, so the
+  // next send carries this one composer text and adds no second block.
   async function insertComments(sessionId, items) {
     if (!(await options.prepareInsert()) || sessionState.get("selected") !== sessionId) return;
     const formatted = formatReviewComments(items);
     if (!formatted) return;
     
-    const currentText = getComposerText();
-    const newText = currentText ? currentText + "\n\n" + formatted : formatted;
-    
-    setComposerDraft(sessionId, newText);
+    const previousText = getComposerText();
+    const newText = insertComposerText(sessionId, formatted);
+    if (newText === null) return;
     store.clear(sessionId);
     closePanel();
     focusComposer?.();
     showToastAction('Comments moved to composer', 'Undo', () => {
       if (sessionState.get("selected") === sessionId && getComposerText() === newText) {
-        setComposerDraft(sessionId, currentText);
+        setComposerDraft(sessionId, previousText);
         store.restoreItems(items);
         focusComposer?.();
       } else {

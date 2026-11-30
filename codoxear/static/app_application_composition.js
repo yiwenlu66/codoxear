@@ -1415,6 +1415,11 @@ import * as CodoxearWiring from "./app_wiring.js";
             composerController.setDraftFromServer(sessionId, text);
             draftSyncController.noteDraftEdited(text);
           },
+          insertComposerText: (sessionId, text) => {
+            const value = composerController.insertComposerText(sessionId, text);
+            if (value !== null) draftSyncController.noteDraftEdited(value);
+            return value;
+          },
           getComposerText: () => textarea.value,
           focusComposer: () => textarea.focus(),
           setToast, confirmAction: confirmApp,
