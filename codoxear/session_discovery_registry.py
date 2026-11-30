@@ -175,7 +175,11 @@ class SessionDiscoveryRegistryCoordinator:
                 previous.launch_id = registration.launch_id
                 previous.spawn_nonce = registration.spawn_nonce
                 previous.resume_session_id = registration.resume_session_id
-                previous.pending_attachment = bool(previous.pending_attachment or registration.session_id in self.pending_attachment_ids())
+                # Mirror the store, never OR with the previous value: the store
+                # is the only pending authority (a send, delete, remap or
+                # clear retires the flag there first), and an OR here could
+                # only ever pin a stale true that no request can clear.
+                previous.pending_attachment = registration.session_id in self.pending_attachment_ids()
                 previous.commit_unknown_send = dict(self.commit_unknown_sends().get(registration.session_id) or {}) or None
                 previous.sync_send_supported = registration.sync_send_supported
                 previous.key_write_errors_supported = registration.key_write_errors_supported
