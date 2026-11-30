@@ -95,3 +95,15 @@ def test_loaded_counter_is_advanced_by_a_mutation_even_when_the_clock_is_behind(
     restored.load_persistent_state()
     restored.remove_staged_attachment('s1', 'a1')
     assert restored.attachment_snapshot('s1')['attachments_revision'] == revision + 1
+
+
+def test_loaded_low_revision_is_lifted_to_the_boot_clock_before_any_mutation(tmp_path):
+    # The live incident: the clobbered envelope still lists the real session
+    # at revision 0. The first listing after restart, before any upload, must
+    # already outrank the revision the browser acknowledged before the clobber.
+    (tmp_path / 'staged_attachments.json').write_text(json.dumps(
+        {"version": 2, "sessions": {"broker-1": {"revision": 0, "pending": False, "uploads": {}, "attachments": []}}}))
+    clock = Clock(1_700_000_000.0)
+    restarted = store(tmp_path, clock)
+    restarted.load_persistent_state()
+    assert restarted.attachment_snapshot('broker-1')['attachments_revision'] >= 1_700_000_000_000

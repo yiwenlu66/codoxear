@@ -136,6 +136,11 @@ def _make_file_entry(path: str, api_path: str = "") -> Any:
     return path
 
 
+# Revisions below this are pre-clock counters; every clock revision is a
+# millisecond timestamp well above it.
+LEGACY_ATTACHMENT_REVISION_CEILING = 1_000_000_000_000
+
+
 def attachment_revision_tick(now_ms: int, previous: int | None = None) -> int:
     """Next attachment revision: wall-clock ms, never at or below its predecessor.
 
@@ -574,8 +579,15 @@ class SessionStore:
                 uploads = {key: dict(record, state="failed", retryable=True)
                            if record.get("state") == "pending" else dict(record)
                            for key, record in uploads.items() if isinstance(record, dict)}
+                # A legacy counter (below any ms clock value) may sit below a
+                # revision a browser already acknowledged, and browsers reject
+                # lower revisions; lift it into the clock lineage at load.
+                # Clock-based values load unchanged so a restart is not a change.
+                if revision < LEGACY_ATTACHMENT_REVISION_CEILING:
+                    revision = self.attachment_revision_baseline()
                 self.attachment_resources[sid] = {
-                    "revision": revision, "pending": bool(value.get("pending")), "uploads": uploads,
+                    "revision": revision,
+                    "pending": bool(value.get("pending")), "uploads": uploads,
                 }
                 if isinstance(value.get("remapped_to"), str):
                     self.attachment_resources[sid]["remapped_to"] = value["remapped_to"]
