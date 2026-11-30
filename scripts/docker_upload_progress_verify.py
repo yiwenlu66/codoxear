@@ -36,7 +36,6 @@ p.add_argument('--artifacts', required=True)
 p.add_argument('--session', required=True)
 a = p.parse_args()
 assert a.port != 8743
-assert a.port != 8743
 base = f'http://127.0.0.1:{a.port}'
 art = Path(a.artifacts)
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -153,14 +152,17 @@ def clear_attachments(sid='activity-peek'):
 
 
 # ── 1. Throttled upload: measured byte progress ────────────────────────────────
+# The body must be larger than the sender's socket buffers, or the browser hands
+# the whole file to the kernel at once and correctly reports 100%: loopback
+# autotunes sndbuf to megabytes, so a few MB reads as an instant upload.
 login()
-big = make_file('photo.bin', 3_000_000)
-fault(upload_bps=600_000, delay_upload=0)
+big = make_file('photo.bin', 12_000_000)
+fault(upload_bps=500_000, delay_upload=0)
 before = len(resource()['attachments'])
 pick(big)
 samples = []
 t0 = time.monotonic()
-while time.monotonic() - t0 < 20:
+while time.monotonic() - t0 < 60:
     state = upload_state()
     if state:
         samples.append({'t': round(time.monotonic() - t0, 2), **state})
@@ -196,7 +198,7 @@ check('progress', {'samples': samples[:40], 'distinct': sorted(set(values)),
 clear_attachments()
 
 # ── 2. Send refused during the transfer, tied to the progress ─────────────────
-fault(upload_bps=400_000)
+fault(upload_bps=500_000)
 before = len(resource()['attachments'])
 pick(big)
 wait(lambda: upload_state() and upload_state().get('progress'), what='progress visible')

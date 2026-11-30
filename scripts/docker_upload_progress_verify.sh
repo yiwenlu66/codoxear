@@ -11,7 +11,12 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 commit="$(git -C "$repo" rev-parse "${1:-HEAD}^{commit}")"
-port="${CODOXEAR_UPLOAD_PROGRESS_PORT:-19893}"
+# Host networking: the browser is on the host, so it must reach the throttling
+# proxy's own socket (its small receive buffer is what makes a slow read visible
+# to the sender). A published port would add Docker's userland proxy, whose
+# buffers absorb the whole body and report 100% instantly.
+port="${CODOXEAR_UPLOAD_PROGRESS_PORT:-19895}"
+serverPort="${CODOXEAR_UPLOAD_PROGRESS_SERVER_PORT:-19896}"
 [[ "$port" != 8743 ]] || exit 2
 image="${CODOXEAR_UPLOAD_PROGRESS_IMAGE:-codoxear-iso3:latest}"
 root="$(mktemp -d /tmp/codoxear-upprogress-build.XXXXXX)"
@@ -35,9 +40,10 @@ git -C "$repo" archive "$commit" | tar -x -C "$root/source"
 printf '%s\n' "$commit" > "$artifacts/run/commit.txt"
 mkdir -p "$root/source/tests/fixtures"
 cp "$repo/tests/fixtures/upload_broker.py" "$repo/tests/fixtures/upload_fault_proxy.py" "$root/source/tests/fixtures/"
-docker run -d --name "$container" -p "127.0.0.1:${port}:19881" \
+docker run -d --name "$container" --network host \
   -e HOME=/tmp/upload-home -e PYTHONPATH=/workspace -e PYTHONDONTWRITEBYTECODE=1 \
-  -e CODEX_WEB_PASSWORD=upload-verify-password -e CODEX_WEB_HOST=127.0.0.1 -e CODEX_WEB_PORT=19882 \
+  -e CODEX_WEB_PASSWORD=upload-verify-password -e CODEX_WEB_HOST=127.0.0.1 -e CODEX_WEB_PORT="$serverPort" \
+  -e CODOXEAR_PROXY_UPSTREAM_PORT="$serverPort" -e CODOXEAR_PROXY_LISTEN_PORT="$port" \
   -e CODEX_WEB_DISCOVER_MIN_INTERVAL_SECONDS=0.1 \
   -v "$root/source:/workspace:ro" -w /workspace "$image" sh -c '
     mkdir -p "$HOME"

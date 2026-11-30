@@ -106,7 +106,9 @@ class Proxy(BaseHTTPRequestHandler):
             if stale:
                 self.reply(200, catalog, [("Content-Type", "application/json"), ("X-Codoxear-Stale", "timeout")])
                 return
-            upstream = http.client.HTTPConnection("127.0.0.1", 19882, timeout=25)
+            upstream = http.client.HTTPConnection(
+                "127.0.0.1", int(os.environ.get("CODOXEAR_PROXY_UPSTREAM_PORT", "19882")), timeout=25,
+            )
             headers = {k: v for k, v in self.headers.items() if k.lower() not in {"host", "connection", "accept-encoding"}}
             headers["Connection"] = "close"
             if cut or sender_gone:
@@ -152,7 +154,7 @@ class Proxy(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("0.0.0.0", 19881), Proxy)
+    server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("CODOXEAR_PROXY_LISTEN_PORT", "19881"))), Proxy)
     if os.environ.get("UPLOAD_PROXY_RCVBUF"):
         server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(os.environ["UPLOAD_PROXY_RCVBUF"]))
     server.serve_forever()
