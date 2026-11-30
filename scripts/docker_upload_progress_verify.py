@@ -83,7 +83,7 @@ def chips():
 
 
 def upload_state():
-    return js('(() => { const c = document.querySelector("#stagedAttachments [data-pending]"); return c ? {phase: c.dataset.phase||"", progress: c.dataset.progress||"", label: (c.querySelector(".stagedAttachmentPhase")||{}).textContent||""} : null; })()')
+    return js('(() => { const c = document.querySelector("#stagedAttachments [data-pending]"); if (!c) return null; return {phase: c.dataset.phase||"", progress: c.dataset.progress||"", attention: c.dataset.attention||"", fill: c.style.getPropertyValue("--upload-progress") || "", label: (c.querySelector(".stagedAttachmentPhase")||{}).textContent||""}; })()')
 
 
 def toast():
@@ -159,41 +159,65 @@ login()
 big = make_file('photo.bin', 12_000_000)
 fault(upload_bps=500_000, delay_upload=0)
 before = len(resource()['attachments'])
+# The chip's complete phase trail, recorded in the page: the `confirming` window
+# is the few milliseconds between the last request byte and the server's reply,
+# which polling from outside can legitimately miss.
+js("""(() => {
+  window.__phaseTrail = [];
+  const tray = document.querySelector('#stagedAttachments');
+  const note = () => {
+    const chip = tray.querySelector('[data-pending]');
+    const label = chip ? `${chip.dataset.phase || ''}:${chip.dataset.progress || ''}:${(chip.querySelector('.stagedAttachmentPhase') || {}).textContent || ''}` : 'gone';
+    if (window.__phaseTrail[window.__phaseTrail.length - 1] !== label) window.__phaseTrail.push(label);
+  };
+  new MutationObserver(note).observe(tray, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.__phaseSeconds = [];
+  window.__phaseTimer = setInterval(() => { note(); }, 40);
+  return true;
+})()""")
 pick(big)
 samples = []
+shot = False
 t0 = time.monotonic()
-while time.monotonic() - t0 < 60:
+while time.monotonic() - t0 < 90:
     state = upload_state()
-    if state:
-        samples.append({'t': round(time.monotonic() - t0, 2), **state})
-        if len(samples) >= 3 and samples[-1]['phase'] == 'confirming':
-            break
-    else:
+    if not state:
         break
-    time.sleep(.25)
-shooting = [s for s in samples if s['phase'] == 'uploading' and s['progress']]
-assert shooting, samples
-screenshot('progress-light.png')
-assert js('document.documentElement.scrollWidth <= window.innerWidth + 1')
-# Narrow phone viewport keeps the chip readable.
-ab('set', 'viewport', '390', '844')
-ab('set', 'media', 'light')
-time.sleep(.5)
-screenshot('progress-phone.png')
-assert js('document.documentElement.scrollWidth <= window.innerWidth + 1')
-ab('set', 'viewport', '1280', '900')
-ab('set', 'media', 'dark')
-time.sleep(.7)
-screenshot('progress-dark.png')
-ab('set', 'media', 'light')
+    samples.append({'t': round(time.monotonic() - t0, 2), **state})
+    if not shot and state.get('progress') and int(state['progress']) >= 25:
+        shot = True
+        screenshot('progress-light.png')
+        assert js('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        # Narrow phone viewport keeps the chip readable.
+        ab('set', 'viewport', '390', '844')
+        ab('set', 'media', 'light')
+        time.sleep(.4)
+        screenshot('progress-phone.png')
+        assert js('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        ab('set', 'viewport', '1280', '900')
+        ab('set', 'media', 'dark')
+        time.sleep(.6)
+        screenshot('progress-dark.png')
+        ab('set', 'media', 'light')
+    time.sleep(.2)
+assert shot, samples
 wait(lambda: len(resource()['attachments']) == before + 1, what='server commit')
 wait(lambda: len([c for c in chips() if not c['pending']]) == 1, what='staged chip')
-values = [int(s['progress']) for s in shooting]
+values = [int(sample['progress']) for sample in samples if sample.get('progress')]
 assert len(values) >= 3, values
 assert values == sorted(values), values
 assert values[-1] > values[0], values
-assert any(s['phase'] == 'confirming' for s in samples), samples
-check('progress', {'samples': samples[:40], 'distinct': sorted(set(values)),
+trail = js('window.__phaseTrail')
+assert any(entry.startswith('confirming') for entry in trail), trail
+uploading = [entry for entry in trail if entry.startswith('uploading:') and not entry.startswith('uploading:100')]
+assert len(uploading) >= 4, trail
+# Percentages rise monotonically through the transfer and never exceed 100.
+percents = [int(entry.split(':')[1]) for entry in trail if entry.startswith('uploading:') and entry.split(':')[1]]
+assert percents == sorted(percents), percents
+assert percents[0] == 0, percents          # the chip renders at 0 before the first sample
+assert 0 < percents[1] < 90, percents      # and moves while the body drains
+assert percents[-1] == 100, percents
+check('progress', {'trail': trail, 'distinct': sorted(set(values)),
                    'shots': ['progress-light.png', 'progress-phone.png', 'progress-dark.png']})
 clear_attachments()
 
@@ -233,9 +257,10 @@ js('fetch("/api/sessions",{cache:"no-store"}).then(r=>r.json()).then(()=>0)')
 ab('fill', '#msg', 'what is this chip?')
 ab('click', '#sendBtn')
 wait(lambda: js('document.querySelector("#appConfirm").style.display === "flex"'), seconds=25, what='recovery dialog')
-dialog = js('({title: document.querySelector("#appConfirmTitle").textContent, message: document.querySelector("#appConfirmMessage").textContent, buttons: Array.from(document.querySelectorAll("#appConfirmActions button")).filter(b=>b.style.display !== "none" && !b.hidden).map(b=>b.textContent), composer: document.querySelector("#msg").value})')
+dialog = js('({title: document.querySelector("#appConfirmTitle").textContent, message: document.querySelector("#appConfirmMessage").textContent, buttons: Array.from(document.querySelectorAll("#appConfirm .sendChoiceActions button")).filter(b=>b.style.display !== "none" && !b.hidden).map(b=>b.textContent), alternateHidden: document.querySelector("#appConfirmAlternateBtn").hidden, composer: document.querySelector("#msg").value})')
 screenshot('recovery-dialog.png')
 assert 'staged attachment' in dialog['title'], dialog
+assert 'discard the files' in dialog['message'], dialog
 assert dialog['buttons'] == ['Send with attachment', 'Discard attachment', 'Cancel'], dialog
 assert dialog['composer'] == 'what is this chip?', dialog
 check('divergence_dialog', dialog)
