@@ -281,3 +281,62 @@ def test_checkpoint_is_bounded_and_only_reuses_matching_incarnation() -> None:
     assert result["first"] == "s10"
     assert result["size"] <= 262144
     assert result["unscoped"]["staged_attachments"] == []
+
+
+def test_live_recovery_response_supersedes_a_higher_local_revision() -> None:
+    """A diverged browser must be recoverable from the server, not stuck.
+
+    The revision guard exists so an older cached listing cannot erase an
+    acknowledged attachment. It must not also make a *live* answer to a request
+    this browser started unappliable when the server's counter itself restarted
+    (a replaced envelope), because then every following upload's chip is
+    dropped and every send answers 409 with no way back.
+    """
+    result = evaluate(
+        """
+        const catalog = createSessionCatalog({ consoleError: () => {} });
+        const row = { session_id: "s1", start_ts: 10, attachments_revision: 15, pending_attachment: false,
+          staged_attachments: [] };
+        catalog.set("latestSessions", [row]);
+        // The server restarted its counter: the live answer carries revision 2
+        // while this page holds 15.
+        const diverged = { attachments_revision: 2, pending_attachment: true,
+          staged_attachments: [{ id: "att-1", display_name: "photo.jpg", size: 4 }] };
+        // 1. An ordinary (overlapping/listing) answer is still rejected.
+        catalog.patchSession("s1", diverged);
+        // Rows are shared live records: copy before the next patch mutates it.
+        const afterOrdinary = { ...catalog.get("sessionIndex").get("s1") };
+        // 2. A request that started after the local copy was installed
+        //    supersedes it: no newer local evidence can exist.
+        catalog.patchSession("s1", diverged, { supersedesRevision: 15 });
+        const afterSupersede = { ...catalog.get("sessionIndex").get("s1") };
+        // 3. Once the local copy moved, a stale basis no longer qualifies.
+        catalog.patchSession("s1", { attachments_revision: 1, staged_attachments: [], pending_attachment: false },
+          { supersedesRevision: 15 });
+        const afterStaleBasis = { ...catalog.get("sessionIndex").get("s1") };
+        process.stdout.write(JSON.stringify({
+          ordinary: { revision: afterOrdinary.attachments_revision, pending: afterOrdinary.pending_attachment,
+            count: afterOrdinary.staged_attachments.length },
+          superseded: { revision: afterSupersede.attachments_revision, pending: afterSupersede.pending_attachment,
+            count: afterSupersede.staged_attachments.length, id: afterSupersede.staged_attachments[0] && afterSupersede.staged_attachments[0].id },
+          staleBasis: { revision: afterStaleBasis.attachments_revision, count: afterStaleBasis.staged_attachments.length },
+        }));
+        """
+    )
+    assert result["ordinary"] == {"revision": 15, "pending": False, "count": 0}
+    assert result["superseded"] == {"revision": 2, "pending": True, "count": 1, "id": "att-1"}
+    assert result["staleBasis"] == {"revision": 2, "count": 1}
+
+
+def test_newer_listing_still_wins_over_the_local_copy() -> None:
+    result = evaluate(
+        """
+        const catalog = createSessionCatalog({ consoleError: () => {} });
+        catalog.set("latestSessions", [{ session_id: "s1", start_ts: 10, attachments_revision: 4,
+          staged_attachments: [{ id: "att-1" }] }]);
+        catalog.patchSession("s1", { attachments_revision: 9, staged_attachments: [], pending_attachment: false });
+        const row = catalog.get("sessionIndex").get("s1");
+        process.stdout.write(JSON.stringify({ revision: row.attachments_revision, count: row.staged_attachments.length }));
+        """
+    )
+    assert result == {"revision": 9, "count": 0}

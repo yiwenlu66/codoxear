@@ -167,3 +167,136 @@ class TestFrontendApiModuleSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def eval_upload_progress_contract() -> dict:
+    """The XHR path exists only for callers that asked to see their bytes.
+
+    It must report upload progress, announce the confirmation phase when the
+    response headers land, and keep the fetch path's outcome contract: parsed
+    JSON, non-2xx as an error carrying `status`/`obj`, and caller abort as an
+    AbortError.
+    """
+    scripts = [APP_APPLICATION_JS, APP_API_JS]
+    js = textwrap.dedent(
+        f"""
+        const fs = require("fs");
+        const vm = require("vm");
+        const created = [];
+        const reported = [];
+        class FakeXHR {{
+          // The real interface's readyState constants; api() compares against
+          // HEADERS_RECEIVED to announce the confirmation phase.
+          static UNSENT = 0;
+          static OPENED = 1;
+          static HEADERS_RECEIVED = 2;
+          static LOADING = 3;
+          static DONE = 4;
+          constructor() {{
+            this.upload = {{}};
+            this.readyState = 0;
+            this.status = 0;
+            this.responseText = "";
+            this.headers = {{}};
+            this.aborted = false;
+            this.sentBody = null;
+            created.push(this);
+          }}
+          open(method, url) {{ this.method = method; this.url = url; }}
+          setRequestHeader(name, value) {{ this.headers[name] = value; }}
+          getResponseHeader(name) {{ return this.headers[name] === undefined ? null : this.headers[name]; }}
+          send(body) {{ this.sentBody = body; }}
+          abort() {{
+            this.aborted = true;
+            if (this.onabort) this.onabort();
+          }}
+          // Test controls
+          progress(sent, total) {{ this.upload.onprogress({{ loaded: sent, total, lengthComputable: true }}); }}
+          receiveHeaders(headers) {{
+            Object.assign(this.headers, headers);
+            this.readyState = 2;
+            if (this.onreadystatechange) this.onreadystatechange();
+          }}
+          finish(status, text) {{
+            this.receiveHeaders({{}});
+            this.status = status;
+            this.responseText = text;
+            this.readyState = 4;
+            if (this.onload) this.onload();
+          }}
+        }}
+        const ctx = {{ AbortController, setTimeout, clearTimeout, URL, console, XMLHttpRequest: FakeXHR, fetch: null,
+          performance: {{ now() {{ return 1; }} }},
+          window: {{ location: {{ href: "http://localhost/codoxear/", origin: "http://localhost", pathname: "/codoxear/" }} }},
+        }};
+        vm.createContext(ctx);
+        for (const file of {json.dumps([str(path) for path in scripts])}) {{
+          vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {{ filename: file }});
+        }}
+        const api = ctx.window.CodoxearApi;
+        const transports = [];
+        api.setTransportReporter((kind) => transports.push(kind));
+        const body = new Uint8Array([1, 2, 3, 4]);
+        (async () => {{
+          const pending = api.api("/api/sessions/s1/inject_file", {{
+            method: "POST", rawBody: body, headers: {{ "Content-Type": "application/octet-stream", "X-Codoxear-Upload-Id": "u1" }},
+            onUploadProgress: (sample) => reported.push(["progress", sample.sent, sample.total]),
+            onUploadSent: () => reported.push(["sent"]),
+          }});
+          const xhr = created[0];
+          xhr.progress(2, 4);
+          xhr.progress(4, 4);
+          xhr.receiveHeaders({{ "X-Codoxear-Stale": null }});
+          xhr.finish(200, JSON.stringify({{ ok: true, state: "committed" }}));
+          const committed = await pending;
+
+          const failing = api.api("/api/sessions/s1/inject_file", {{
+            method: "POST", rawBody: body, onUploadProgress: () => {{}},
+          }});
+          created[1].finish(413, JSON.stringify({{ error: "too large" }}));
+          let rejection = null;
+          try {{ await failing; }} catch (error) {{ rejection = {{ message: error.message, status: error.status, obj: error.obj }}; }}
+
+          const controller = new AbortController();
+          const aborted = api.api("/api/sessions/s1/inject_file", {{
+            method: "POST", rawBody: body, signal: controller.signal, onUploadProgress: () => {{}},
+          }});
+          controller.abort();
+          let abortName = null;
+          try {{ await aborted; }} catch (error) {{ abortName = error.name; }}
+
+          let noProgress = null;
+          try {{ await api.api("/api/sessions/s1/send", {{ method: "POST", body: {{}} , onUploadProgress: () => {{}} }}); }}
+          catch (error) {{ noProgress = error.message; }}
+          const fetchPath = await api.api("/api/sessions/s1", {{ method: "GET" }}).catch(() => "no-fetch");
+          process.stdout.write(JSON.stringify({{
+            reported, committed, rejection, abortName, noProgress, fetchPath,
+            xhr: {{ method: created[0].method, url: created[0].url, headers: created[0].headers, bodyLength: created[0].sentBody.length }},
+            abortedSent: created[2].aborted,
+            transports,
+          }}));
+        }})().catch((error) => {{ console.error(error && error.stack ? error.stack : error); process.exit(1); }});
+        """
+    )
+    return run_node_json(js)
+
+
+class TestUploadProgressTransport(unittest.TestCase):
+    def test_xhr_upload_reports_bytes_and_keeps_the_fetch_contract(self) -> None:
+        result = eval_upload_progress_contract()
+        self.assertEqual(result["reported"], [["progress", 2, 4], ["progress", 4, 4], ["sent"]])
+        self.assertEqual(result["committed"], {"ok": True, "state": "committed"})
+        self.assertEqual(result["rejection"], {"message": "too large", "status": 413, "obj": {"error": "too large"}})
+        self.assertEqual(result["abortName"], "AbortError")
+        self.assertIn("onUploadProgress requires rawBody", result["noProgress"])
+        self.assertEqual(result["fetchPath"], "no-fetch")
+        self.assertEqual(result["xhr"]["method"], "POST")
+        self.assertTrue(result["xhr"]["url"].endswith("/api/sessions/s1/inject_file"))
+        self.assertEqual(result["xhr"]["bodyLength"], 4)
+        self.assertEqual(result["xhr"]["headers"]["X-Codoxear-Upload-Id"], "u1")
+        self.assertTrue(result["abortedSent"])
+        # A completed response is live transport evidence even when its status
+        # is an error — contact happened (the 200 commit and the 413), while the
+        # deliberately broken fetch reports the transport failure. Caller
+        # cancellation reports nothing either way.
+        self.assertEqual(result["transports"], ["live", "live", "failed"])

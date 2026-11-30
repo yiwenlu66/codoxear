@@ -35,10 +35,21 @@ function sameIncarnation(a, b) {
   return a && b && a.start_ts != null && b.start_ts != null && a.start_ts === b.start_ts;
 }
 
-function reconcileAttachmentResource(current, incoming) {
+// Revision ordering is the normal rule: it is what keeps an older HTTP-cached
+// listing from erasing an acknowledged attachment. The one exception is a
+// *superseding* response — a live server answer to a request this browser
+// started after it installed its current copy (`basis` is that copy's
+// revision, captured before the request left). If such an answer carries a
+// lower revision, the server's counter itself went backwards (a replaced
+// envelope, a restore, a rollback), and the higher local copy is the stale
+// one: keeping it drops every following upload's chip and 409s every send.
+// A response to an overlapping request never supersedes — it may predate the
+// copy — which is why the basis is compared rather than a flag trusted.
+function reconcileAttachmentResource(current, incoming, basis) {
   const revision = attachmentRevision(current);
   const nextRevision = attachmentRevision(incoming);
   if (revision === null || (nextRevision !== null && nextRevision >= revision)) return incoming;
+  if (basis !== undefined && basis !== null && basis === revision) return incoming;
   const result = { ...incoming };
   for (const field of ATTACHMENT_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(current, field)) result[field] = current[field];
@@ -196,14 +207,14 @@ function createSessionCatalog(options = {}) {
     return applySnapshot({ [field]: value }).length > 0;
   }
 
-  function patchSession(sessionId, patch) {
+  function patchSession(sessionId, patch, options = {}) {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new TypeError("session catalog session patch must be an object");
     }
     const session = values.sessionIndex.get(sessionId);
     if (!session) return null;
     // Missing revision is not permission to rewrite a versioned resource.
-    const reconciled = reconcileAttachmentResource(session, patch);
+    const reconciled = reconcileAttachmentResource(session, patch, options.supersedesRevision);
     Object.assign(session, reconciled);
     checkpoint(session);
     // Both views expose the same record. Notify both fields atomically so a

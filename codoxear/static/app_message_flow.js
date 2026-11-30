@@ -18,6 +18,17 @@ import * as CodoxearTranscript from "./app_transcript.js";
 
   const CONTROL_SLASH_COMMANDS = new Set(["model", "effort", "thinking", "new"]);
 
+  // The server's 409 for "a staged attachment exists but this request did not
+  // ask to send it". It only fires when the browser counted zero staged files
+  // while the server holds one, so it is a divergence signal, not a refusal to
+  // relay: the browser re-reads the authoritative list and offers the choice.
+  // Matching the exact server text keeps an unrelated 409 on the ordinary path.
+  function isPendingAttachmentSendConflict(error) {
+    if (!error || error.status !== 409) return false;
+    const message = String((error.obj && error.obj.error) || error.message || "");
+    return /pending attachment/i.test(message) && !/broker/i.test(message);
+  }
+
   function slashCommandName(raw) {
     const match = String(raw || "").trim().match(/^\/([^\s/]+)/);
     return match ? match[1].toLowerCase() : "";
@@ -102,7 +113,16 @@ import * as CodoxearTranscript from "./app_transcript.js";
     const hasPendingUploads = typeof options.hasPendingUploads === "function" ? options.hasPendingUploads : () => false;
     const normalizedStagedAttachments = requireFunction(options.normalizedStagedAttachments, "normalizedStagedAttachments");
     const setSelectedSessionPendingAttachment = requireFunction(options.setSelectedSessionPendingAttachment, "setSelectedSessionPendingAttachment");
+    const uploadProgressSummary = typeof options.uploadProgressSummary === "function" ? options.uploadProgressSummary : () => "";
+    const flashPendingUploads = typeof options.flashPendingUploads === "function" ? options.flashPendingUploads : () => {};
+    const applySendAttachmentResource = typeof options.applySendAttachmentResource === "function" ? options.applySendAttachmentResource : () => {};
+    // Attachment recovery is a capability of the surface that owns the staged
+    // tray. Without it a 409 keeps its ordinary error path instead of refusing
+    // to construct the controller.
+    const recoverAttachments = typeof options.recoverAttachments === "function" ? options.recoverAttachments : null;
+    const discardAttachments = typeof options.discardAttachments === "function" ? options.discardAttachments : null;
     const confirmAction = requireFunction(options.confirmAction, "confirmAction");
+    const chooseAction = typeof options.chooseAction === "function" ? options.chooseAction : null;
     const setToast = requireFunction(options.setToast, "setToast");
     const isTranscriptRenewalCommand = requireFunction(options.isTranscriptRenewalCommand, "isTranscriptRenewalCommand");
     const nextLocalEchoId = requireFunction(options.nextLocalEchoId, "nextLocalEchoId");
@@ -644,9 +664,74 @@ import * as CodoxearTranscript from "./app_transcript.js";
       pollFastUntilMs = Number(value) || 0;
     }
 
-    async function sendText(raw, { sid = null } = {}) {
+    // The composer keeps `raw` in every branch: whichever choice the user
+    // makes, typed text survives a failed send. Only the attachment decision
+    // differs.
+    async function resolvePendingAttachmentConflict(sessionId, text, pendingUploads) {
+      if (!recoverAttachments || !discardAttachments) return false;
+      let staged = [];
+      try {
+        staged = await recoverAttachments(sessionId);
+      } catch (error) {
+        if (error && error.status === 401) {
+          handleAppAuthLoss();
+          return false;
+        }
+        setToast(`could not read staged attachments: ${error && error.message ? error.message : "unknown error"}`);
+        return false;
+      }
+      if (!staged.length) {
+        // The 409 named an attachment the server no longer holds (a concurrent
+        // send consumed it). Nothing to decide; the next attempt is clean.
+        setToast("the pending attachment is gone; send again");
+        return false;
+      }
+      const count = staged.length;
+      const noun = count === 1 ? "attachment" : "attachments";
+      const names = staged.slice(0, 3).map((item) => item.display_name || item.filename || "file").join(", ");
+      const more = count > 3 ? ` and ${count - 3} more` : "";
+      if (pendingUploads) {
+        setToast(`that ${noun} is now staged: ${names}${more}. Send it, discard it, or cancel`);
+      }
+      const choice = chooseAction
+        ? await chooseAction({
+          title: `Send with the staged ${noun}?`,
+          message: `This session has ${count} staged ${noun} (${names}${more}) that this page had not shown. `
+            + "Send with the text, or discard the files and keep the text?",
+          confirmText: `Send with ${noun}`,
+          alternateText: `Discard ${noun}`,
+          alternateDestructive: true,
+          cancelText: "Cancel",
+        })
+        : (await confirmAction({
+          title: `Send with the staged ${noun}?`,
+          message: `This session has ${count} staged ${noun} (${names}${more}) that this page had not shown. Send it with the text?`,
+          confirmText: `Send with ${noun}`,
+          cancelText: "Cancel",
+        }) ? "confirm" : "cancel");
+      if (choice === "confirm") return sendText(text, { sid: sessionId, attachmentsRecovered: true, reentrant: true });
+      if (choice === "alternate") {
+        try {
+          await discardAttachments(sessionId);
+        } catch (error) {
+          if (error && error.status === 401) {
+            handleAppAuthLoss();
+            return false;
+          }
+          setToast(`discard attachments error: ${error && error.message ? error.message : "unknown error"}`);
+          return false;
+        }
+        setToast(`discarded ${count} ${noun}; your text is still in the composer`);
+        return false;
+      }
+      return false;
+    }
+
+    async function sendText(raw, { sid = null, attachmentsRecovered = false, reentrant = false } = {}) {
       const sessionId = sid || sessionState.get("selected");
-      if (!sessionId || sessionState.get("sending")) return false;
+      // A recovered send re-enters while the original attempt still owns the
+      // in-flight flag it will clear in its own `finally`.
+      if (!sessionId || (!reentrant && sessionState.get("sending"))) return false;
       const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
       const text = outgoing?.text ?? raw;
       if (CodoxearNetwork.browserOffline(navigatorValue())) {
@@ -667,7 +752,11 @@ import * as CodoxearTranscript from "./app_transcript.js";
         // An in-flight upload is not yet a server-side pending attachment, so
         // neither the local staged list nor the pending flag can see it;
         // sending now would silently drop the file the user just attached.
-        setToast("wait for the attachment upload to finish");
+        // Name the transfer and its real progress so the refusal points at the
+        // chip that is visibly moving rather than at an absence.
+        const summary = uploadProgressSummary();
+        setToast(summary ? `wait for the attachment upload to finish — ${summary}` : "wait for the attachment upload to finish");
+        if (renderHere) flashPendingUploads();
         return false;
       }
       const attachmentCount = (renderHere && stagedAttachments.length) || normalizedStagedAttachments(sessionInfo?.staged_attachments).length;
@@ -734,6 +823,11 @@ import * as CodoxearTranscript from "./app_transcript.js";
         if (sendStateCleanupError) cleanupWarnings.push(`send state cleanup failed: ${sendStateCleanupError}`);
         setToast(cleanupWarnings.length ? `${deliveredToast}; ${cleanupWarnings.join("; ")}` : deliveredToast);
         if (allowPendingAttachment && !attachmentCleanupError) {
+          if (response && Array.isArray(response.attachments)) {
+            // The send response is the authority for what it consumed; it
+            // supersedes the local copy the count above was derived from.
+            applySendAttachmentResource(sessionId, response);
+          }
           setSelectedSessionPendingAttachment(sessionId, false);
           setAttachCount(0);
         }
@@ -759,6 +853,20 @@ import * as CodoxearTranscript from "./app_transcript.js";
         if (error && error.status === 401) {
           handleAppAuthLoss();
           return false;
+        }
+        if (!attachmentsRecovered && isPendingAttachmentSendConflict(error)) {
+          // The server holds a staged attachment this page never showed. Read
+          // the authoritative list, show the chips, and let the user choose;
+          // the composer keeps the text in every branch.
+          if (renderHere) {
+            dropPendingUser(sessionId, localId);
+            removePendingUserRow(localId);
+            if (!hasPendingForSession(sessionId)) {
+              sessionState.set("turnOpen", false);
+              sessionState.applyRuntime({ running: false });
+            }
+          }
+          return resolvePendingAttachmentConflict(sessionId, text, true);
         }
         const commitUnknown = Boolean(error && error.obj && error.obj.commit_unknown);
         if (commitUnknown) {

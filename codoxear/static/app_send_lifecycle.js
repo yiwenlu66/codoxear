@@ -29,7 +29,7 @@
     const upgradeCandidateFileRefs = requireFunction(options.upgradeCandidateFileRefs, "upgradeCandidateFileRefs");
     const {
       ATTACH_UPLOAD_MAX_BYTES, AbortController, EventSource, $, addAppEvent, api, attachBtn, b64FromBytes, chatInner, codoxearAttachments, codoxearMessageFlow, composer,
-      confirmApp, dataTransferHasFiles, document, el,
+      confirmApp, chooseApp, dataTransferHasFiles, document, el,
       extractFilesFromClipboardData, extractFilesFromDropData, fmtBytes, handleAppAuthLoss,
       imgInput, isLikelyHeic, looksLikeImage, navigator, networkStatus,
       resizeComposer, resolveAppUrl, restoreUndeliveredDraft, reviewCommentsStore,
@@ -109,7 +109,13 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
   hasPendingUploads: () => attachmentsController.hasPendingUploads(),
   normalizedStagedAttachments: (list) => attachmentsController.normalizedStagedAttachments(list),
   setSelectedSessionPendingAttachment: (sessionId, value) => attachmentsController.setSelectedSessionPendingAttachment(sessionId, value),
+  uploadProgressSummary: () => attachmentsController.uploadProgressSummary(),
+  flashPendingUploads: () => attachmentsController.flashPendingUploads(),
+  applySendAttachmentResource: (sessionId, response) => attachmentsController.applyAttachmentResource(sessionId, response),
+  recoverAttachments: (sessionId) => attachmentsController.recoverPendingAttachments(sessionId),
+  discardAttachments: (sessionId) => attachmentsController.discardStagedAttachments(sessionId),
   confirmAction: (options) => confirmApp(options),
+  chooseAction: typeof chooseApp === "function" ? (dialog) => chooseApp(dialog) : null,
   setToast,
   isTranscriptRenewalCommand,
   nextLocalEchoId: () => transcriptEventRuntime.nextLocalEchoId(),

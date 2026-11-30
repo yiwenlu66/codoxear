@@ -359,6 +359,8 @@ function requireFunction(value, name) {
     const appConfirmMessage = el("div", { class: "muted appConfirmMessage", id: "appConfirmMessage", text: "" });
     const appConfirmConfirmBtn = el("button", { class: "primary", id: "appConfirmConfirmBtn", type: "button", text: "Confirm" });
     const appConfirmCancelBtn = el("button", { id: "appConfirmCancelBtn", type: "button", text: "Cancel" });
+    // Third action, hidden unless a caller asks for a three-way choice.
+    const appConfirmAlternateBtn = el("button", { id: "appConfirmAlternateBtn", type: "button", text: "", hidden: true });
     const appConfirm = el("div", {
       class: "sendChoice appConfirm",
       id: "appConfirm",
@@ -369,7 +371,7 @@ function requireFunction(value, name) {
     }, [
       appConfirmTitle,
       appConfirmMessage,
-      el("div", { class: "sendChoiceActions appConfirmActions" }, [appConfirmConfirmBtn, appConfirmCancelBtn]),
+      el("div", { class: "sendChoiceActions appConfirmActions" }, [appConfirmConfirmBtn, appConfirmAlternateBtn, appConfirmCancelBtn]),
     ]);
     root.appendChild(appConfirmBackdrop);
     root.appendChild(appConfirm);
@@ -626,7 +628,7 @@ function requireFunction(value, name) {
       fileDiff, fileImage, fileVideo, fileAudio, fileViewer, fileUnsavedBackdrop, fileUnsavedDialog,
       filePasteBackdrop, filePasteInput, filePasteDialog, fileVimModeChip, sendChoiceBackdrop, sendChoice,
       appConfirmBackdrop, appConfirmTitle, appConfirmMessage, appConfirmConfirmBtn,
-      appConfirmCancelBtn, appConfirm, queueBackdrop, queueCloseBtn, queueList, queueEmpty,
+      appConfirmAlternateBtn, appConfirmCancelBtn, appConfirm, queueBackdrop, queueCloseBtn, queueList, queueEmpty,
       queueViewer, helpBackdrop, helpCloseBtn, helpViewer, diagBackdrop, diagCopyConversationBtn,
       diagCopyBtn, diagCloseBtn, diagStatus, diagContent, diagViewer, editCloseBtn, editStatus,
       editNameInput, editPriorityRange, editPriorityValue, editPriorityResetBtn,

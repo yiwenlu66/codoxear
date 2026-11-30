@@ -148,6 +148,10 @@
     const message = requireNode(options.message, "message");
     const confirmButton = requireNode(options.confirmButton, "confirmButton");
     const cancelButton = requireNode(options.cancelButton, "cancelButton");
+    // Optional third action for a three-way decision (keep something / drop it
+    // / do nothing). Absent, the dialog is the two-button confirmation it has
+    // always been; when present its label and visibility are written per open.
+    const alternateButton = options.alternateButton || null;
     const documentTarget = options.documentTarget;
     const ElementCtor = options.ElementCtor;
     if (!documentTarget || typeof documentTarget !== "object") throw new TypeError("confirmation dependency missing: documentTarget");
@@ -162,7 +166,7 @@
 
     function normalize(confirmOptions = {}) {
       if (typeof confirmOptions === "string") {
-        return { title: "Confirm action", message: confirmOptions, confirmText: "Confirm", cancelText: "Cancel", destructive: false };
+        return { title: "Confirm action", message: confirmOptions, confirmText: "Confirm", cancelText: "Cancel", destructive: false, alternateText: "", alternateDestructive: false };
       }
       const raw = confirmOptions && typeof confirmOptions === "object" ? confirmOptions : {};
       return {
@@ -171,11 +175,23 @@
         confirmText: String(raw.confirmText || "Confirm"),
         cancelText: String(raw.cancelText || "Cancel"),
         destructive: Boolean(raw.destructive),
+        alternateText: String(raw.alternateText || ""),
+        alternateDestructive: Boolean(raw.alternateDestructive),
       };
     }
 
+    function syncAlternate(normalized) {
+      if (!alternateButton) return;
+      alternateButton.textContent = normalized.alternateText;
+      alternateButton.hidden = !normalized.alternateText;
+      alternateButton.style.display = normalized.alternateText ? "" : "none";
+      alternateButton.classList.toggle("danger", normalized.alternateText !== "" && normalized.alternateDestructive);
+    }
+
     function focusableControls() {
-      return [cancelButton, confirmButton].filter((control) => control && !control.disabled && typeof control.focus === "function");
+      return [cancelButton, confirmButton, alternateButton].filter(
+        (control) => control && !control.disabled && !control.hidden && typeof control.focus === "function",
+      );
     }
 
     function focusInitial({ destructive = false } = {}) {
@@ -202,11 +218,13 @@
       if (restoreFocus) restoreModalFocus(target, () => viewer.style.display === "flex", requestFrame);
       if (current && !current.settled) {
         current.settled = true;
-        current.resolve(Boolean(result));
+        current.resolve(result);
       }
     }
 
-    function confirm(confirmOptions = {}) {
+    // `present` is the dialog itself: it settles with "confirm" | "alternate" |
+    // "cancel". The public surfaces below keep their own contracts on top of it.
+    function present(confirmOptions = {}) {
       if (pending) resolve(false, { restoreFocus: false });
       const normalized = normalize(confirmOptions);
       prepareModalOpen();
@@ -214,21 +232,40 @@
       message.textContent = normalized.message;
       confirmButton.textContent = normalized.confirmText;
       cancelButton.textContent = normalized.cancelText;
+      syncAlternate(normalized);
       returnFocusElement = documentTarget.activeElement instanceof ElementCtor ? documentTarget.activeElement : null;
       backdrop.style.display = "block";
       viewer.style.display = "flex";
       afterModalVisibilityChanged();
       focusInitial(normalized);
+      if (alternateButton && !alternateBound) {
+        alternateBound = true;
+        addEvent(alternateButton, "click", () => resolve("alternate"));
+      }
       return new Promise((promiseResolve) => {
         pending = { resolve: promiseResolve, settled: false };
       });
     }
 
-    addEvent(confirmButton, "click", () => resolve(true));
-    addEvent(cancelButton, "click", () => resolve(false));
-    addEvent(backdrop, "click", () => resolve(false));
+    let alternateBound = false;
+    addEvent(confirmButton, "click", () => resolve("confirm"));
+    addEvent(cancelButton, "click", () => resolve("cancel"));
+    addEvent(backdrop, "click", () => resolve("cancel"));
 
-    return Object.freeze({ confirm, focusableControls, isOpen: () => viewer.style.display === "flex", resolve });
+    function resolveBoolean(result, options) {
+      resolve(result === true || result === "confirm", options);
+    }
+
+    // `confirm` keeps its boolean contract (alternate and cancel both read as
+    // false) for every existing caller; `choose` surfaces the three-way result
+    // so a decision with three distinct outcomes never abuses a boolean.
+    return Object.freeze({
+      choose: (confirmOptions = {}) => present(confirmOptions),
+      confirm: (confirmOptions = {}) => present(confirmOptions).then((result) => result === "confirm"),
+      focusableControls,
+      isOpen: () => viewer.style.display === "flex",
+      resolve: (result, options) => resolveBoolean(result, options),
+    });
   }
 
   function modalButtonLabel(button) {

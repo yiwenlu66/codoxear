@@ -2098,6 +2098,35 @@
       .stagedAttachmentChip[data-pending] {
         padding-left: var(--space-1);
       }
+      /* Upload progress. The chip is the only evidence a slow transfer is
+         alive, so measured bytes paint it: a wash tint over the completed
+         fraction plus a hairline accent bar along the bottom edge. Both read
+         in every family because they are derived from --accent and --wash, not
+         from a fixed hue. --upload-progress is written per sample by the
+         attachments controller; it is absent when no byte count exists yet
+         (compressing, checking) or after the body is delivered (confirming). */
+      .stagedAttachmentChip[data-progress] {
+        background-image:
+          linear-gradient(
+            to right,
+            color-mix(in srgb, var(--accent) 16%, var(--wash)) var(--upload-progress, 0%),
+            var(--wash) var(--upload-progress, 0%)
+          ),
+          linear-gradient(
+            to right,
+            var(--accent) 0,
+            var(--accent) calc(var(--upload-progress, 0%) * 1),
+            transparent calc(var(--upload-progress, 0%) * 1),
+            transparent 100%
+          );
+        background-repeat: no-repeat, no-repeat;
+        background-size: 100% 100%, 100% 2px;
+        background-position: 0 0, 0 100%;
+      }
+      /* Send refused while this transfer is in flight: point at it. */
+      .stagedAttachmentChip[data-attention] {
+        border-color: var(--danger);
+      }
       .stagedAttachmentThumb {
         width: calc(var(--ctl-chrome) - 10px);
         height: calc(var(--ctl-chrome) - 10px);
@@ -4239,6 +4268,9 @@ select {
         flex: 1 1 auto;
         min-height: var(--ctl);
         min-width: var(--ctl);
+      }
+      .sendChoiceActions button[hidden] {
+        display: none;
       }
       .fileUnsavedDialog {
         z-index: 90;

@@ -259,6 +259,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       codoxearViewport: options.codoxearViewport,
       composer: options.composer,
       confirmApp: options.confirmApp,
+      chooseApp: options.chooseApp,
       copyToClipboard: options.copyToClipboard,
       dataTransferHasFiles: options.dataTransferHasFiles,
       diagViewer: options.diagViewer,

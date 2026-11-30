@@ -83,12 +83,90 @@ const perfWindow = 200;
 
   const RESPONSE_BODY_TIMEOUT_MS = 60000;
 
+  // fetch() reports download progress and nothing about the request body, so a
+  // multi-megabyte upload on a slow link is silent for its whole duration. This
+  // path exists only for callers that asked to observe those bytes. Everything
+  // afterwards (headers, status, JSON, errors, transport reporting) reads the
+  // same response shape, so the fetch contract is unchanged for every other
+  // caller and for the upload's own outcome handling.
+  function transportError(message, name) {
+    const error = new TypeError(message);
+    error.name = name;
+    return error;
+  }
+
+  function uploadWithProgress(url, {
+    method, headers: requestHeaders, body, signal, onUploadProgress, onResponseHeaders,
+  }) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        fn(value);
+      };
+      const onAbort = () => {
+        try { xhr.abort(); } catch (_) {}
+        finish(reject, Object.assign(new Error("Request cancelled"), { name: "AbortError" }));
+      };
+      if (signal && signal.aborted) return onAbort();
+      // No timeout while the body is in flight: the same rule as the fetch path,
+      // which arms its response budget only after headers arrive.
+      xhr.open(method, url, true);
+      xhr.timeout = 0;
+      xhr.withCredentials = true;
+      for (const [name, value] of Object.entries(requestHeaders)) {
+        try { xhr.setRequestHeader(name, value); } catch (_) { /* Non-settable header: fetch would reject; the server sees the same absence. */ }
+      }
+      if (xhr.upload) {
+        xhr.upload.onprogress = (event) => {
+          if (settled || !onUploadProgress) return;
+          const total = event.lengthComputable && event.total > 0 ? event.total : 0;
+          try {
+            onUploadProgress({ sent: event.loaded, total });
+          } catch (error) {
+            // A reporting failure must never fail the transfer.
+            console.error("api: upload progress reporter failed", error);
+          }
+        };
+      }
+      xhr.onreadystatechange = () => {
+        // Response headers are in: the request body has been delivered, which
+        // is the exact moment the caller's upload phase ends and the server's
+        // confirmation phase begins.
+        if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED || onResponseHeaders == null) return;
+        const report = onResponseHeaders;
+        onResponseHeaders = null;
+        try { report(); } catch (error) { console.error("api: response reporter failed", error); }
+      };
+      xhr.onload = () => {
+        const responseText = xhr.responseText;
+        // Same shape the fetch path reads: a synchronous status/header surface
+        // plus an awaitable body, so the shared parsing below is one code path.
+        finish(resolve, {
+          ok: xhr.status >= 200 && xhr.status < 300,
+          status: xhr.status,
+          text: () => Promise.resolve(responseText),
+          header: (name) => xhr.getResponseHeader(name),
+        });
+      };
+      xhr.onerror = () => finish(reject, transportError("Network request failed", "TypeError"));
+      xhr.onabort = () => finish(reject, Object.assign(new Error("Request cancelled"), { name: "AbortError" }));
+      xhr.ontimeout = () => finish(reject, requestTimeout());
+      signal?.addEventListener("abort", onAbort, { once: true });
+      xhr.send(body ?? null);
+    });
+  }
+
   function requestTimeout() {
     return Object.assign(new Error("Request deadline exceeded"), { name: "TimeoutError", code: "REQUEST_TIMEOUT" });
   }
 
-  async function api(path, { method = "GET", body, rawBody, headers, cache, signal, timeoutMs } = {}) {
+  async function api(path, { method = "GET", body, rawBody, headers, cache, signal, timeoutMs, onUploadProgress, onUploadSent } = {}) {
     if (body !== undefined && rawBody !== undefined) throw new TypeError("body and rawBody are mutually exclusive");
+    if (onUploadProgress !== undefined && rawBody === undefined) throw new TypeError("onUploadProgress requires rawBody");
     if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
       throw new TypeError("timeoutMs must be a positive finite duration");
     }
@@ -143,14 +221,25 @@ const perfWindow = 200;
     if (totalTimeoutMs !== undefined) armDeadline(totalTimeoutMs);
     let res, stale, responseComplete = false;
     try {
-      res = await Promise.race([fetch(url, opts), deadline]);
-      stale = res.headers.get("X-Codoxear-Stale");
-      const transport = res.headers.get("X-Codoxear-Transport");
+      // Both transports race the delivery deadline, so an abort or a timeout
+      // settles the request (and no rejected deadline is left unobserved).
+      res = await Promise.race([
+        onUploadProgress
+          ? uploadWithProgress(url, {
+            method, headers: requestHeaders, body: opts.body, signal, onUploadProgress,
+            onResponseHeaders: typeof onUploadSent === "function" ? onUploadSent : null,
+          })
+          : fetch(url, opts),
+        deadline,
+      ]);
+      if (onUploadProgress && totalTimeoutMs === undefined) armDeadline(RESPONSE_BODY_TIMEOUT_MS);
+      stale = res.header ? res.header("X-Codoxear-Stale") : res.headers.get("X-Codoxear-Stale");
+      const transport = res.header ? res.header("X-Codoxear-Transport") : res.headers.get("X-Codoxear-Transport");
       if (transport === "deadline" || transport === "capacity") {
         if (transport === "deadline") throw requestTimeout();
         throw Object.assign(new Error("Retained read capacity exhausted"), { name: "ReadCapacityError", code: "READ_CAPACITY" });
       }
-      if (totalTimeoutMs === undefined && res.body) armDeadline(RESPONSE_BODY_TIMEOUT_MS);
+      if (!res.header && totalTimeoutMs === undefined && res.body) armDeadline(RESPONSE_BODY_TIMEOUT_MS);
       const txt = await Promise.race([res.text(), deadline]);
       responseComplete = true;
       // Complete bytes prove contact, regardless of HTTP status or JSON validity.
@@ -191,7 +280,7 @@ const perfWindow = 200;
       // Body stream failures count just like fetch failures; HTTP/JSON errors,
       // caller cancellation and our own delivery deadline do not imply outage.
       if (timedOut) throw requestTimeout();
-      if (!responseComplete && !stale && !signal?.aborted && error?.name !== "AbortError" && error?.name !== "TimeoutError"
+      if (!responseComplete && !onUploadProgress && !stale && !signal?.aborted && error?.name !== "AbortError" && error?.name !== "TimeoutError"
           && error?.name !== "ReadCapacityError" && !error?.status && error?.name !== "SyntaxError") {
         reportTransport(API_TRANSPORT_FAILED);
       }

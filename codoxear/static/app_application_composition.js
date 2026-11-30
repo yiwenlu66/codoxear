@@ -438,7 +438,7 @@ import * as CodoxearWiring from "./app_wiring.js";
       fileDiff, fileImage, fileVideo, fileAudio, fileViewer, fileUnsavedBackdrop, fileUnsavedDialog,
       filePasteBackdrop, filePasteInput, filePasteDialog, fileVimModeChip, sendChoiceBackdrop, sendChoice,
       appConfirmBackdrop, appConfirmTitle, appConfirmMessage, appConfirmConfirmBtn,
-      appConfirmCancelBtn, appConfirm, queueBackdrop, queueCloseBtn, queueList, queueEmpty,
+      appConfirmAlternateBtn, appConfirmCancelBtn, appConfirm, queueBackdrop, queueCloseBtn, queueList, queueEmpty,
       queueViewer, helpBackdrop, helpCloseBtn, helpViewer, diagBackdrop, diagCopyConversationBtn,
       diagCopyBtn, diagCloseBtn, diagStatus, diagContent, diagViewer, editCloseBtn, editStatus,
       editNameInput, editPriorityRange, editPriorityValue, editPriorityResetBtn,
@@ -572,6 +572,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           message: appConfirmMessage,
           confirmButton: appConfirmConfirmBtn,
           cancelButton: appConfirmCancelBtn,
+          alternateButton: appConfirmAlternateBtn,
           documentTarget: document,
           ElementCtor: HTMLElement,
           requestFrame: requestAnimationFrame,
@@ -581,6 +582,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         }));
         const {
           confirm: confirmApp,
+          choose: chooseApp,
           focusableControls: appConfirmFocusableControls,
           resolve: resolveAppConfirm,
         } = confirmationController;
@@ -892,7 +894,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         }
         fileOpsController = CodoxearFileOps.createFileOpsController(wiring.createFileOpsOptions({
           wiring, document, window, HTMLElement, requestAnimationFrame, setTimeout,
-          $, el, iconSvg, resolveAppUrl, api, setToast, confirmApp, addAppEvent,
+          $, el, iconSvg, resolveAppUrl, api, setToast, confirmApp, chooseApp, addAppEvent,
           // The installed-app download flow is the one platform surface that
           // cannot name a streamed file, so the page buffers the bytes there and
           // hands over a blob whose name and type it owns. Resolved per click

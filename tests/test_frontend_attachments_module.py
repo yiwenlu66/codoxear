@@ -22,6 +22,7 @@ def run_attachments(body: str) -> dict:
         const vm = require("vm");
         const listeners = new Map();
         const scheduled = [];
+        const frames = [];
         class FakeAbortController {{
           constructor() {{ this.signal = {{ aborted: false, listeners: [] }}; }}
           abort() {{ this.signal.aborted = true; this.signal.listeners.slice().forEach((fn) => fn()); }}
@@ -31,15 +32,45 @@ def run_attachments(body: str) -> dict:
           const classes = new Set();
           return {{
             id,
-            style: {{}}, attrs: {{}}, children: [], value: "", files: [], disabled: false,
+            style: {{
+              props: {{}},
+              setProperty(name, value) {{ this.props[name] = String(value); }},
+              removeProperty(name) {{ delete this.props[name]; }},
+              getPropertyValue(name) {{ return this.props[name] || ""; }},
+            }},
+            attrs: {{}}, children: [], value: "", files: [], disabled: false,
             textContent: "", selectionStart: 0, selectionEnd: 0,
             classList: {{ toggle(name, enabled) {{ if (enabled) classes.add(name); else classes.delete(name); }}, contains(name) {{ return classes.has(name); }} }},
             appendChild(child) {{ this.children.push(child); return child; }},
+            remove() {{}},
             setAttribute(name, value) {{ this.attrs[name] = String(value); }},
+            getAttribute(name) {{ return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }},
+            removeAttribute(name) {{ delete this.attrs[name]; }},
+            querySelector(selector) {{
+              const attrMatch = /^\\[([\\w-]+)\\]$/.exec(selector);
+              const classMatch = /^\\.([\\w-]+)$/.exec(selector);
+              if (classMatch) {{
+                return this.children.find((child) => String(child.className || "").split(" ").indexOf(classMatch[1]) >= 0) || null;
+              }}
+              if (!attrMatch) return null;
+              const found = this.children.find((child) => child.getAttribute && child.getAttribute(attrMatch[1]) !== null);
+              return found || null;
+            }},
+            querySelectorAll(selector) {{
+              const match = /^\\[([\\w-]+)\\]$/.exec(selector);
+              if (!match) return [];
+              const found = this.children.filter((child) => child.getAttribute && child.getAttribute(match[1]) !== null);
+              // Chip content updates look up a sibling by class within the chip.
+              const byClass = /^\\.([\\w-]+)$/.exec(selector);
+              if (byClass) return this.children.filter((child) => String(child.className || "").split(" ").indexOf(byClass[1]) >= 0);
+              return found;
+            }},
             addEventListener(type, handler) {{ nodeListeners.set(type, handler); listeners.set(`${{id}}:${{type}}`, handler); }},
             removeEventListener() {{}},
             dispatchEvent() {{}},
             click() {{ this.clicked = true; }},
+            isConnected: true,
+            offsetWidth: 0,
             set innerHTML(value) {{ this.children = []; }},
             get innerHTML() {{ return ""; }},
           }};
@@ -60,6 +91,9 @@ def run_attachments(body: str) -> dict:
           document: {{ documentElement: {{}}, body: {{}} }},
           Event: function Event(type, options) {{ this.type = type; this.options = options; }},
           setTimeout: (fn, ms) => {{ const timer = {{ fn, ms, cleared: false }}; scheduled.push(timer); return scheduled.length; }},
+          requestAnimationFrame: (fn) => {{ frames.push(fn); return frames.length; }},
+          XMLHttpRequest: function XMLHttpRequest() {{ throw new Error("no XHR in this fixture"); }},
+          fetch: async () => ({{ status: 200, ok: true, headers: {{ get: () => null }}, text: async () => "{{}}" }}),
           clearTimeout: (id) => {{ const timer = scheduled[id - 1]; if (timer) timer.cleared = true; }},
           AbortController: FakeAbortController,
           URL: {{ createObjectURL: (file) => `blob:thumb-${{file && file.name ? file.name : "x"}}`, revokeObjectURL: () => {{}} }},
@@ -76,6 +110,7 @@ def run_attachments(body: str) -> dict:
           for (const [key, value] of Object.entries(attrs)) {{
             if (key === "class") out.className = value;
             else if (key === "text") out.textContent = value;
+            else if (key === "hidden") out.hidden = Boolean(value);
             else {{
               out.attrs[key] = String(value);
               if (key === "title") out.title = value;
@@ -377,3 +412,162 @@ def test_session_switch_aborts_pending_upload_without_touching_old_session() -> 
     assert result["oldSession"] == {"session_id": "sid", "launch_state": "ready"}
     assert result["refreshed"] == 0
     assert result["toasts"] == []
+
+
+def test_pending_chip_reports_measured_bytes_and_each_phase() -> None:
+    """A slow upload must show movement, not one static word.
+
+    fetch() has no upload progress, so the inject_file POST reports bytes
+    through the api chokepoint's XHR path. The chip is the only evidence on
+    screen, so it names the phase (compressing / uploading / confirming) and,
+    while uploading, the measured fraction and total.
+    """
+    result = run_attachments(
+        """
+        let report = null;
+        let finishResponse = null;
+        apiImpl = (path, options) => new Promise((resolve) => {
+          report = { progress: options.onUploadProgress, sent: options.onUploadSent };
+          finishResponse = () => resolve({
+            ok: true, state: "committed",
+            attachment: { id: "att-7", display_name: "photo.bin", size: 512, created_ts: 1 },
+            attachments: [{ id: "att-7", display_name: "photo.bin", size: 512, created_ts: 1 }],
+            pending_attachment: true, attachments_revision: 5,
+          });
+        });
+        const file = { name: "photo.bin", size: 512, type: "application/octet-stream" };
+        function chipParts() {
+          const chip = tray.children.find((child) => String(child.className).indexOf("stagedAttachmentChip") === 0);
+          if (!chip) return null;
+          const phase = chip.children.find((child) => String(child.className).indexOf("stagedAttachmentPhase") === 0);
+          return {
+            phase: phase ? phase.textContent : "",
+            progress: chip.getAttribute("data-progress"),
+            fraction: chip.style.props["--upload-progress"] || "",
+            title: chip.title,
+          };
+        }
+        async function waitForReport() {
+          for (let tick = 0; tick < 200 && !report; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+          if (!report) throw new Error("upload api was never called");
+        }
+        const stagedPromise = controller.stageFiles([file], { sid: "sid", source: "picker" });
+        const initial = chipParts();
+        (async () => {
+          await waitForReport();
+          report.progress({ sent: 128, total: 512 });
+          report.progress({ sent: 256, total: 512 });
+          const beforeFrame = chipParts();
+          while (frames.length) frames.shift()();
+          const afterFrame = chipParts();
+          report.sent();
+          const confirming = chipParts();
+          finishResponse();
+          await stagedPromise;
+          const chips = tray.children.filter((child) => String(child.className).indexOf("stagedAttachmentChip") === 0).length;
+          return { initial, beforeFrame, afterFrame, confirming, chips,
+            hasPending: controller.hasPendingUploads() };
+        })().then((snapshot) => process.stdout.write(JSON.stringify(snapshot)))
+          .catch((error) => { console.error(error && error.stack || String(error)); process.exit(1); });
+        """
+    )
+    assert result["initial"] == {"phase": "uploading", "progress": None, "fraction": "", "title": "photo.bin · uploading"}
+    # Byte reports are coalesced to one write per frame: the chip never rebuilds
+    # mid-upload, it only updates its own numbers.
+    assert result["beforeFrame"]["phase"] == "uploading"
+    assert result["afterFrame"]["phase"] == "50% of 512 B"
+    assert result["afterFrame"]["progress"] == "50"
+    assert float(result["afterFrame"]["fraction"]) == 0.5
+    assert result["afterFrame"]["title"] == "photo.bin · 50% of 512 B"
+    # The body is delivered but the server has not answered yet.
+    assert result["confirming"]["phase"] == "confirming"
+    assert result["confirming"]["progress"] == "100"
+    assert result["chips"] == 1
+    assert result["hasPending"] is False
+
+
+def test_send_refusal_names_the_transfer_in_flight() -> None:
+    result = run_attachments(
+        """
+        let report = null;
+        let resolveUpload = null;
+        apiImpl = (path, options) => {
+          if (path.indexOf("inject_file") < 0) {
+            return Promise.resolve({ ok: true, state: "absent", attachments: [], pending_attachment: false, attachments_revision: 1 });
+          }
+          return new Promise((resolve, reject) => {
+            report = { progress: options.onUploadProgress };
+            if (options.signal) options.signal.listeners.push(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+            resolveUpload = () => resolve({ ok: true, state: "committed", attachment: { id: "att-8" },
+              attachments: [{ id: "att-8", display_name: "big.bin", size: 512, created_ts: 1 }],
+              pending_attachment: true, attachments_revision: 3 });
+          });
+        };
+        const file = { name: "big.bin", size: 512, type: "application/octet-stream" };
+        async function waitForReport() {
+          for (let tick = 0; tick < 200 && !report; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+          if (!report) throw new Error("upload api was never called");
+        }
+        const stagedPromise = controller.stageFiles([file], { sid: "sid", source: "picker" });
+        (async () => {
+          await waitForReport();
+          report.progress({ sent: 128, total: 512 });
+          while (frames.length) frames.shift()();
+          const summary = controller.uploadProgressSummary();
+          controller.flashPendingUploads();
+          const chip = tray.children.find((child) => String(child.className).indexOf("stagedAttachmentChip") === 0);
+          const snapshot = { summary, attention: chip.getAttribute("data-attention"),
+            hasPending: controller.hasPendingUploads() };
+          resolveUpload();
+          await stagedPromise;
+          return snapshot;
+        })().then((snapshot) => process.stdout.write(JSON.stringify(snapshot)))
+          .catch((error) => { console.error(error && error.stack || String(error)); process.exit(1); });
+        """
+    )
+    assert result["summary"] == "big.bin (25% of 512 B)"
+    assert result["attention"] == "1"
+    assert result["hasPending"] is True
+
+
+def test_recovery_reads_the_authoritative_list_even_at_a_higher_local_revision() -> None:
+    result = run_attachments(
+        """
+        sessionCatalog.patchSession("sid", { attachments_revision: 15, pending_attachment: false, staged_attachments: [] });
+        const calls = [];
+        apiImpl = async (path, options) => {
+          calls.push({ path, cache: options && options.cache });
+          return { ok: true, attachments: [{ id: "att-1", display_name: "stale-upload.jpg", size: 9, created_ts: 1 }],
+            pending_attachment: true, attachments_revision: 2 };
+        };
+        controller.recoverPendingAttachments("sid").then((staged) => process.stdout.write(JSON.stringify({
+          staged,
+          calls,
+          row: { revision: sessions.get("sid").attachments_revision, pending: sessions.get("sid").pending_attachment },
+        })));
+        """
+    )
+    assert result["calls"] == [{"path": "/api/sessions/sid/attachments", "cache": "no-store"}]
+    assert result["row"] == {"revision": 2, "pending": True}
+    assert [item["id"] for item in result["staged"]] == ["att-1"]
+
+
+def test_discard_clears_the_server_list_and_keeps_the_local_copy_in_sync() -> None:
+    result = run_attachments(
+        """
+        sessionCatalog.patchSession("sid", { attachments_revision: 4, pending_attachment: true,
+          staged_attachments: [{ id: "att-1", display_name: "a.jpg", size: 1, created_ts: 1 }] });
+        controller.syncStagedAttachmentsFromSelectedSession();
+        const calls = [];
+        apiImpl = async (path, options) => {
+          calls.push({ path, body: options && options.body });
+          return { ok: true, attachments: [], pending_attachment: false, attachments_revision: 5 };
+        };
+        controller.discardStagedAttachments("sid").then((staged) => process.stdout.write(JSON.stringify({
+          staged, calls, row: { revision: sessions.get("sid").attachments_revision, pending: sessions.get("sid").pending_attachment },
+        })));
+        """
+    )
+    assert result["calls"] == [{"path": "/api/sessions/sid/attachments/clear", "body": {}}]
+    assert result["staged"] == []
+    assert result["row"] == {"revision": 5, "pending": False}

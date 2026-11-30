@@ -248,7 +248,7 @@
       projectSelectedAttachmentIndicator();
     }
 
-    function applyAttachmentResource(sessionId, response) {
+    function installAttachments(sessionId, response, { supersedesRevision } = {}) {
       if (!response || !Array.isArray(response.attachments)) throw new Error("invalid attachment resource response");
       const list = normalizedStagedAttachments(response.attachments);
       const patch = {
@@ -258,7 +258,11 @@
       if (Number.isSafeInteger(response.attachments_revision) && response.attachments_revision >= 0) {
         patch.attachments_revision = response.attachments_revision;
       }
-      sessionCatalog.patchSession(sessionId, patch);
+      sessionCatalog.patchSession(sessionId, patch, { supersedesRevision });
+    }
+
+    function applyAttachmentResource(sessionId, response, options) {
+      installAttachments(sessionId, response, options);
       if (sessionState.get("selected") === sessionId) syncStagedAttachmentsFromSelectedSession();
     }
 
@@ -275,17 +279,65 @@
       });
     }
 
+    // The pending chip's phase is the user's only evidence that bytes are
+    // moving. `phase` is the engine state (compressing / uploading /
+    // confirming / checking upload); `progress` holds the observed byte
+    // counter for the uploading phase. Measured bytes, not elapsed time, decide
+    // the label, and only a fully delivered body permits the confirmation
+    // phase — the server's commit reply is not the upload.
+    function pendingPhaseLabel(entry) {
+      if (entry.failed) return `${entry.phase}: ${entry.failReason}`;
+      if (entry.phase !== "uploading") return entry.phase;
+      const progress = entry.progress;
+      if (!progress || !progress.sent) return "uploading";
+      const percent = progress.total > 0 ? Math.min(100, Math.floor((progress.sent / progress.total) * 100)) : null;
+      const total = progress.total > 0 ? progress.total : entry.size;
+      const sizeText = total > 0 ? fmtBytes(total) : "";
+      if (percent === null) return sizeText ? `uploading ${sizeText}` : "uploading";
+      return sizeText ? `${percent}% of ${sizeText}` : `${percent}%`;
+    }
+
+    function pendingProgressFraction(entry) {
+      const progress = entry.progress;
+      if (entry.failed || !progress || !(progress.total > 0)) return null;
+      return Math.max(0, Math.min(1, progress.sent / progress.total));
+    }
+
+    function syncPendingChipContent(chip, entry) {
+      const phaseText = pendingPhaseLabel(entry);
+      const fraction = pendingProgressFraction(entry);
+      const label = entry.failed ? entry.failReason || "upload failed" : `${entry.name} · ${phaseText}`;
+      chip.title = label;
+      chip.setAttribute("aria-label", label);
+      chip.setAttribute("data-phase", entry.failed ? "failed" : entry.phase);
+      if (fraction === null) {
+        chip.removeAttribute("data-progress");
+        chip.style.removeProperty("--upload-progress");
+      } else {
+        chip.setAttribute("data-progress", String(Math.round(fraction * 100)));
+        chip.style.setProperty("--upload-progress", fraction.toFixed(4));
+      }
+      const phaseNode = chip.querySelector(".stagedAttachmentPhase");
+      if (phaseNode && phaseNode.textContent !== phaseText) phaseNode.textContent = phaseText;
+      const nameNode = chip.querySelector(".stagedAttachmentName");
+      const name = middleEllipsis(entry.name);
+      if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
+      if (entry.failed) chip.setAttribute("data-failed", "1");
+      else chip.removeAttribute("data-failed");
+    }
+
     function renderPendingChip(entry) {
-      const phaseText = entry.failed ? `${entry.phase}: ${entry.failReason}` : entry.phase;
+      const phaseText = pendingPhaseLabel(entry);
       const chip = el("div", {
         class: "stagedAttachmentChip",
         "data-pending": "1",
         title: entry.failed ? entry.failReason || "upload failed" : `${entry.name} · ${phaseText}`,
       });
-      if (entry.failed) chip.setAttribute("data-failed", "1");
+      chip.setAttribute("data-upload-key", entry.key);
       if (entry.thumbUrl) chip.appendChild(el("img", { class: "stagedAttachmentThumb", src: entry.thumbUrl, alt: "" }));
       chip.appendChild(el("span", { class: "stagedAttachmentName", text: middleEllipsis(entry.name) }));
       chip.appendChild(el("span", { class: "stagedAttachmentPhase", text: phaseText }));
+      syncPendingChipContent(chip, entry);
       if (entry.failed) {
         const retryBtn = el("button", { class: "stagedAttachmentRetry", type: "button", text: "Retry", "aria-label": `Retry ${entry.name}` });
         retryBtn.onclick = () => entry.cancelRequested ? cancelPendingUpload(entry.key) : runUpload(entry, true);
@@ -296,6 +348,38 @@
       cancelBtn.onclick = () => cancelPendingUpload(entry.key);
       chip.appendChild(cancelBtn);
       return chip;
+    }
+
+    // Byte counters arrive per network chunk (tens per second on a fast link).
+    // Re-rendering the whole tray for each one would rebuild every chip and
+    // flash their thumbnails, so a progress sample updates only the one chip
+    // that names it, coalesced to one write per frame.
+    const progressFrameEntry = new Map();
+    let progressFrameHandle = null;
+    const requestFrameFn = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+
+    function flushProgressFrames() {
+      progressFrameHandle = null;
+      const tray = getTray();
+      for (const entry of progressFrameEntry.values()) {
+        if (!tray || !entry.chipKey || typeof tray.querySelectorAll !== "function") continue;
+        const chip = Array.from(tray.querySelectorAll("[data-upload-key]")).find(
+          (node) => node.getAttribute && node.getAttribute("data-upload-key") === entry.chipKey,
+        );
+        if (chip) syncPendingChipContent(chip, entry);
+      }
+      progressFrameEntry.clear();
+    }
+
+    function notePendingProgress(entry) {
+      if (!entryIsCurrent(entry)) return;
+      if (!requestFrameFn) {
+        renderStagedAttachments();
+        return;
+      }
+      progressFrameEntry.set(entry.key, entry);
+      if (progressFrameHandle !== null) return;
+      progressFrameHandle = requestFrameFn(flushProgressFrames);
     }
 
     function renderStagedAttachments() {
@@ -314,8 +398,22 @@
         return;
       }
       tray.style.display = "flex";
+      const previousByKey = new Map();
+      for (const node of Array.from(tray.children)) {
+        const key = node.getAttribute && node.getAttribute("data-upload-key");
+        if (key) previousByKey.set(key, node);
+      }
+      tray.innerHTML = "";
       for (const entry of pendingUploads) {
-        tray.appendChild(renderPendingChip(entry));
+        const recycled = entry.failed ? null : previousByKey.get(entry.key);
+        if (recycled && recycled.isConnected !== false) {
+          entry.chipKey = entry.key;
+          syncPendingChipContent(recycled, entry);
+          tray.appendChild(recycled);
+        } else {
+          entry.chipKey = entry.key;
+          tray.appendChild(renderPendingChip(entry));
+        }
       }
       for (const item of stagedAttachments) {
         const chip = el("div", { class: "stagedAttachmentChip", title: attachmentIdentityText(item) });
@@ -508,6 +606,7 @@
         markFreshStaged(matched.id);
       }
       entry.done = true;
+      entry.progress = null;
       removePendingUpload(entry.key);
       setToast(staged ? "file staged" : "upload already removed or sent");
       return staged;
@@ -549,6 +648,8 @@
       if (entry.blob) return;
       let blob = entry.file;
       if (looksLikeImage(blob) && (blob.size > uploadMaxBytes || isLikelyHeic(blob))) {
+        entry.phase = "compressing";
+        renderStagedAttachments();
         const name = `${safeAttachmentStem(entry.name)}.jpg`;
         for (const attempt of [
           { maxDim: 2048, quality: 0.86 }, { maxDim: 1600, quality: 0.82 },
@@ -562,6 +663,8 @@
       if (!blob || blob.size > uploadMaxBytes) throw new Error(`file too large (max ${fmtBytes(uploadMaxBytes)})`);
       entry.blob = blob;
       entry.size = blob.size;
+      entry.phase = "uploading";
+      renderStagedAttachments();
     }
 
     async function runUpload(entry, reconcileFirst = false) {
@@ -596,12 +699,19 @@
           }
           if (attempt === 2) throw new Error("upload not committed after two attempts; retry when ready");
           entry.phase = "uploading";
+          entry.progress = { sent: 0, total: entry.size || entry.blob.size || 0 };
           renderStagedAttachments();
           const headers = { "Content-Type": "application/octet-stream", "X-Codoxear-Upload-Id": entry.key, "X-Codoxear-Filename": encodeURIComponent(entry.name) };
+          const declaredTotal = entry.size || entry.blob.size || 0;
+          const phaseOf = () => { entry.phase = "confirming"; entry.progress = { sent: declaredTotal, total: declaredTotal }; renderStagedAttachments(); };
           try {
             entry.submitted = true;
             const response = await api(`/api/sessions/${entry.sessionId}/inject_file`, {
               method: "POST", rawBody: entry.blob, headers,
+              onUploadProgress: (progress) => { entry.progress = progress; notePendingProgress(entry); },
+              // The body is delivered; the server now holds the bytes. The chip
+              // must say so instead of looking stuck at 99%.
+              onUploadSent: phaseOf,
               ...(entry.abortController ? { signal: entry.abortController.signal } : {}),
             });
             if (!entryIsCurrent(entry) || entry.cancelRequested) return false;
@@ -635,6 +745,64 @@
       }
     }
 
+    // One human line naming what is actually in flight, so a refusal that
+    // waits on an upload can point at the visible chip instead of an absence.
+    function uploadProgressSummary() {
+      const active = pendingUploads.filter(isActivePendingUpload);
+      if (!active.length) return "";
+      const described = active.slice(0, 2).map((entry) => {
+        const phase = pendingPhaseLabel(entry);
+        return `${entry.name} (${phase})`;
+      });
+      const more = active.length > 2 ? ` and ${active.length - 2} more` : "";
+      return `${described.join(", ")}${more}`;
+    }
+
+    // A refusal that waits on the transfer must land on the chip that is
+    // visibly moving, not only in the toast.
+    function flashPendingUploads() {
+      const tray = getTray();
+      if (!tray) return;
+      if (typeof tray.querySelectorAll !== "function") return;
+      for (const chip of Array.from(tray.querySelectorAll("[data-pending]"))) {
+        chip.removeAttribute("data-attention");
+        void chip.offsetWidth;
+        chip.setAttribute("data-attention", "1");
+        if (globalSetTimeout) globalSetTimeout(() => chip.removeAttribute("data-attention"), 1200);
+      }
+    }
+
+    function currentRevisionBasis(sessionId) {
+      const info = getSessionInfo(sessionId);
+      const revision = info && Number.isSafeInteger(info.attachments_revision) && info.attachments_revision >= 0
+        ? info.attachments_revision : null;
+      return revision;
+    }
+
+    // The server's staged list is authoritative. This read is what a browser
+    // uses when its own copy is provably behind (a pending-attachment 409), so
+    // it supersedes the local copy even when the local revision is higher: a
+    // higher number can only mean this browser's copy predates a server-side
+    // lineage restart, and keeping it would hide the very attachment the
+    // refusal is about.
+    async function recoverPendingAttachments(sessionId = sessionState.get("selected")) {
+      if (!sessionId) return [];
+      const basis = currentRevisionBasis(sessionId);
+      const response = await api(`/api/sessions/${sessionId}/attachments`, { cache: "no-store", timeoutMs: 15000 });
+      if (!response || !Array.isArray(response.attachments)) throw new Error("invalid attachment resource response");
+      installAttachments(sessionId, response, { supersedesRevision: basis });
+      if (sessionState.get("selected") === sessionId) syncStagedAttachmentsFromSelectedSession();
+      return stagedAttachments.slice();
+    }
+
+    async function discardStagedAttachments(sessionId = sessionState.get("selected")) {
+      if (!sessionId) return [];
+      const response = await api(`/api/sessions/${sessionId}/attachments/clear`, { method: "POST", body: {} });
+      installAttachments(sessionId, response, { supersedesRevision: currentRevisionBasis(sessionId) });
+      if (sessionState.get("selected") === sessionId) syncStagedAttachmentsFromSelectedSession();
+      return stagedAttachments.slice();
+    }
+
     async function stageFiles(files, { sid = sessionState.get("selected"), source = "picker" } = {}) {
       const sessionId = sid || sessionState.get("selected");
       const uploadFiles = Array.from(files || []).filter(Boolean);
@@ -647,6 +815,7 @@
         name: file.name || (source === "paste" ? pastedFileName(file, index, seed) : "file"),
         size: Number(file.size) || 0,
         phase: looksLikeImage(file) && (file.size > uploadMaxBytes || isLikelyHeic(file)) ? "compressing" : "uploading",
+        progress: null, chipKey: "",
         done: false, failed: false, unknown: false, submitted: false, failReason: "", canceled: false,
         cancelRequested: false, canceling: false, working: false,
         thumbUrl: looksLikeImage(file) ? createThumbUrl(file) : "", abortController: null,
@@ -773,6 +942,7 @@
 
     return Object.freeze({
       normalizedStagedAttachments,
+      applyAttachmentResource,
       getStagedAttachments,
       setStagedAttachments,
       setAttachCount,
@@ -782,6 +952,10 @@
       syncAttachButtonState,
       stageFiles,
       hasPendingUploads,
+      uploadProgressSummary,
+      flashPendingUploads,
+      recoverPendingAttachments,
+      discardStagedAttachments,
       projectSelectedAttachmentIndicator,
       dispose() {
         clearPendingUploads();

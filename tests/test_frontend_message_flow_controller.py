@@ -226,3 +226,136 @@ def test_send_blocked_while_attachment_upload_in_flight() -> None:
     assert result["apiCalls"] == []
     assert result["toast"] == "wait for the attachment upload to finish"
     assert result["sending"] is not True
+
+
+def test_pending_attachment_conflict_recovers_from_the_authoritative_list() -> None:
+    """A send that 409s on a hidden staged attachment must heal, not dead-end.
+
+    The page counted zero staged files while the server held one, so the only
+    path back is to read the server's list, show the chips, and let the user
+    decide. The composer text survives every branch.
+    """
+    result = run_flow(
+        """
+        const events = [];
+        const test = harness({
+          api: async (path) => {
+            events.push(["api", path]);
+            if (path.endsWith("/send")) {
+              const error = new Error("send the pending attachment explicitly before submitting other text");
+              error.status = 409;
+              error.obj = { error: "send the pending attachment explicitly before submitting other text" };
+              throw error;
+            }
+            return { ok: true, attachments: [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }],
+              pending_attachment: true, attachments_revision: 4 };
+          },
+          recoverAttachments: async (sessionId) => {
+            events.push(["recover", sessionId]);
+            test.options.sessionCatalog.patchSession(sessionId, { attachments_revision: 4, pending_attachment: true,
+              staged_attachments: [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }] });
+            return [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }];
+          },
+          discardAttachments: async (sessionId) => { events.push(["discard", sessionId]); return []; },
+          chooseAction: async (dialog) => { events.push(["choose", dialog.confirmText, dialog.alternateText, dialog.cancelText]); return "cancel"; },
+          setToast: (text) => test.state.errors.push(text),
+        });
+        test.controller.sendText("what is this chip?").then((sent) => process.stdout.write(JSON.stringify({
+          sent, events, toasts: test.state.errors,
+          row: { revision: test.options.sessionCatalog.get("sessionIndex").get("sid").attachments_revision,
+            pending: test.options.sessionCatalog.get("sessionIndex").get("sid").pending_attachment },
+        })));
+        """
+    )
+    assert result["sent"] is False
+    assert ["recover", "sid"] in result["events"]
+    assert ["choose", "Send with attachment", "Discard attachment", "Cancel"] in result["events"]
+    # The authoritative list is installed even though the browser counted zero.
+    assert result["row"] == {"revision": 4, "pending": True}
+    assert any("staged: photo.jpg" in toast for toast in result["toasts"])
+
+
+def test_pending_attachment_conflict_send_choice_retries_with_the_attachment() -> None:
+    result = run_flow(
+        """
+        const sends = [];
+        // The divergence: this page holds no staged file while the server does.
+        let staged = [];
+        const test = harness({
+          api: async (path, options) => {
+            if (path.endsWith("/send")) {
+              sends.push(options.body);
+              if (sends.length === 1) {
+                const error = new Error("send the pending attachment explicitly before submitting other text");
+                error.status = 409;
+                error.obj = { error: "send the pending attachment explicitly before submitting other text" };
+                throw error;
+              }
+              return { ok: true, queued: false, queue_len: 0, attachments: [], pending_attachment: false, attachments_revision: 5 };
+            }
+            return { ok: true, attachments: [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }],
+              pending_attachment: true, attachments_revision: 4 };
+          },
+          // Recovery is what installs the chip: the local list grows with the
+          // catalog, exactly as the attachments controller does.
+          recoverAttachments: async () => {
+            staged = [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }];
+            test.options.sessionCatalog.patchSession("sid", { attachments_revision: 4, pending_attachment: true,
+              staged_attachments: staged });
+            return staged;
+          },
+          discardAttachments: async () => [],
+          chooseAction: async () => "confirm",
+          getStagedAttachments: () => staged,
+          normalizedStagedAttachments: (list) => (list || []).filter((item) => item && item.id),
+          setToast: (text) => test.state.errors.push(text),
+        });
+        test.controller.sendText("what is this chip?").then((sent) => process.stdout.write(JSON.stringify({
+          sent, sends, toasts: test.state.errors,
+        })));
+        """
+    )
+    assert result["sent"] is True
+    assert [body["allow_pending_attachment"] for body in result["sends"]] == [False, True]
+    assert [body["text"] for body in result["sends"]] == ["what is this chip?", "what is this chip?"]
+
+
+def test_pending_attachment_conflict_discard_keeps_the_text_and_sends_nothing() -> None:
+    result = run_flow(
+        """
+        const events = [];
+        const test = harness({
+          api: async (path) => {
+            if (path.endsWith("/send")) {
+              const error = new Error("send the pending attachment explicitly before submitting other text");
+              error.status = 409;
+              error.obj = { error: "send the pending attachment explicitly before submitting other text" };
+              throw error;
+            }
+            return { ok: true, attachments: [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }],
+              pending_attachment: true, attachments_revision: 4 };
+          },
+          recoverAttachments: async () => {
+            test.options.sessionCatalog.patchSession("sid", { attachments_revision: 4, pending_attachment: true,
+              staged_attachments: [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }] });
+            return [{ id: "att-9", display_name: "photo.jpg", size: 12, created_ts: 1 }];
+          },
+          discardAttachments: async (sessionId) => {
+            events.push(["discard", sessionId]);
+            test.options.sessionCatalog.patchSession(sessionId, { attachments_revision: 5, pending_attachment: false, staged_attachments: [] });
+            return [];
+          },
+          chooseAction: async () => "alternate",
+          setToast: (text) => test.state.errors.push(text),
+        });
+        test.controller.sendText("keep me").then((sent) => process.stdout.write(JSON.stringify({
+          sent, events, toasts: test.state.errors,
+          row: { revision: test.options.sessionCatalog.get("sessionIndex").get("sid").attachments_revision,
+            pending: test.options.sessionCatalog.get("sessionIndex").get("sid").pending_attachment },
+        })));
+        """
+    )
+    assert result["sent"] is False
+    assert result["events"] == [["discard", "sid"]]
+    assert result["row"] == {"revision": 5, "pending": False}
+    assert any("your text is still in the composer" in toast for toast in result["toasts"])
