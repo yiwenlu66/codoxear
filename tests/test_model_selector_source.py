@@ -1,6 +1,7 @@
 from frontend_module_loader import module_path
 import json
 import subprocess
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -211,7 +212,14 @@ class TestComposerModelPicker(unittest.TestCase):
             process.stdout.write(JSON.stringify({{ sent: state.sent, settingsCalls: state.settingsCalls, selected: modelPicker.style.display }}));
             """
         ) + "\n})();"
-        result = subprocess.run(["node", "-e", script], check=False, capture_output=True, text=True)
+        # The fixture outgrew the OS argument limit for `node -e`; a temp file
+        # runs the same production source without depending on it.
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".cjs", encoding="utf-8", delete=False) as script_file:
+            script_file.write(script)
+        try:
+            result = subprocess.run(["node", script_file.name], check=False, capture_output=True, text=True)
+        finally:
+            Path(script_file.name).unlink(missing_ok=True)
         if result.returncode:
             raise AssertionError(result.stderr or result.stdout)
         self.assertEqual(
