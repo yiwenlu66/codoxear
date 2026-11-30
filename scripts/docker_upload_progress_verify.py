@@ -147,8 +147,14 @@ def login():
 
 
 def clear_attachments(sid='activity-peek'):
+    """Empty the server list AND the tray.
+
+    A staged chip left in the tray is a counted attachment: the send below would
+    then look like it already knew about the staged file and never produce the
+    409 this verification is about.
+    """
     http(f'/api/sessions/{sid}/attachments/clear', {})
-    wait(lambda: not [c for c in chips() if c['pending']], seconds=20, what='clear chips')
+    wait(lambda: not chips(), seconds=25, what='empty tray')
 
 
 # ── 1. Throttled upload: measured byte progress ────────────────────────────────
@@ -254,9 +260,28 @@ http('/api/sessions/activity-peek/inject_file', raw=open(big, 'rb').read(),
      headers={'X-Codoxear-Upload-Id': str(uuid.uuid4()), 'X-Codoxear-Filename': 'hidden.jpg'})
 wait(lambda: len(resource()['attachments']) == 1, what='server staged')
 js('fetch("/api/sessions",{cache:"no-store"}).then(r=>r.json()).then(()=>0)')
+pre = {
+    'page_listing': js('fetch("/api/sessions",{cache:"no-store"}).then(r=>r.json()).then(v=>{const s=v.sessions.find(x=>x.session_id==="activity-peek");return s?{n:(s.staged_attachments||[]).length,pending:!!s.pending_attachment,rev:s.attachments_revision}:null})'),
+    'tray': chips(),
+    'server': {k: resource()[k] for k in ('pending_attachment', 'attachments_revision')},
+    'server_n': len(resource()['attachments']),
+}
+check('divergence_state', pre)
 ab('fill', '#msg', 'what is this chip?')
 ab('click', '#sendBtn')
-wait(lambda: js('document.querySelector("#appConfirm").style.display === "flex"'), seconds=25, what='recovery dialog')
+try:
+    wait(lambda: js('document.querySelector("#appConfirm").style.display === "flex"'), seconds=25, what='recovery dialog')
+except AssertionError:
+    print('DIALOG MISSED', json.dumps({
+        'toast': toast(),
+        'dialog': js('document.querySelector("#appConfirm").style.display'),
+        'composer': js('document.querySelector("#msg").value'),
+        'sends': len(sends()),
+        'resource': len(resource()['attachments']),
+        'errors': ab('errors')[-1500:],
+        'console': ab('console')[-1500:],
+    }), flush=True)
+    raise
 dialog = js('({title: document.querySelector("#appConfirmTitle").textContent, message: document.querySelector("#appConfirmMessage").textContent, buttons: Array.from(document.querySelectorAll("#appConfirm .sendChoiceActions button")).filter(b=>b.style.display !== "none" && !b.hidden).map(b=>b.textContent), alternateHidden: document.querySelector("#appConfirmAlternateBtn").hidden, composer: document.querySelector("#msg").value})')
 screenshot('recovery-dialog.png')
 assert 'staged attachment' in dialog['title'], dialog
@@ -329,7 +354,12 @@ check('restart_regression', {'prior_revision': prior, 'restarted_revision': rest
                              'first_upload_chip': first_upload, 'toast': toast()})
 clear_attachments()
 
-mutations = dexec('cat "$HOME/broker-mutations.jsonl" 2>/dev/null || true')
-assert not mutations.strip(), mutations
+# The only command the broker may see besides confirmed sends is the session
+# name projection (a `name` command, never a prompt). A prompt would mean the UI
+# sent something this verification did not ask for.
+mutations = [json.loads(line) for line in dexec('cat "$HOME/broker-mutations.jsonl" 2>/dev/null || true').splitlines() if line.strip()]
+disallowed = [entry for entry in mutations if entry.get('cmd') != 'name']
+assert not disallowed, disallowed
+check('broker_mutations', {'total': len(mutations), 'commands': sorted({entry.get('cmd') for entry in mutations})})
 print('PASS upload progress, refusal, 409 recovery, and restart regression', flush=True)
 sys.exit(0)
