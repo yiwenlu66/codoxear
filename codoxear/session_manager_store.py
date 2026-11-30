@@ -54,6 +54,7 @@ def create_session_store(
     clean_recent_cwd: Callable[[Any], Any],
     clean_commit_unknown_send_record: Callable[[Any], dict[str, Any] | None],
     quick_root: Path | None = None,
+    now: Callable[[], float] | None = None,
 ) -> SessionStore:
     return SessionStore(
         paths=paths,
@@ -68,6 +69,7 @@ def create_session_store(
         clean_recent_cwd=clean_recent_cwd,
         clean_commit_unknown_send_record=clean_commit_unknown_send_record,
         quick_root=quick_root,
+        now=now,
     )
 
 

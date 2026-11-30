@@ -136,6 +136,22 @@ def _make_file_entry(path: str, api_path: str = "") -> Any:
     return path
 
 
+def attachment_revision_tick(now_ms: int, previous: int | None = None) -> int:
+    """Next attachment revision: wall-clock ms, never at or below its predecessor.
+
+    A counter that is only ``previous + 1`` restarts at 0 whenever the envelope
+    is lost (a restore, a replaced file, a unit-test run against the default app
+    dir). Browsers keep the last revision they acknowledged and reject older
+    listings, so a restarted counter wedges every open tab: uploads commit
+    server-side while the chip is dropped. Basing the value on the clock makes
+    the lineage monotonic across a lost envelope.
+    """
+    floor = int(now_ms)
+    if previous is None:
+        return floor
+    return max(int(previous) + 1, floor)
+
+
 class SessionStore:
     def __init__(
         self,
@@ -152,8 +168,13 @@ class SessionStore:
         clean_recent_cwd: Cleaner1,
         clean_commit_unknown_send_record: CommitUnknownCleaner,
         quick_root: Path | None = None,
+        now: Callable[[], float] | None = None,
     ) -> None:
         self.paths = paths
+        # Revision lineage clock: attachment revisions are hybrid logical clock
+        # values (wall-clock ms with a +1 floor), so a restarted counter can
+        # never fall below a revision a browser already acknowledges.
+        self.now = now if callable(now) else time.time
         # Quick workspaces are machine-managed scratch cwds; they never enter
         # the user-facing recent-cwd list.
         self.quick_root = quick_root
@@ -575,14 +596,18 @@ class SessionStore:
                 cleaned[sid] = out
         return cleaned
 
+    def attachment_revision_baseline(self) -> int:
+        return attachment_revision_tick(int(self.now() * 1000))
+
     def attachment_resource(self, session_id: str) -> dict[str, Any]:
         return self.attachment_resources.setdefault(session_id, {
-            "revision": 0, "pending": session_id in self.pending_attachment_ids or bool(self.staged_attachments.get(session_id)), "uploads": {},
+            "revision": self.attachment_revision_baseline(),
+            "pending": session_id in self.pending_attachment_ids or bool(self.staged_attachments.get(session_id)), "uploads": {},
         })
 
     def advance_attachments(self, session_id: str, *, pending: bool | None = None) -> None:
         resource = self.attachment_resource(session_id)
-        resource["revision"] += 1
+        resource["revision"] = attachment_revision_tick(int(self.now() * 1000), resource["revision"])
         if pending is not None:
             resource["pending"] = bool(pending)
         if resource["pending"]:

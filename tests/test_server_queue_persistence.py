@@ -1012,7 +1012,11 @@ class TestServerQueuePersistence(unittest.TestCase):
         mgr._sessions[sid].pending_attachment = True
         mgr._pending_attachment_ids.add(sid)
 
-        self.assertEqual(SessionManager.clear_pending_attachment(mgr, sid), {"ok": True, "attachments": [], "pending_attachment": False, "attachments_revision": 1, "removed_count": 0})
+        cleared = SessionManager.clear_pending_attachment(mgr, sid)
+        # Revisions are hybrid logical clock values (wall-clock ms with a +1
+        # floor), never a counter that can restart below a browser's copy.
+        self.assertGreaterEqual(cleared.pop("attachments_revision"), 1_000_000_000_000)
+        self.assertEqual(cleared, {"ok": True, "attachments": [], "pending_attachment": False, "removed_count": 0})
         self.assertFalse(mgr._sessions[sid].pending_attachment)
         self.assertNotContains(sid, mgr._pending_attachment_ids)
 
