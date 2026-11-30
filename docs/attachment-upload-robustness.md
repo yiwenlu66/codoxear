@@ -88,12 +88,52 @@ not resumable/chunked transfers: a pre-commit interruption retries the whole fil
 
 ## Revision authority and reload
 
-`attachments_revision` is a nonnegative server-generated monotonic counter for
-the session's list and pending flag. Registration, removal, clear, pending
-changes and consumption advance it; an empty list retains its revision. The
-catalog reconciles these fields together, rejecting older revisions while
-allowing unrelated session status fields to refresh normally. A later deletion
-wins; list unions and monotonic counts are not used.
+`attachments_revision` is a nonnegative server-generated monotonic value for the
+session's list and pending flag. It is a hybrid logical clock: wall-clock
+milliseconds with a `previous + 1` floor, and a resource created on demand starts
+at the store clock. Registration, removal, clear, pending changes and
+consumption advance it; an empty list retains its revision. The catalog
+reconciles these fields together, rejecting older revisions while allowing
+unrelated session status fields to refresh normally. A later deletion wins; list
+unions and monotonic counts are not used.
+
+The clock is what makes the ordering survivable. A counter that only incremented
+restarted at 0 whenever the envelope was lost — a replaced file, a restore, an
+older server that only understands the legacy list format, or a host test run
+that wrote the developer's live application directory. Browsers keep the last
+revision they acknowledged (the catalog guard plus the localStorage checkpoint),
+so a restarted counter wedges every open tab: uploads commit server-side while
+the chip is dropped (`upload already removed or sent`), and every send answers
+409 until the counter climbs back past the browser's copy. A lost envelope can no
+longer produce a revision below one already issued.
+
+Two consequences deserve their own rules:
+
+- A **live response may supersede a stale local copy.** When the browser's copy
+  is exactly the one a caller read before its request left (`supersedesRevision`),
+  a lower revision proves the server's counter regressed, not that the answer is
+  older, so the answer is applied. Listings and overlapping requests never
+  qualify, which is what keeps an older cached payload from erasing an
+  acknowledged attachment.
+- A **pending-attachment 409 self-heals.** The browser re-reads
+  `GET /api/sessions/<id>/attachments` with `cache: "no-store"`, installs it, and
+  offers Send with the attachment / Discard the attachment / Cancel. Typed text
+  stays in the composer in every branch; discard clears only the server list.
+
+## Upload progress
+
+`fetch()` reports no request-body progress, so `api()` accepts an opt-in
+`onUploadProgress` (+ `onUploadSent`) for raw-body requests and implements it with
+`XMLHttpRequest.upload.onprogress` behind the same response, error, abort,
+`no-store` and transport-reporting contract. Only the upload POST uses it.
+
+The pending chip is the only evidence a slow transfer is alive, so it renders
+measured bytes: a `compressing` phase with no byte count, `uploading` with
+`NN% of SIZE` and a progress fill, `confirming` once the response headers arrive
+(the server's commit reply is not the upload), and `checking upload` while a lost
+outcome is reconciled. Samples are coalesced to one chip write per animation
+frame, so the tray is never rebuilt mid-upload. A Send refused because an upload
+is in flight names the transfer and its progress instead of a bare phase word.
 
 The browser stores a best-effort metadata-only checkpoint in localStorage under
 `codoxear.attachment-resources.v1`, keyed to session ID and broker `start_ts`.
