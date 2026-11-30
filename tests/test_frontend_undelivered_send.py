@@ -346,7 +346,7 @@ def test_review_submissions_preserve_unacknowledged_drafts_and_restore_separate_
         })().catch(e => { console.error(e); process.exitCode = 1; });
         """
     )
-    block = "comments/questions on previous responses:\n\n> Full jitter\ncomment: Why?\n"
+    block = "comments/questions on previous responses:\n\n> Full jitter\n\ncomment: Why?\n"
     assert result == {
         "whilePending": 1, "rejectedResult": False, "afterRejected": 1,
         "acceptedResult": True, "afterAck": 0, "afterVerdict": 1, "emptyResult": True,

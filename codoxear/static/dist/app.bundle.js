@@ -15,7 +15,7 @@ ${r}`)}return t}function Yy(e){let t=Xy(e);return{text:t.join(`
 `).map(n=>n?"> "+n:">").join(`
 `):">"}function eb(e){let t=String(e||"");if(t.length<=2e3)return t;let n=t.slice(0,800),r=t.slice(-800);return n+`
 \u2026
-`+r}function tb(e){let t=[],n=Dc(e);return n&&t.push(n),t.push(Zy(eb(e.quote))),e.comment&&t.push("comment: "+e.comment),t.join(`
+`+r}function tb(e){let t=[],n=Dc(e);return n&&t.push(n),t.push(Zy(eb(e.quote))),e.comment&&t.push("","comment: "+e.comment),t.join(`
 `)}function Dc(e){let{line:t,endLine:n,page:r,selector:i}=e.anchor||{};if(r)return`(page ${r}${e.kind==="office"?" of converted preview":""})`;let o=t?n>t?`(lines ${t}\u2013${n})`:`(line ${t})`:"";return i?["(element: "+i+")",o].filter(Boolean).join(" "):o||(e.location?`(${e.location})`:"")}function Jf(e){return e.anchor?.passages?.[0]||e.anchor||{}}function Zf(e,t,n){for(let r of n){let i=e[r]??1/0,o=t[r]??1/0;if(i!==o)return i-o}return 0}function Ic(e){let t=[],n=e.filter(i=>i.source==="transcript");n.length&&t.push({path:null,items:n.sort((i,o)=>Zf(Jf(i),Jf(o),["timestamp","startOffset"])||i.order-o.order)});let r=new Map;for(let i of e.filter(o=>o.source==="file"&&o.path).sort((o,s)=>o.order-s.order))r.has(i.path)||r.set(i.path,[]),r.get(i.path).push(i);for(let[i,o]of r){let s=new Set(o.map(a=>a.anchor?.surface)).size===1,l=o.every(a=>a.anchor?.line||a.anchor?.page),c=s&&!l&&o.every(a=>a.anchor?.startOffset!==void 0)?["page","startOffset"]:["page","line","column","startOffset"];t.push({path:i,items:o.sort((a,f)=>Zf(a.anchor||{},f.anchor||{},c)||a.order-f.order)})}return t}function Ua(e){return!Array.isArray(e)||!e.length?"":Ic(e).map(n=>`comments/questions on ${n.path||"previous responses"}:
 
 ${n.items.map(tb).join(`

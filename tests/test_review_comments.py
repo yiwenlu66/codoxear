@@ -87,11 +87,11 @@ const items = [
 ];
 assert.equal(formatReviewComments(items.reverse()), [
   'comments/questions on previous responses:', '',
-  '> first reply', '>', '> next paragraph', 'comment: why?', '',
+  '> first reply', '>', '> next paragraph', '', 'comment: why?', '',
   '> second reply', '',
   'comments/questions on /tmp/a.md:', '',
   '(line 3)', '> [image alt="\\"map\\"" src="./map.svg"]', '',
-  '(element: #numbers) (lines 12–14)', '> | Name | p95 |', '> | --- | --- |', '> | SFO \\| LAX | 45 ms |', 'comment: numbers?', '',
+  '(element: #numbers) (lines 12–14)', '> | Name | p95 |', '> | --- | --- |', '> | SFO \\| LAX | 45 ms |', '', 'comment: numbers?', '',
   'comments/questions on /tmp/z.docx:', '',
   '(page 1 of converted preview)', '> first page', '',
   '(page 3 of converted preview)', '> third page', '',
@@ -163,7 +163,7 @@ import { composeOutgoing } from './app_review_format.js';
 import { createReviewCommentsStore } from './app_review_comments_store.js';
 const store = createReviewCommentsStore({storageGetItem: () => null, storageSetItem: () => {}});
 const initial = store.add({sessionId: 'demo', quote: 'Full jitter', comment: 'Why?'});
-const block = 'comments/questions on previous responses:\n\n> Full jitter\ncomment: Why?\n';
+const block = 'comments/questions on previous responses:\n\n> Full jitter\n\ncomment: Why?\n';
 assert.equal(composeOutgoing('', [initial]), block);
 assert.equal(composeOutgoing('  \n', [initial]), block);
 assert.equal(composeOutgoing('hi\n  ', [initial]), `hi\n\n${block}`);

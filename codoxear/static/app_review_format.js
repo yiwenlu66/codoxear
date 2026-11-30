@@ -6,12 +6,14 @@
  *   comments/questions on previous responses:
  *
  *   > assistant text
+ *
  *   comment: xxx
  *
  *   comments/questions on /abs/path/to/file:
  *
  *   (lines 12–14)
  *   > file content
+ *
  *   comment: xxx
  *
  * Rules:
@@ -19,6 +21,8 @@
  * - Within a file, items are ordered by position.
  * - Every quote line starts with "> "; blank quote lines are ">".
  * - Empty comment → no "comment:" line.
+ * - A blank line separates the quote from "comment:"; without it Markdown
+ *   lazy continuation folds the comment into the blockquote.
  * - Location line: (line n), (lines a–b), (page n), (element: selector), combinable.
  * - Quotes > 2000 chars: keep head + "…" + tail.
  */
@@ -45,7 +49,7 @@ function formatEntry(item) {
   const location = formatReviewLocation(item);
   if (location) lines.push(location);
   lines.push(quoteLines(truncateQuote(item.quote)));
-  if (item.comment) lines.push("comment: " + item.comment);
+  if (item.comment) lines.push("", "comment: " + item.comment);
   return lines.join("\n");
 }
 
