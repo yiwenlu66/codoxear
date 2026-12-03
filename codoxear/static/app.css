@@ -4869,15 +4869,24 @@ select {
 .pcReviewPill[hidden] { display: none; }
 .pcReviewPill.active { border-color: var(--accent); }
 .pcReviewPill > #pcReviewBtn {
+  position: relative;
   height: 100%; min-height: 0; display: inline-flex; align-items: center;
   gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-3);
   border: 0; background: transparent; color: inherit; font: inherit;
   border-radius: var(--radius-pill); cursor: pointer;
 }
 .pcReviewPill > button:hover { background: var(--paper); }
+/* The pill is a staged-attachment chip, so it keeps the composer chrome's
+   32px row height on every pointer: a coarse pointer must not inflate it into
+   a 44px block that no other control in the composer shares. Both of its
+   controls reach the 44px touch target through invisible hit lanes, the way an
+   in-flight attachment's cancel control already does — 18px of visual box, the
+   lane outsets over both axes, and the lane reaching further upward than
+   downward because the composer's entry row keeps every pixel its own hit
+   surface covers. */
 @media (pointer: coarse) {
-  .pcReviewPill { height: var(--ctl); }
-  .pcReviewPill .stagedAttachmentRemove { width: var(--ctl); height: var(--ctl); }
+  .pcReviewPill > #pcReviewBtn::after { content: ""; position: absolute; inset: -11px 0 -3px; }
+  .pcReviewPill .stagedAttachmentRemove::after { inset: -17px -13px -9px; }
 }
 
 .pcPanel {
