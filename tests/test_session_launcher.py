@@ -451,6 +451,33 @@ def test_launch_broker_process_tmux_missing_session_duplicate_retry_then_success
     ]
 
 
+def test_launch_broker_process_tmux_no_current_target_falls_back_to_new_session() -> None:
+    # A tmux server with zero sessions answers "no current target" (not
+    # "can't find session") to a targeted new-window; the launch must still
+    # fall back to creating the session.
+    records: list[dict] = []
+    run_results = iter(
+        [
+            subprocess.CompletedProcess(["tmux", "new-window"], 1, stdout="", stderr="no current target"),
+            subprocess.CompletedProcess(["tmux", "new-session"], 0, stdout="%10\n", stderr=""),
+        ]
+    )
+    run_cmds: list[str] = []
+
+    def run(argv: list[str], **kwargs):
+        run_cmds.append(next(name for name in ("new-window", "new-session") if name in argv))
+        return next(run_results)
+
+    result = launch_broker_process(_request(create_in_tmux=True), recorder=_recorder(records), deps=_deps(run=run))
+
+    assert result["broker_pid"] == 5678
+    assert run_cmds == ["new-window", "new-session"]
+    assert records[1]["tmux_attempts"] == [
+        {"cmd": "new-window", "returncode": 1, "stderr": "no current target", "stdout": ""},
+        {"cmd": "new-session", "returncode": 0, "stderr": "", "stdout": "%10"},
+    ]
+
+
 def test_launch_broker_process_tmux_launch_failure_raises_record() -> None:
     records: list[dict] = []
 
