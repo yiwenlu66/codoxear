@@ -247,3 +247,9 @@
 :where(:root[data-theme="clay"]) .diagViewer,
 :where(:root[data-theme="clay"]) .formViewer,
 :where(:root[data-theme="clay"]) .toast { border-color: var(--hairline); }
+
+/* Image viewer chrome seams and floating chrome follow the family's hairline. */
+:where(:root[data-theme="clay"]) .imageViewerTop,
+:where(:root[data-theme="clay"]) .imageViewerActions,
+:where(:root[data-theme="clay"]) .imageViewerZoom,
+:where(:root[data-theme="clay"]) .imageViewerReadout { border-color: var(--hairline); }

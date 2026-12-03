@@ -62,6 +62,8 @@ MODULE_NAMESPACES = {
     "app_file_viewer_operations.js": ["CodoxearFileViewerOperations"],
     "app_file_viewer_panel.js": ["CodoxearFileViewerPanel"],
     "app_hint_mode.js": ["CodoxearHintMode"],
+    "app_image_viewer.js": ["CodoxearImageViewer"],
+    "app_image_zoom.js": ["CodoxearImageZoom"],
     "app_help.js": ["CodoxearHelp"],
     "app_ios_viewport.js": ["CodoxearIOSViewport"],
     "app_launch.js": ["CodoxearLaunch"],
@@ -196,6 +198,7 @@ def module_path(module_name: str) -> Path:
         ("app_file_helpers.js", "CodoxearFileHelpers"),
         ("app_snooze.js", "CodoxearSnooze"),
         ("app_sidebar_drag.js", "CodoxearSidebarDrag"),
+        ("app_image_zoom.js", "CodoxearImageZoom"),
     ):
         if re.search(rf'^import\s+\*\s+as\s+{namespace}\s+from', source, re.MULTILINE):
             helper = strip_esm((STATIC / dependency).read_text(encoding="utf-8"), dependency)

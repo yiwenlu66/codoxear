@@ -5122,3 +5122,292 @@ select {
 .pcPanel button {
   transition: background 140ms, border-color 140ms, color 140ms, box-shadow 140ms, transform 120ms, opacity 120ms;
 }
+
+/* Image viewer (app_image_viewer.js). A full-viewport surface, not a scrim:
+   the stage is opaque theme background, so opening it never dims the app.
+   One DOM serves both pointer types; the coarse-pointer block below only
+   moves and hides chrome. The stage itself must never gain a transform or a
+   filter: the docked action bar is position: fixed against the viewport. */
+.md img[role="button"],
+.fileImage[role="button"] {
+  cursor: zoom-in;
+}
+.md img[role="button"]:focus-visible,
+.fileImage[role="button"]:focus-visible,
+:where(html[data-input-modality="keyboard"]) .md img[role="button"]:focus,
+:where(html[data-input-modality="keyboard"]) .fileImage[role="button"]:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.imageViewer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--font-md);
+  /* The stage owns every gesture: no page pinch-zoom, no pull-to-refresh, no
+     text selection or image callout while panning. */
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.imageViewer[data-zoomed="true"] {
+  cursor: grab;
+}
+.imageViewer[data-zoomed="true"][data-dragging="true"] {
+  cursor: grabbing;
+}
+.imageViewerBackdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+}
+/* Laid out at natural size and placed by transform alone, so the readout's
+   100% is exactly one image pixel per CSS pixel. */
+.imageViewerImage,
+.imageViewerGhost {
+  left: 0;
+  top: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.imageViewerImage {
+  position: absolute;
+  visibility: hidden;
+}
+.imageViewer[data-status="ready"] .imageViewerImage {
+  visibility: visible;
+}
+.imageViewerGhost {
+  position: fixed;
+  z-index: 100;
+}
+.imageViewerStatus {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+}
+/* A cached image is ready within a frame; the loading line waits out that
+   frame instead of flashing on every open. */
+.imageViewer[data-status="loading"] .imageViewerStatus {
+  opacity: 1;
+  transition: opacity 150ms 300ms;
+}
+.imageViewer[data-status="error"] .imageViewerStatus {
+  opacity: 1;
+}
+.imageViewerTop,
+.imageViewerNav,
+.imageViewerZoom {
+  position: absolute;
+  z-index: 2;
+  /* Written by the viewer while a drag-down dismiss is in progress. */
+  opacity: var(--image-viewer-chrome-opacity, 1);
+  transition: opacity 180ms;
+}
+.imageViewer[data-chrome="immersive"] .imageViewerTop,
+.imageViewer[data-chrome="immersive"] .imageViewerNav,
+.imageViewer[data-chrome="immersive"] .imageViewerZoom {
+  opacity: 0;
+  pointer-events: none;
+}
+.imageViewerTop {
+  top: 0;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  min-height: var(--topbar-h);
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: env(safe-area-inset-top) max(var(--space-7), env(safe-area-inset-right)) 0 max(var(--space-7), env(safe-area-inset-left));
+  background: var(--paper);
+  border: 0 solid var(--border);
+  border-bottom-width: 1px;
+}
+.imageViewerName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.imageViewerCount {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+}
+.imageViewerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  margin-left: auto;
+  border: 0 solid var(--border);
+}
+.imageViewerClose {
+  flex: 0 0 auto;
+}
+/* With no action to show (a remote image), the close button takes the push. */
+.imageViewerActions[hidden] + .imageViewerClose {
+  margin-left: auto;
+}
+.imageViewerAction {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
+  white-space: nowrap;
+}
+/* 32px visible chrome, 44px hit lanes (the topbar's ::after pattern). */
+.imageViewerAction::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+.imageViewer .icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.imageViewerNav {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.imageViewerPrevious {
+  left: max(var(--space-5), env(safe-area-inset-left));
+}
+.imageViewerNext {
+  right: max(var(--space-5), env(safe-area-inset-right));
+}
+/* These float over a zoomed image, so their fill is opaque in every family
+   (slate's ghost icon buttons are transparent by default). */
+.imageViewerNav .icon-btn {
+  background: var(--paper);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-pop);
+}
+.imageViewerNav .icon-btn:hover {
+  background: var(--wash);
+}
+.imageViewerZoom {
+  left: 50%;
+  bottom: calc(var(--space-7) + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-pop);
+}
+.imageViewerZoom button {
+  position: relative;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--radius-pill);
+}
+.imageViewerZoom button:hover,
+.imageViewerZoom button[aria-pressed="true"] {
+  background: var(--wash);
+}
+.imageViewerZoom button::after,
+.imageViewerZoom .icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px -2px;
+}
+.imageViewerPercent {
+  min-width: 56px;
+  padding: 0 var(--space-3);
+  font-family: var(--font-mono);
+}
+.imageViewerStop {
+  padding: 0 var(--space-4);
+}
+.imageViewerDivider {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--hairline);
+}
+/* Transient readout: the zoom level while pinching (no pill on touch), and
+   the viewer's own notices. */
+.imageViewerReadout {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: calc(var(--topbar-h) + var(--space-5));
+  transform: translateX(-50%);
+  max-width: min(88vw, 420px);
+  padding: var(--space-2) var(--space-5);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms;
+}
+.imageViewerReadout[data-visible="true"] {
+  opacity: 1;
+}
+/* Coarse pointers: gestures replace the zoom pill and the edge chevrons, the
+   close button leads the bar, and the file actions dock to the bottom as
+   full-size targets. Visibility and layout only. */
+@media (pointer: coarse) {
+  .imageViewerZoom,
+  .imageViewerNav {
+    display: none;
+  }
+  .imageViewerClose,
+  .imageViewerActions[hidden] + .imageViewerClose {
+    order: -1;
+    margin-left: 0;
+  }
+  .imageViewerCount {
+    margin-left: auto;
+  }
+  .imageViewerActions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    margin: 0;
+    padding: var(--space-3) max(var(--space-5), env(safe-area-inset-right)) calc(var(--space-3) + env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left));
+    background: var(--paper);
+    border-top-width: 1px;
+  }
+  .imageViewerAction {
+    flex: 1 1 0;
+    min-height: var(--ctl);
+  }
+}
+/* `hidden` must win over the display values above. */
+.imageViewerNav[hidden],
+.imageViewerActions[hidden],
+.imageViewerAction[hidden],
+.imageViewerCount[hidden] {
+  display: none;
+}

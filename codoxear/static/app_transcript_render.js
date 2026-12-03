@@ -255,7 +255,7 @@ function isTouchCopyMode() {
 addAppEvent(chatInner, "click", (e) => {
   if (!isTouchCopyMode() || window.getSelection().toString()) return;
   const target = e.target && typeof e.target.closest === "function" ? e.target : null;
-  if (!target || target.closest("a, button, input, select, textarea, [role='link'], mark")) return;
+  if (!target || target.closest("a, button, input, select, textarea, [role='link'], img[role='button'], mark")) return;
   const pre = codoxearCodeCopy.codePreFromTarget(target);
   if (pre && chatInner.contains(pre)) {
     codeBlockCopyRuntime.toggleTouchPre(pre, chatInner);

@@ -14,6 +14,7 @@ import * as CodoxearFileOps from "./app_file_ops.js";
 import * as CodoxearFilePickerOps from "./app_file_picker_ops.js";
 import * as CodoxearFileVim from "./app_file_vim.js";
 import * as CodoxearHelp from "./app_help.js";
+import * as CodoxearImageViewer from "./app_image_viewer.js";
 import * as CodoxearIOSViewport from "./app_ios_viewport.js";
 import * as CodoxearMessageHistory from "./app_message_history.js";
 import * as CodoxearModal from "./app_modal.js";
@@ -323,6 +324,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (diagController) diagController.dispose();
           if (chatNavigationController) chatNavigationController.dispose();
           if (hintModeController) hintModeController.dispose();
+          imageViewerController.dispose();
           olderLoadRuntime.invalidate();
           fileViewerController.abortPendingFileOpenTransport();
           hideUnattendedMenu();
@@ -551,7 +553,55 @@ import * as CodoxearWiring from "./app_wiring.js";
           restoreModalFocus,
         }));
 
+        // The image viewer is created here, ahead of every controller that
+        // registers a document keydown handler: its capture listener must be
+        // the first to see a key while it is open (it ends the event there),
+        // and its surface leads the isolation targets because it can open on
+        // top of the file viewer, where hint mode must label the surface in
+        // front. Seams that do not exist yet are resolved when they are used.
+        let imageDownloadName = "";
+        const imageDownloadRuntime = codoxearFileViewer.createFileDownloadRuntime(wiring.createFileDownloadOptions({
+          resolveAppUrl,
+          document,
+          resolveDownloadFileName: () => imageDownloadName,
+          fetchFn: (url, init) => window.fetch(url, init),
+          createObjectUrl: (blob) => window.URL.createObjectURL(blob),
+          revokeObjectUrl: (url) => window.URL.revokeObjectURL(url),
+          BlobCtor: (parts, blobOptions) => new window.Blob(parts, blobOptions),
+          shouldBufferDownload: () => iosViewportController.isIOS(),
+          setTimeoutFn: (callback, delay) => setTimeout(callback, delay),
+          onError: (message) => imageViewerController.notify(message),
+        }));
+        const imageViewerController = CodoxearImageViewer.createImageViewerController(wiring.createImageViewerOptions({
+          documentTarget: document,
+          windowTarget: window,
+          root,
+          el,
+          iconSvg,
+          addAppEvent,
+          transcript: chatInner,
+          fileViewer,
+          sessionState,
+          prepareModalOpen,
+          afterModalVisibilityChanged,
+          prefersReducedMotion: () => codoxearViewport.prefersReducedMotion(),
+          enterHintMode: () => hintModeController.enter(),
+          exitHintMode: () => hintModeController.exit(),
+          hintModeActive: () => hintModeController.isActive(),
+          handleHintKeydown: (event) => hintModeController.handleKeydown(event),
+          // The image's own reference is what the file viewer resolves (it
+          // owns session-relative, absolute, and picker paths alike).
+          openFile: (path) => void fileOpsController.fileReferenceRuntime.openReference({ path, literal: true }),
+          downloadImage: (url, name) => {
+            // The page owns the download name (see createFileDownloadRuntime);
+            // it is read back synchronously inside downloadActive.
+            imageDownloadName = name;
+            void imageDownloadRuntime.downloadActive(url);
+          },
+        }));
+
         modalIsolationTargets = [
+          imageViewerController.element,
           settingsDialogController.viewer,
           fileUnsavedDialog,
           filePasteDialog,
@@ -1389,7 +1439,9 @@ import * as CodoxearWiring from "./app_wiring.js";
         const store = reviewCommentsStore;
         const { subscribeFileReviewSurface } = fileOpsController;
         const hintActive = () => hintModeController.isActive();
-        const selectionBlocked = () => hintActive() || (isFileViewerOpen()
+        // The image viewer can sit on top of the file viewer, where the file
+        // viewer's own "nothing is blocking me" answer would be wrong.
+        const selectionBlocked = () => hintActive() || imageViewerController.isOpen() || (isFileViewerOpen()
           ? fileOpsController.hasBlockingFileEditorModal() : modalIsolationTargets.some(isModalTargetOpen));
         function reviewShortcutBlocked(target) {
           if (selectionBlocked()) return true;

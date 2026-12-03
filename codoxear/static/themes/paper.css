@@ -115,3 +115,9 @@
 :where(:root[data-theme="paper"][data-mode="dark"]) .pill > .icon-btn,
 :where(:root[data-theme="paper"][data-mode="dark"]) .sidebar header .icon-btn,
 :where(:root[data-theme="paper"][data-mode="dark"]) .chatNavRail .icon-btn { border-color: var(--hairline); }
+
+/* Image viewer chrome seams and floating chrome drop to hairline at night. */
+:where(:root[data-theme="paper"][data-mode="dark"]) .imageViewerTop,
+:where(:root[data-theme="paper"][data-mode="dark"]) .imageViewerActions,
+:where(:root[data-theme="paper"][data-mode="dark"]) .imageViewerZoom,
+:where(:root[data-theme="paper"][data-mode="dark"]) .imageViewerReadout { border-color: var(--hairline); }
