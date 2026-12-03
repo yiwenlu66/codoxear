@@ -379,8 +379,30 @@
         const res = await api("/api/sessions", { method: "POST", body });
         if (res && res.pending && res.launch_id) {
           setToast(createInTmux ? "tmux session still starting" : "session still starting");
+          const launchId = String(res.launch_id);
+          if (alias) {
+            // A pending (tmux) launch returns before the session exists, so the
+            // rename block below never runs for it. Poll for the session row by
+            // launch_id and apply the requested name once it appears.
+            void (async () => {
+              for (let i = 0; i < 240; i++) {
+                const sessions = await refreshSessions();
+                const found = (sessions || []).find((x) => String(x.launch_id || "") === launchId);
+                if (found) {
+                  if (String(found.alias || "").trim() !== alias) {
+                    const renameResponse = await api(`/api/sessions/${found.session_id}/rename`, { method: "POST", body: { name: alias } });
+                    const renameNotice = namePropagationNotice(renameResponse && renameResponse.name_propagation);
+                    if (renameNotice) setToast(renameNotice);
+                    await refreshSessions();
+                  }
+                  return;
+                }
+                await sleep(250);
+              }
+            })().catch((err) => consoleError("rename after pending launch failed", err));
+          }
           await refreshSessions();
-          return String(res.launch_id);
+          return launchId;
         }
         const brokerPid = res && res.broker_pid ? Number(res.broker_pid) : null;
         if (!brokerPid) {
