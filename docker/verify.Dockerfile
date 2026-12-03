@@ -35,6 +35,12 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 COPY . /workspace
 RUN chmod -R a+rX /workspace
+# Install the copied application into the image's interpreter. The base image
+# used to carry this install implicitly; without it the container has no
+# `codoxear-broker` entry point and `python3 -m codoxear.server` cannot import
+# the package, so every verifier built on this Dockerfile fails at startup.
+# Editable, so the install keeps resolving against the COPYed /workspace tree.
+RUN python3 -m pip install --no-cache-dir -e /workspace
 
 WORKDIR /workspace
 USER tester
