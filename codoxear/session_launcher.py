@@ -214,7 +214,15 @@ def _tmux_detail(proc: subprocess.CompletedProcess[str]) -> str:
 
 def _tmux_missing_session(detail: str) -> bool:
     low = detail.lower()
-    return "can't find session" in low or "no server running" in low or "error connecting to" in low
+    # A live tmux server with zero sessions answers "no current target" to any
+    # targeted command instead of "can't find session": target resolution falls
+    # back to the (absent) current target before session lookup. Same remedy.
+    return (
+        "can't find session" in low
+        or "no server running" in low
+        or "error connecting to" in low
+        or "no current target" in low
+    )
 
 
 def _tmux_duplicate_session(detail: str) -> bool:
