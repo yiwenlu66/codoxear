@@ -315,7 +315,7 @@ import * as CodoxearUrls from "./app_application.js";
 
   function applyImageDimensions(image, source, dimensions) {
     image.style.aspectRatio = `${dimensions.width} / ${dimensions.height}`;
-    image.style.width = "100%";
+    image.style.width = dimensions === DEFAULT_IMAGE_DIMENSIONS ? "100%" : `min(100%, ${dimensions.width}px)`;
     image.style.height = "auto";
     image.setAttribute("width", String(dimensions.width));
     image.setAttribute("height", String(dimensions.height));

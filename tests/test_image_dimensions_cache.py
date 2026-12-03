@@ -75,8 +75,31 @@ def test_image_dimension_cache_reserves_default_then_persists_natural_dimensions
         """
     )
 
-    assert result["unknown"] == {"aspect": "640 / 480", "width": "100%", "height": "auto"}
-    assert result["known"] == {"aspect": "640 / 480", "width": "100%", "height": "auto", "attrWidth": "640", "attrHeight": "480"}
+    assert result["unknown"] == {"aspect": "640 / 480", "width": "min(100%, 640px)", "height": "auto"}
+    assert result["known"] == {"aspect": "640 / 480", "width": "min(100%, 640px)", "height": "auto", "attrWidth": "640", "attrHeight": "480"}
+
+
+def test_small_image_is_never_upscaled_and_unknown_stays_full_width() -> None:
+    result = run_image_layout_probe(
+        """
+        const runtime = makeContext();
+        const image = makeImage();
+        runtime.api.prepareImageForDisplay(image, "/icon.png");
+        const reservedWidth = image.style.width;
+        image.naturalWidth = 120;
+        image.naturalHeight = 80;
+        runtime.listeners.load({ target: image });
+        const firstWidth = image.style.width;
+        const cached = makeImage();
+        runtime.api.prepareImageForDisplay(cached, "/icon.png");
+        process.stdout.write(JSON.stringify({ reservedWidth, firstWidth, cachedWidth: cached.style.width }));
+        """
+    )
+    assert result == {
+        "reservedWidth": "100%",
+        "firstWidth": "min(100%, 120px)",
+        "cachedWidth": "min(100%, 120px)",
+    }
 
 
 def test_cached_natural_dimensions_are_pinned_before_hydration_assigns_image_src() -> None:

@@ -74,8 +74,8 @@ def test_image_dimension_cache_reserves_default_then_persists_natural_dimensions
         """
     )
 
-    assert result["unknown"] == {"aspect": "640 / 480", "width": "100%", "height": "auto"}
-    assert result["known"] == {"aspect": "640 / 480", "width": "100%", "height": "auto", "attrWidth": "640", "attrHeight": "480"}
+    assert result["unknown"] == {"aspect": "640 / 480", "width": "min(100%, 640px)", "height": "auto"}
+    assert result["known"] == {"aspect": "640 / 480", "width": "min(100%, 640px)", "height": "auto", "attrWidth": "640", "attrHeight": "480"}
 
 
 def test_image_dimension_cache_uses_default_box_and_evicts_least_recently_used_entry() -> None:
