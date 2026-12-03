@@ -17,6 +17,7 @@ def session_store_paths_for_server(server: Any) -> Any:
         files=server.FILE_HISTORY_PATH,
         queues=server.QUEUE_PATH,
         drafts=server.DRAFT_PATH,
+        review_comments=server.REVIEW_COMMENTS_PATH,
         pending_attachments=server.PENDING_ATTACHMENTS_PATH,
         staged_attachments=server.STAGED_ATTACHMENTS_PATH,
         commit_unknown_sends=server.COMMIT_UNKNOWN_SENDS_PATH,
@@ -122,6 +123,10 @@ def session_store_for_manager(manager: Any, server: Any) -> Any:
 
 def queue_store_for_manager(manager: Any, server: Any) -> Any:
     return manager._session_store_for_manager().queue_store
+
+
+def review_comment_store_for_manager(manager: Any, server: Any) -> Any:
+    return manager._session_store_for_manager().review_comment_store
 
 
 def draft_store_for_manager(manager: Any, server: Any) -> Any:

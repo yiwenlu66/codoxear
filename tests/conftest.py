@@ -36,6 +36,7 @@ _ISOLATED_PATH_SUFFIXES = {
     "OFFICE_PREVIEW_DIR": "office_previews",
     "QUEUE_PATH": "session_queues.json",
     "DRAFT_PATH": "session_drafts.json",
+    "REVIEW_COMMENTS_PATH": "review_comments.json",
     "PENDING_ATTACHMENTS_PATH": "pending_attachments.json",
     "STAGED_ATTACHMENTS_PATH": "staged_attachments.json",
     "SESSION_UNREAD_PATH": "session_unread.json",

@@ -13,6 +13,7 @@ from .server_config import ServerConfig
 from .control_routes import ControlRouteDeps
 from .diagnostics_routes import DiagnosticsRouteDeps
 from .draft_routes import DraftRouteDeps
+from .review_comment_routes import ReviewCommentRouteDeps
 from .file_routes import FileGetRouteDeps
 from .file_routes import FileWriteRouteDeps
 from .file_routes import GlobalFileRouteDeps
@@ -97,6 +98,10 @@ class ServerRouteDepsFactory:
             read_json_body=lambda handler: handler._read_json_body(),
             session_not_ready_error=server.SessionNotReadyError,
         )
+
+    def review_comment_route_deps(self) -> ReviewCommentRouteDeps:
+        server = self.server
+        return ReviewCommentRouteDeps(require_auth=server._require_auth, json_response=server._json_response, read_json_body=lambda handler: handler._read_json_body())
 
     def draft_route_deps(self) -> DraftRouteDeps:
         server = self.server

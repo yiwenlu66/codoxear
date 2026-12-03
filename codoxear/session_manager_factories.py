@@ -13,6 +13,7 @@ from .session_cleanup import SessionCleanupCoordinator
 from .session_control import SessionControlCoordinator
 from .session_discovery_registry import SessionDiscoveryRegistryCoordinator
 from .session_draft import SessionDraftCoordinator
+from .session_review_comments import SessionReviewCommentsCoordinator
 from .session_files import SessionFilesCoordinator
 from .session_lifecycle import SessionLifecycleCoordinator
 from .session_list import SessionListCoordinator
@@ -141,6 +142,11 @@ class QueueSweepFactoryDeps:
 
 @dataclass(frozen=True)
 class DraftFactoryDeps:
+    now: Any
+
+
+@dataclass(frozen=True)
+class ReviewCommentFactoryDeps:
     now: Any
 
 
@@ -310,6 +316,7 @@ class SessionManagerCoordinatorDeps:
     unattended_sweep_coordinator: UnattendedSweepFactoryDeps
     queue_sweep_coordinator: QueueSweepFactoryDeps
     draft_coordinator: DraftFactoryDeps
+    review_comment_coordinator: ReviewCommentFactoryDeps
     voice_runtime: VoiceRuntimeFactoryDeps
     log_runtime: LogRuntimeFactoryDeps
     ui_state_coordinator: UiStateFactoryDeps
@@ -406,6 +413,7 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
         draft_coordinator=DraftFactoryDeps(
             now=server.time.time,
         ),
+        review_comment_coordinator=ReviewCommentFactoryDeps(now=server.time.time),
         voice_runtime=VoiceRuntimeFactoryDeps(
             cc_pending_tool_ids_before=server._rollout_log._cc_pending_tool_ids_before,
             extract_delivery_messages=server._extract_delivery_messages,
@@ -740,6 +748,15 @@ def draft_coordinator_for_manager(manager: Any, deps: DraftFactoryDeps) -> Any:
     )
 
 
+def review_comment_coordinator_for_manager(manager: Any, deps: ReviewCommentFactoryDeps) -> Any:
+    return SessionReviewCommentsCoordinator(
+        lock=_registry_lock(manager), sessions=lambda: _registry_sessions(manager),
+        review_comments=lambda: manager._review_comments,
+        review_comment_store=manager._review_comment_store_for_manager,
+        save_review_comments=manager._save_review_comments, now=deps.now,
+    )
+
+
 def voice_runtime_for_manager(manager: Any, deps: VoiceRuntimeFactoryDeps) -> Any:
     return VoiceRuntimeCoordinator(
         lock=_registry_lock(manager),
@@ -853,6 +870,7 @@ def cleanup_coordinator_for_manager(manager: Any, deps: CleanupFactoryDeps) -> A
         save_files=manager._save_files,
         save_queues=manager._save_queues,
         save_drafts=manager._save_drafts,
+        save_review_comments=manager._save_review_comments,
         clear_unread=lambda session_id: getattr(manager, "_unread_store", None).clear(session_id) if getattr(manager, "_unread_store", None) is not None else None,
         remove_send_journal=remove_send_journal,
     )
@@ -1038,6 +1056,7 @@ def snapshot_coordinator_for_manager(manager: Any, deps: SnapshotFactoryDeps) ->
         session_store=manager._session_store_for_manager,
         save_queues=manager._save_queues,
         save_drafts=manager._save_drafts,
+        save_review_comments=manager._save_review_comments,
         save_unattended=manager._save_unattended,
         save_aliases=manager._save_aliases,
         save_sidebar_meta=manager._save_sidebar_meta,
@@ -1060,6 +1079,7 @@ class SessionManagerCoordinatorGraph:
     discovery: DiscoveryDeps
     queue: SessionQueueCoordinator
     draft: SessionDraftCoordinator
+    review_comments: SessionReviewCommentsCoordinator
     control: SessionControlCoordinator
     listing: SessionListCoordinator
     refresh: SessionRefreshCoordinator
@@ -1094,6 +1114,7 @@ def build_session_manager_coordinator_graph(
         discovery=discovery_deps_for_manager(manager, deps.discovery_deps),
         queue=queue_coordinator_for_manager(manager, deps.queue_coordinator),
         draft=draft_coordinator_for_manager(manager, deps.draft_coordinator),
+        review_comments=review_comment_coordinator_for_manager(manager, deps.review_comment_coordinator),
         control=control_coordinator_for_manager(manager, deps.control_coordinator),
         listing=list_coordinator_for_manager(manager, deps.list_coordinator),
         refresh=refresh_coordinator_for_manager(manager, deps.refresh_coordinator),

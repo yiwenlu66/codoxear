@@ -593,7 +593,15 @@ import * as CodoxearWiring from "./app_wiring.js";
         }
 
         // Review comments store
-        const reviewCommentsStore = CodoxearReviewStore.createReviewCommentsStore(wiring.createReviewStoreOptions({ storageGetItem, storageSetItem }));
+        const reviewCommentsStore = CodoxearReviewStore.createReviewCommentsStore(wiring.createReviewStoreOptions({
+          storageGetItem,
+          storageSetItem,
+          storageRemoveItem,
+          api,
+          sessionCatalog,
+          sessionState,
+          now: Date.now,
+        }));
         let fileReviewController = null;
         let reviewMarginController = null;
         let reviewTrayController = null;

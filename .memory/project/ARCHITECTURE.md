@@ -303,6 +303,45 @@ consumption edge rides the existing tombstone; the pull is gated on
 editing keeps both its text and its geometry. Typing a draft down to empty does
 not collapse (the app did not consume it).
 
+### Review-comment sync is item-level, not whole-list
+
+Selection comments (`app_review_comments_store.js`) are server-synced the same
+way as drafts, with one deviation forced by shape: they are a collection, so the
+unit of conflict is the item, not the session. `review_comments.json`
+(`ReviewCommentStore`) holds per session `{rev, items}`, each item carrying its
+own `updated_ts`; `GET|POST /api/sessions/<sid>/review-comments` takes
+`{"ops":[{"op":"upsert","item":…}|{"op":"delete","id":…}]}` and answers the
+session's **complete** item set including tombstones. Reasons, each attached to
+a failure it prevents:
+
+- Whole-list last-writer-wins loses data silently: a device holding an older
+  list pushes an add and erases a comment another device added meanwhile, and
+  nothing records that the comment existed. Item-level ops keep concurrent adds
+  alive; `docker_review_comments_sync_verify.sh` asserts exactly that (A adds
+  `a1`, B adds `b1`, both live).
+- Tombstones must be in the payload, not only in the store: the client merges a
+  pull with local state and must tell "deleted elsewhere" (drop) from "never
+  uploaded" (re-push). Without them a lost upload is either dropped silently or
+  a deletion is resurrected.
+- `rev` is a hybrid logical clock (`max(now_ms, prev+1)`), never a bare counter,
+  for the attachment-revision reason: a counter restarted at 0 is lower than
+  what clients already acknowledge, so no client would ever pull again.
+- Tombstones are never pruned (session deletion is the only removal), because a
+  vanished record cannot propagate its deletion.
+- The session row's `review_comments_rev` is the pull trigger, so a comment
+  typed on a phone reaches a laptop on the next session-list poll with no new
+  polling loop or event channel.
+- Comment text is written only on explicit Save, so a pull cannot land in the
+  middle of typing; per-item last-writer-wins is therefore not a UX risk. But
+  `prepareOutgoing().confirm()` compares the submitted version by **value**, not
+  object identity: a pull landing between prepare (send) and confirm (ACK)
+  replaces the item objects, and identity comparison would silently stop
+  consuming the sent comments (they would ride a second send).
+- Pre-upgrade ids are `c<seq>` per store instance, so two devices collide on
+  first contact; legacy local items whose server counterpart is absent or
+  differs are re-issued fresh ids before their first push, so no device's
+  comments are lost to an id collision.
+
 ## Pi integration strategy
 
 Codoxear wraps all backends in a PTY so web and terminal share the same

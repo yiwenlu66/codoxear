@@ -142,6 +142,7 @@ class SessionSnapshotCoordinator:
     pid_alive: Callable[[int], bool]
     now: Callable[[], float]
     sock_dir: Path
+    save_review_comments: Callable[[], None] = lambda: None
     debounce_seconds: float = 2.0
     timer_factory: Callable[[float, Callable[[], None]], _TimerLike] = default_timer_factory
     stderr: Any = sys.stderr
@@ -539,6 +540,10 @@ class SessionSnapshotCoordinator:
                 if isinstance(old_draft, dict) and new not in drafts:
                     drafts[new] = old_draft
                     draft_moved = True
+                comments = store.review_comments
+                old_comments = comments.pop(old, None)
+                if isinstance(old_comments, dict) and new not in comments:
+                    comments[new] = old_comments
                 aliases = store.aliases
                 old_alias = aliases.pop(old, None)
                 if isinstance(old_alias, str) and old_alias and new not in aliases:
@@ -568,6 +573,7 @@ class SessionSnapshotCoordinator:
         if old != new:
             self.save_queues()
             self.save_drafts()
+            self.save_review_comments()
         self.save_unattended()
         if old != new:
             self.save_aliases()

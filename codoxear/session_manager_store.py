@@ -19,6 +19,7 @@ def session_store_paths(
     commit_unknown_sends: Path,
     recent_cwds: Path,
     drafts: Path | None = None,
+    review_comments: Path | None = None,
     unattended: Path,
     staged_attachments: Path | None = None,
     uploads_root: Path | None = None,
@@ -34,6 +35,7 @@ def session_store_paths(
         commit_unknown_sends=commit_unknown_sends,
         recent_cwds=recent_cwds,
         drafts=drafts,
+        review_comments=review_comments,
         unattended=unattended,
         staged_attachments=staged_attachments,
         uploads_root=uploads_root,
@@ -81,6 +83,7 @@ def copy_session_store_state(*, source: SessionStore, target: SessionStore) -> N
     target.files = source.files
     target.queues = source.queues
     target.drafts = source.drafts
+    target.review_comments = source.review_comments
     target.pending_attachment_ids = source.pending_attachment_ids
     target.staged_attachments = source.staged_attachments
     target.attachment_resources = source.attachment_resources

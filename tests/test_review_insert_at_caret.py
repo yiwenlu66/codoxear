@@ -353,8 +353,8 @@ function build({ composerChangedAfterInsert = false } = {}) {
   return { tray, store, seen, composer: () => composerText };
 }
 
-// insertComments awaits prepareInsert; the VM context has no timer globals, so
-// drain microtasks instead of waiting on a macrotask.
+// insertComments awaits prepareInsert; drain microtasks so the assertion does
+// not depend on a wall-clock timer turn.
 const settled = () => Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve());
 const previousText = 'ALPHA BETA';
 
@@ -375,7 +375,10 @@ assert.ok(block.includes('> Full jitter'), block);
 assert.ok(block.includes('comments/questions on /tmp/a.md:'), block);
 assert.equal(block.endsWith('\n'), true, 'tray passes the formatter output verbatim');
 assert.deepEqual(first.seen.drafts, [], 'insert must not replace the composer draft');
-assert.deepEqual(first.seen.cleared, [['c1', 'c2']]);
+assert.equal(first.seen.cleared.length, 1);
+const clearedIds = first.seen.cleared[0];
+assert.equal(clearedIds.length, 2);
+assert.notEqual(clearedIds[0], clearedIds[1]);
 assert.equal(first.store.get('sid').length, 0);
 assert.equal(first.seen.focused, 1);
 assert.equal(first.seen.undos.length, 1);
@@ -384,7 +387,7 @@ assert.equal(first.seen.undos[0].message, 'Comments moved to composer');
 // Undo restores the previous draft and the comments it consumed.
 first.seen.undos[0].action();
 assert.deepEqual(first.seen.drafts, [['sid', previousText]]);
-assert.deepEqual(first.seen.restored, [['c1', 'c2']]);
+assert.deepEqual(first.seen.restored, [clearedIds]);
 assert.equal(first.store.get('sid').length, 2);
 assert.deepEqual(first.seen.toasts, []);
 

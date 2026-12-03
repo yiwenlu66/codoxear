@@ -51,7 +51,7 @@ class _Harness:
         # durable revision behavior use the real SessionStore in
         # test_attachment_resource.py.
         self.session_store = SimpleNamespace(
-            queues={}, drafts={}, unattended={}, aliases={}, sidebar_meta={},
+            queues={}, drafts={}, review_comments={}, unattended={}, aliases={}, sidebar_meta={},
             pending_attachment_ids=set(), remap_attachment_resource=lambda old, new: None,
         )
         self.stderr = io.StringIO()

@@ -1015,6 +1015,7 @@ class SessionManager:
     _files = _store_backed_attr("files")
     _queues = _store_backed_attr("queues")
     _drafts = _store_backed_attr("drafts")
+    _review_comments = _store_backed_attr("review_comments")
     _pending_attachment_ids = _store_backed_attr("pending_attachment_ids")
     _staged_attachments = _store_backed_attr("staged_attachments")
     _commit_unknown_sends = _store_backed_attr("commit_unknown_sends")
@@ -1033,6 +1034,8 @@ class SessionManager:
     _save_files = _save_dict_store_attr("_files", "save_files")
     _load_queues = _load_store_attr("_queues", "load_queues")
     _save_queues = _save_dict_store_attr("_queues", "save_queues")
+    _load_review_comments = _load_store_attr("_review_comments", "load_review_comments")
+    _save_review_comments = _save_dict_store_attr("_review_comments", "save_review_comments")
     _load_drafts = _load_store_attr("_drafts", "load_drafts")
     _save_drafts = _save_dict_store_attr("_drafts", "save_drafts")
     _load_pending_attachments = _load_store_attr("_pending_attachment_ids", "load_pending_attachments")
@@ -1076,6 +1079,9 @@ class SessionManager:
 
     def _queue_store_for_manager(self) -> Any:
         return _core_methods.queue_store_for_manager(self, sys.modules[__name__])
+
+    def _review_comment_store_for_manager(self) -> Any:
+        return _core_methods.review_comment_store_for_manager(self, sys.modules[__name__])
 
     def _draft_store_for_manager(self) -> Any:
         return _core_methods.draft_store_for_manager(self, sys.modules[__name__])
@@ -1507,6 +1513,12 @@ class SessionManager:
 
     def queue_list(self, session_id: str) -> list[dict[str, Any]]:
         return self._queue_coordinator_for_manager().list_local(session_id)
+
+    def review_comments_get(self, session_id: str) -> dict[str, Any]:
+        return self._coordinator_graph().review_comments.review_comments_get(session_id)
+
+    def review_comments_apply(self, session_id: str, ops: Any) -> dict[str, Any]:
+        return self._coordinator_graph().review_comments.review_comments_apply(session_id, ops)
 
     def draft_get(self, session_id: str) -> dict[str, Any]:
         if session_id.startswith("external-pi-"):

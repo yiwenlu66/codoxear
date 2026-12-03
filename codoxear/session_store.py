@@ -16,6 +16,7 @@ from .file_upload import remove_session_uploads
 from .file_upload import remove_staged_attachment_file
 from .file_upload import validate_staged_attachment_file_target
 from .draft_store import DraftStore
+from .review_comment_store import ReviewCommentStore
 from .session_cleaners import clean_snoozed_indefinitely
 from .quick_workspace import is_quick_cwd
 from .queue_store import QueueStore
@@ -83,6 +84,7 @@ class DeletedSessionStateChanges:
     files: bool = False
     queues: bool = False
     drafts: bool = False
+    review_comments: bool = False
     pending_attachments: bool = False
     staged_attachments: bool = False
     commit_unknown_sends: bool = False
@@ -102,6 +104,7 @@ class SessionStorePaths:
     staged_attachments: Path | None = None
     uploads_root: Path | None = None
     drafts: Path | None = None
+    review_comments: Path | None = None
     session_names: Path | None = None
 
 
@@ -199,6 +202,7 @@ class SessionStore:
         self.files: dict[str, list[str]] = {}
         self.queues: dict[str, list[dict[str, Any]]] = {}
         self.drafts: dict[str, dict[str, Any]] = {}
+        self.review_comments: dict[str, dict[str, Any]] = {}
         self.pending_attachment_ids: set[str] = set()
         self.staged_attachments: dict[str, list[dict[str, Any]]] = {}
         self.attachment_resources: dict[str, dict[str, Any]] = {}
@@ -211,6 +215,7 @@ class SessionStore:
         )
         self.queue_store = QueueStore(paths.queues)
         self.draft_store = DraftStore(paths.drafts)
+        self.review_comment_store = ReviewCommentStore(paths.review_comments)
 
     def reset_in_memory_state(self) -> None:
         self.unattended = {}
@@ -221,6 +226,7 @@ class SessionStore:
         self.files = {}
         self.queues = {}
         self.drafts = {}
+        self.review_comments = {}
         self.pending_attachment_ids = set()
         self.staged_attachments = {}
         self.attachment_resources = {}
@@ -236,6 +242,7 @@ class SessionStore:
         self.files = self.load_files()
         self.queues = self.load_queues()
         self.drafts = self.load_drafts()
+        self.review_comments = self.load_review_comments()
         self.staged_attachments = self.load_staged_attachments()
         legacy_pending = self.load_pending_attachments()
         self.pending_attachment_ids = (legacy_pending - self.attachment_resources.keys()) | {
@@ -505,6 +512,12 @@ class SessionStore:
 
     def save_queues(self, obj: dict[str, list[dict[str, Any]]]) -> None:
         self.queue_store.save(dict(obj))
+
+    def load_review_comments(self) -> dict[str, dict[str, Any]]:
+        return self.review_comment_store.load()
+
+    def save_review_comments(self, obj: dict[str, dict[str, Any]]) -> None:
+        self.review_comment_store.save(dict(obj))
 
     def load_drafts(self) -> dict[str, dict[str, Any]]:
         return self.draft_store.load()
@@ -863,6 +876,7 @@ class SessionStore:
         files_changed = False
         queues_changed = False
         drafts_changed = False
+        review_comments_changed = False
         pending_changed = False
         staged_changed = False
         unknown_changed = False
@@ -936,6 +950,10 @@ class SessionStore:
                 self.queues.pop(session_id, None)
                 queues_changed = True
 
+        if session_id in self.review_comments:
+            self.review_comments.pop(session_id, None)
+            review_comments_changed = True
+
         if session_id in self.drafts:
             self.drafts.pop(session_id, None)
             drafts_changed = True
@@ -952,6 +970,7 @@ class SessionStore:
             files=files_changed,
             queues=queues_changed,
             drafts=drafts_changed,
+            review_comments=review_comments_changed,
             pending_attachments=pending_changed,
             staged_attachments=staged_changed,
             commit_unknown_sends=unknown_changed,
@@ -994,6 +1013,7 @@ class SessionStore:
         save_files: Callable[[], None],
         save_queues: Callable[[], None],
         save_drafts: Callable[[], None] = lambda: None,
+        save_review_comments: Callable[[], None] = lambda: None,
         save_pending_attachments: Callable[[], None],
         save_commit_unknown_sends: Callable[[], None],
         save_staged_attachments: Callable[[], None] = lambda: None,
@@ -1018,3 +1038,5 @@ class SessionStore:
             save_queues()
         if changes.drafts:
             save_drafts()
+        if changes.review_comments:
+            save_review_comments()

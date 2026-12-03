@@ -92,6 +92,7 @@ class ActiveSessionRowFacts:
     final_priority: float
     blocked: bool
     snoozed: bool
+    review_comments_rev: float = 0.0
     snoozed_indefinitely: bool = False
     lost: bool = False
     pi_thinking_command: bool = False
@@ -325,6 +326,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "alias": facts.alias,
         "display_name": sidebar_display_name({"alias": facts.alias, "cwd": facts.cwd}),
         "draft_updated_ts": float(facts.draft_updated_ts),
+        "review_comments_rev": float(facts.review_comments_rev),
         "files": list(facts.files),
         "_cwd_path_obj": facts.cwd_path,
         "model_provider": facts.model_provider,
@@ -515,6 +517,7 @@ def build_active_session_rows_snapshot(
                     unattended_remaining_injections=unattended_remaining_injections,
                     alias=alias,
                     draft_updated_ts=draft_updated_ts,
+                    review_comments_rev=store.review_comment_store.rev(store.review_comments, s.session_id),
                     files=list(files),
                     cwd_path=cwd_path,
                     model_provider=s.model_provider,
@@ -635,6 +638,7 @@ def build_orphan_recovery_rows(
                 "unattended_remaining_injections": unattended_default_max_injections,
                 "alias": "Recovery needed",
                 "draft_updated_ts": 0.0,
+                "review_comments_rev": 0.0,
                 "files": [],
                 "model_provider": None,
                 "preferred_auth_method": None,
