@@ -1553,6 +1553,12 @@
         border-color: var(--border-warning);
         background: var(--surface-warning);
       }
+      .msg.assistant.info {
+        background: transparent;
+        border-color: transparent;
+        font-style: italic;
+        opacity: 0.55;
+      }
       .msg.recovery-panel {
         width: min(100%, 640px);
         color: var(--text-recovery);

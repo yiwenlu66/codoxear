@@ -1043,7 +1043,7 @@ def test_messages_live_cc_split_turn_duration_emits_no_response() -> None:
         roles = [ev["role"] for ev in body2["events"]]
         assert roles == ["assistant"], roles
         assert body2["events"][0]["text"] == _NO_RESPONSE_TEXT
-        assert body2["events"][0]["message_class"] == "error"
+        assert body2["events"][0]["message_class"] == "info"
 
 
 def test_messages_live_cc_split_prior_answer_suppresses_no_response() -> None:

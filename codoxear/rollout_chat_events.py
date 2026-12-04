@@ -168,13 +168,10 @@ def _dedupe_assistant_chat_events(events: list[dict[str, Any]]) -> list[dict[str
     return out
 
 
-# User-facing, backend-truthful text for a Codex turn that closed (task_complete
-# / turn_complete) after a user message but produced no assistant output and no
-# explicit error. The text states the observable fact — the turn ended with no
-# answer — without inventing assistant content or leaking internal diagnostics
-# (no stack traces, API details, or credential hints). It uses message_class
-# "error" so the existing transcript renderer surfaces it with error styling.
-_NO_RESPONSE_TEXT = "The backend completed this turn without producing a response."
+# User-facing text for a turn that closed after a user message but produced no
+# assistant output and no explicit error.  Rendered as a quiet system note
+# (message_class "info"), not an error.
+_NO_RESPONSE_TEXT = "No response."
 
 
 def _build_no_response_event(obj: dict[str, Any]) -> dict[str, Any]:
@@ -182,8 +179,8 @@ def _build_no_response_event(obj: dict[str, Any]) -> dict[str, Any]:
     event: dict[str, Any] = {
         "role": "assistant",
         "text": _NO_RESPONSE_TEXT,
-        "message_class": "error",
-        "message_id": _text_message_id(message_class="error", text=_NO_RESPONSE_TEXT, ts=ts),
+        "message_class": "info",
+        "message_id": _text_message_id(message_class="info", text=_NO_RESPONSE_TEXT, ts=ts),
     }
     if ts is not None:
         event["ts"] = ts

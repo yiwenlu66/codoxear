@@ -118,7 +118,7 @@ def test_cc_user_then_turn_duration_no_response_emits_error_event() -> None:
 
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == _NO_RESPONSE_TEXT
-    assert events[1]["message_class"] == "error"
+    assert events[1]["message_class"] == "info"
     assert events[1]["_before_byte"] == 100
 
 
@@ -134,7 +134,7 @@ def test_cc_tools_only_turn_duration_no_response_emits_error_event() -> None:
 
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == _NO_RESPONSE_TEXT
-    assert events[1]["message_class"] == "error"
+    assert events[1]["message_class"] == "info"
     assert events[1]["_before_byte"] == 150
 
 
@@ -189,7 +189,7 @@ def test_cc_tail_page_surfaces_turn_duration_no_response(tmp_path: Path) -> None
 
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == _NO_RESPONSE_TEXT
-    assert events[1]["message_class"] == "error"
+    assert events[1]["message_class"] == "info"
 
 
 def test_cc_live_split_turn_duration_after_user_emits_no_response() -> None:
@@ -206,7 +206,7 @@ def test_cc_live_split_turn_duration_after_user_emits_no_response() -> None:
         events2, _next, _meta, _flags, _diag, _token = _read_chat_live_delta(path, after_byte=cursor)
         assert [ev["role"] for ev in events2] == ["assistant"]
         assert events2[0]["text"] == _NO_RESPONSE_TEXT
-        assert events2[0]["message_class"] == "error"
+        assert events2[0]["message_class"] == "info"
 
 
 def test_cc_live_split_prior_answer_suppresses_late_turn_duration_no_response() -> None:

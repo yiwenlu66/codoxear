@@ -47,7 +47,7 @@ def test_user_then_task_complete_no_response_emits_no_response_event() -> None:
     roles = [ev["role"] for ev in events]
     assert roles == ["user", "assistant"]
     no_response = events[-1]
-    assert no_response["message_class"] == "error"
+    assert no_response["message_class"] == "info"
     assert no_response["text"] == _NO_RESPONSE_TEXT
     assert isinstance(no_response["message_id"], str)
     assert no_response["ts"] == 2.0
@@ -60,7 +60,7 @@ def test_turn_complete_variant_also_emits_no_response_event() -> None:
     ]
     events = _extract_positioned_chat_events(records)
     assert events[-1]["text"] == _NO_RESPONSE_TEXT
-    assert events[-1]["message_class"] == "error"
+    assert events[-1]["message_class"] == "info"
 
 
 def test_no_response_event_is_backend_truthful() -> None:
@@ -222,7 +222,7 @@ def test_pi_stop_empty_projects_no_response_event() -> None:
     events = _extract_positioned_chat_events(records)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[-1]["text"] == _NO_RESPONSE_TEXT
-    assert events[-1]["message_class"] == "error"
+    assert events[-1]["message_class"] == "info"
     assert events[-1]["ts"] == 2.0
     assert events[-1]["_before_byte"] == 100
 
@@ -249,7 +249,7 @@ def test_pi_end_turn_empty_projects_no_response_event() -> None:
     events = _extract_positioned_chat_events(records)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[-1]["text"] == _NO_RESPONSE_TEXT
-    assert events[-1]["message_class"] == "error"
+    assert events[-1]["message_class"] == "info"
 
 
 def test_pi_stop_thinking_only_projects_no_response_event() -> None:
@@ -278,7 +278,7 @@ def test_pi_stop_thinking_only_projects_no_response_event() -> None:
     events = _extract_positioned_chat_events(records)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[-1]["text"] == _NO_RESPONSE_TEXT
-    assert events[-1]["message_class"] == "error"
+    assert events[-1]["message_class"] == "info"
 
 
 def test_pi_nonterminal_thinking_does_not_project_no_response() -> None:
@@ -465,10 +465,10 @@ def test_pi_tail_and_search_surface_no_response_event(tmp_path: Path) -> None:
     events, _before, _after, _has_older = _read_chat_tail_page(log_path, limit=20)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[-1]["text"] == _NO_RESPONSE_TEXT
-    count, matches, _ = search_chat_log_bounded(log_path, "completed this turn", limit=5)
+    count, matches, _ = search_chat_log_bounded(log_path, "No response", limit=5)
     assert count == 1
     assert matches[0]["text"] == _NO_RESPONSE_TEXT
-    assert matches[0]["message_class"] == "error"
+    assert matches[0]["message_class"] == "info"
 
 
 def test_pi_aborted_turn_does_not_emit_no_response() -> None:
@@ -629,7 +629,7 @@ def test_build_no_response_event_shape() -> None:
     obj = {"type": "event_msg", "ts": 99.0, "payload": {"type": "task_complete", "turn_id": "t1"}}
     event = _build_no_response_event(obj)
     assert event["role"] == "assistant"
-    assert event["message_class"] == "error"
+    assert event["message_class"] == "info"
     assert event["text"] == _NO_RESPONSE_TEXT
     assert event["ts"] == 99.0
     assert isinstance(event["message_id"], str)
@@ -701,7 +701,7 @@ def test_inject_uses_positioned_events_no_assistant_injects() -> None:
     events = _inject_no_response_events(records, [user_event])
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == _NO_RESPONSE_TEXT
-    assert events[1]["message_class"] == "error"
+    assert events[1]["message_class"] == "info"
     assert events[1]["_before_byte"] == 10
 
 
@@ -742,7 +742,7 @@ def test_tail_page_surfaces_no_response_event(tmp_path: Path) -> None:
     )
     events, _before, _after, _has_older = _read_chat_tail_page(log_path, limit=20)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
-    assert events[1]["message_class"] == "error"
+    assert events[1]["message_class"] == "info"
     assert events[1]["text"] == _NO_RESPONSE_TEXT
 
 
@@ -838,7 +838,7 @@ def test_live_split_user_poll_then_close_poll_emits_no_response() -> None:
         events2, _next, _meta, _flags, _diag, _token = _read_chat_live_delta(log_path, after_byte=cursor)
         assert [ev["role"] for ev in events2] == ["assistant"]
         assert events2[0]["text"] == _NO_RESPONSE_TEXT
-        assert events2[0]["message_class"] == "error"
+        assert events2[0]["message_class"] == "info"
 
 
 def test_live_split_with_prior_assistant_does_not_emit_no_response() -> None:

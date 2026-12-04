@@ -80,7 +80,7 @@
     if (assistantDedupeKey) row.dataset.assistantDedupeKey = assistantDedupeKey;
 
     const bubble = el("div", { class: role === "user" ? "msg user" : "msg assistant" });
-    if (role === "assistant" && (messageClass === "error" || messageClass === "warning")) {
+    if (role === "assistant" && (messageClass === "error" || messageClass === "warning" || messageClass === "info")) {
       bubble.classList.add(messageClass);
     }
     const md = el("div", { class: "md", html: chatMarkdownHtmlCached(ev.text, selectedSessionId) });
@@ -153,7 +153,7 @@
       const assistantDedupeKey = role === "assistant" ? chatAssistantDedupeKey(ev) : "";
       if (assistantDedupeKey) row.dataset.assistantDedupeKey = assistantDedupeKey;
       const bubble = el("div", { class: role === "user" ? "msg user" : "msg assistant" });
-      if (role === "assistant" && (messageClass === "error" || messageClass === "warning")) {
+      if (role === "assistant" && (messageClass === "error" || messageClass === "warning" || messageClass === "info")) {
         bubble.classList.add(messageClass);
       }
       const md = el("div", { class: "md" });

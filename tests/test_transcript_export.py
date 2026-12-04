@@ -898,13 +898,13 @@ def test_search_finds_codex_synthetic_no_response_with_valid_cursors() -> None:
         _write_codex_log(log_path, _codex_no_response_rows())
         session = _session(td, log_path)
 
-        status, body = _run_search(session, "backend completed this turn without producing a response")
+        status, body = _run_search(session, "No response.")
 
         assert status == 200
         assert body["match_count"] == 1
         match = body["matches"][0]
         assert match["text"] == _NO_RESPONSE_TEXT
-        assert match.get("message_class") == "error"
+        assert match.get("message_class") == "info"
         # history_cursor decodes to the synthetic row byte (the close record start).
         synthetic_byte = decode_message_cursor(match["history_cursor"], kind="history", session=session, secret=_SECRET)
         assert isinstance(match.get("_before_byte"), int)
@@ -914,7 +914,7 @@ def test_search_finds_codex_synthetic_no_response_with_valid_cursors() -> None:
         assert load_pos > match["_before_byte"]
         window_events, _next_before, _has_older = _read_chat_history_page(log_path, before_byte=load_pos, limit=20)
         assert window_events[-1]["text"] == _NO_RESPONSE_TEXT
-        assert window_events[-1]["message_class"] == "error"
+        assert window_events[-1]["message_class"] == "info"
 
 
 def test_search_finds_cc_synthetic_no_response_with_valid_cursors() -> None:
@@ -926,7 +926,7 @@ def test_search_finds_cc_synthetic_no_response_with_valid_cursors() -> None:
         )
         session = _session_cc(td, log_path)
 
-        status, body = _run_search(session, "backend completed this turn without producing a response")
+        status, body = _run_search(session, "No response.")
 
         assert status == 200
         assert body["match_count"] == 1
@@ -946,7 +946,7 @@ def test_search_does_not_match_no_response_text_for_answered_codex_turn() -> Non
         _write_codex_log(log_path, _codex_answered_rows())
         session = _session(td, log_path)
 
-        status, body = _run_search(session, "backend completed this turn without producing a response")
+        status, body = _run_search(session, "No response.")
 
     assert status == 200
     assert body["match_count"] == 0
@@ -973,7 +973,7 @@ def test_search_does_not_match_no_response_text_for_answered_cc_turn() -> None:
         )
         session = _session_cc(td, log_path)
 
-        status, body = _run_search(session, "backend completed this turn without producing a response")
+        status, body = _run_search(session, "No response.")
 
     assert status == 200
     assert body["match_count"] == 0
@@ -1014,7 +1014,7 @@ def test_search_chat_log_bounded_finds_codex_synthetic_no_response_and_attaches_
         _write_codex_log(path, _codex_no_response_rows())
         count, matches, truncated = search_chat_log_bounded(
             path,
-            "backend completed this turn without producing a response",
+            "No response.",
             limit=5,
             max_line_bytes=4096,
         )
@@ -1024,7 +1024,7 @@ def test_search_chat_log_bounded_finds_codex_synthetic_no_response_and_attaches_
     assert len(matches) == 1
     match = matches[0]
     assert match["text"] == _NO_RESPONSE_TEXT
-    assert match["message_class"] == "error"
+    assert match["message_class"] == "info"
     assert isinstance(match.get("_before_byte"), int)
     assert isinstance(match.get("_after_byte"), int)
     assert match["_after_byte"] > match["_before_byte"]
@@ -1034,7 +1034,7 @@ def test_search_chat_log_bounded_finds_codex_synthetic_no_response_and_attaches_
 #
 # Mirrors the no-response search parity block above: an interrupted backend
 # turn must render a persistent interruption outcome row that is searchable,
-# carries message_class error, and resolves via cursors to a history window
+# carries message_class info, and resolves via cursors to a history window
 # that re-hydrates the same row (product invariant: every sent turn renders a
 # persistent outcome; interruption is distinct from generic no-response).
 
