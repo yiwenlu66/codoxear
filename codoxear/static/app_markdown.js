@@ -55,7 +55,10 @@ import * as CodoxearUrls from "./app_application.js";
     if (!raw) return null;
     let path = raw;
     let line = null;
-    let m = path.match(/^(.*)#L(\d+)(?:-\d+)?$/);
+    // Both anchor spellings exist in the wild: GitHub and VS Code write
+    // `#L73-L82` (the second bound repeats the `L`), while this app's own
+    // citation writer emits `#L73-82`. Accept either.
+    let m = path.match(/^(.*)#L(\d+)(?:-L?\d+)?$/i);
     if (m) {
       path = m[1];
       line = normalizeLineNumber(m[2]);
@@ -70,6 +73,24 @@ import * as CodoxearUrls from "./app_application.js";
     return path ? { path, line } : null;
   }
 
+  // `file://` is how an editor (and an agent describing one) spells an absolute
+  // path on this machine, so it names a file rather than a URL to hand the
+  // browser: a `file:` link would either be blocked by the browser or navigate
+  // away from the app, which treats `beforeunload` as full teardown. Only a
+  // host-less or `localhost` authority is local; `file://server/share/x` names
+  // another host and stays an ordinary URL Codoxear cannot read.
+  const FILE_URL_RE = /^file:\/\/(?:localhost)?(\/.*)$/i;
+
+  function localPathFromFileUrl(rawPath) {
+    const match = String(rawPath ?? "").match(FILE_URL_RE);
+    if (!match) return "";
+    let path = match[1];
+    try {
+      path = decodeURIComponent(path);
+    } catch {}
+    return path.startsWith("/") ? path : "";
+  }
+
   function parseLocalFileRef(rawValue) {
     const parsed = parseFileLocation(rawValue);
     if (!parsed) return null;
@@ -77,6 +98,8 @@ import * as CodoxearUrls from "./app_application.js";
     // "@src/a.js" while the link resolves "src/a.js". `./@foo/x.md` still
     // addresses a directory literally named `@foo`.
     const path = parsed.path.startsWith("@") ? parsed.path.slice(1) : parsed.path;
+    const fileUrlPath = localPathFromFileUrl(path);
+    if (fileUrlPath) return { path: fileUrlPath, line: parsed.line };
     if (path.includes("://") || path.startsWith("mailto:") || path.startsWith("//")) return null;
     const looksAbsolute = path.startsWith("/");
     const looksRelative = path.startsWith("./") || path.startsWith("../") || path.includes("/");
@@ -167,7 +190,7 @@ import * as CodoxearUrls from "./app_application.js";
     const line = normalizeLineNumber(lineNumber);
     if (!line) return "";
     const raw = String(rawRef ?? "").trim();
-    if (/#L\d+(?:-\d+)?$/i.test(raw)) return `#L${line}`;
+    if (/#L\d+(?:-L?\d+)?$/i.test(raw)) return `#L${line}`;
     if (/:\d+(?::\d+)?$/.test(raw)) return `:${line}`;
     return `#L${line}`;
   }
@@ -181,7 +204,9 @@ import * as CodoxearUrls from "./app_application.js";
     return `${text}${fileLocationDisplaySuffix(rawRef, localRef.line)}`;
   }
 
-  const FILE_REF_TEXT_RE = /(^|[\s([{"'@])((?:\/[A-Za-z0-9._~@%+=:,/-]+|(?:\.{1,2}\/)?[A-Za-z0-9._~@-]+(?:\/[A-Za-z0-9._~@-]+)+|[A-Za-z0-9._~@-]+\.[A-Za-z0-9._-]+)(?:#L\d+(?:-\d+)?)?(?::\d+(?::\d+)?)?)(?=$|[\s)\]}:;"',!?])/g;
+  // A prose `file:///abs/path` token is the same reference as the bare path;
+  // marked does not autolink an arbitrary scheme, so the text pass owns it.
+  const FILE_REF_TEXT_RE = /(^|[\s([{"'@])((?:[Ff]ile:\/{2,3}[A-Za-z0-9._~@%+=:,/-]+|\/[A-Za-z0-9._~@%+=:,/-]+|(?:\.{1,2}\/)?[A-Za-z0-9._~@-]+(?:\/[A-Za-z0-9._~@-]+)+|[A-Za-z0-9._~@-]+\.[A-Za-z0-9._-]+)(?:#L\d+(?:-L?\d+)?)?(?::\d+(?::\d+)?)?)(?=$|[\s)\]}:;"',!?])/g;
 
   function createFileRefSpan(doc, ref, label) {
     const span = doc.createElement("span");

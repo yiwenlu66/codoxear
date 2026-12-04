@@ -30,6 +30,7 @@ def eval_file_helpers_real_order() -> dict:
           listed: helpers.listFromFilesField(["/repo/trail.md ", "/repo/new\\n.md", "", "/repo/trail.md ", 7, null]),
           listedNonArray: helpers.listFromFilesField("/repo/a"),
           hashSuffix: helpers.stripPathLocationSuffix("/repo/file.py#L12-20"),
+          hashRangeSuffix: helpers.stripPathLocationSuffix("/repo/file.py#L12-L20"),
           colonSuffix: helpers.stripPathLocationSuffix("/repo/file.py:12:3"),
           noSuffixPreservesRaw: helpers.stripPathLocationSuffix("/repo/trail.md "),
           noSuffixPreservesNewline: helpers.stripPathLocationSuffix("/repo/new\\n.md"),
@@ -166,6 +167,7 @@ class TestFrontendFileHelpersSource(unittest.TestCase):
         self.assertEqual(result["listed"], ["/repo/trail.md ", "/repo/new\n.md"])
         self.assertEqual(result["listedNonArray"], [])
         self.assertEqual(result["hashSuffix"], "/repo/file.py")
+        self.assertEqual(result["hashRangeSuffix"], "/repo/file.py")
         self.assertEqual(result["colonSuffix"], "/repo/file.py:12")
         self.assertEqual(result["noSuffixPreservesRaw"], "/repo/trail.md ")
         self.assertEqual(result["noSuffixPreservesNewline"], "/repo/new\n.md")

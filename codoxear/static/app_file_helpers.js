@@ -45,7 +45,7 @@ function listFromFilesField(val) {
   function stripPathLocationSuffix(rawPath) {
     const raw = String(rawPath ?? "");
     const trimmed = raw.trim();
-    let m = trimmed.match(/^(.*)#L(\d+)(?:-\d+)?$/);
+    let m = trimmed.match(/^(.*)#L(\d+)(?:-L?\d+)?$/i);
     if (m) return m[1];
     m = trimmed.match(/^(.*):(\d+)(?::\d+)?$/);
     if (m && !/^[A-Za-z]:$/.test(m[1])) return m[1];
