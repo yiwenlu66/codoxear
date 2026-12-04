@@ -4,11 +4,13 @@ import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .agent_backend import get_agent_backend
 from .agent_backend import normalize_agent_backend
 from .cc_log import CC_SUPPORTED_REASONING_EFFORTS
+from .pi_registry import PiRegistryModel
+from .pi_registry import pi_model_registry
 
 SUPPORTED_REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
 SUPPORTED_PI_REASONING_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -461,14 +463,66 @@ def read_codex_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
     return defaults
 
 
-def read_pi_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
+def _pi_registry_catalog(
+    registry_models: Sequence[PiRegistryModel],
+) -> tuple[list[str], list[str], dict[str, list[str]], dict[str, list[str]]]:
+    """Project registry rows (providers sorted, ids in registry order) into the
+    launch catalog: provider choices, flat model choices, per-provider model
+    ids, and efforts keyed like ``read_pi_reasoning_efforts_by_model``."""
+    provider_choices: list[str] = []
+    model_choices: list[str] = []
+    provider_models: dict[str, list[str]] = {}
+    reasoning_efforts_by_model: dict[str, list[str]] = {}
+    efforts_by_id: dict[str, list[list[str]]] = {}
+    for row in registry_models:
+        if row.provider not in provider_models:
+            provider_choices.append(row.provider)
+            provider_models[row.provider] = []
+        if row.id in provider_models[row.provider]:
+            continue
+        # Each provider keeps its full list: a virtual provider routes the same
+        # model ids its physical providers serve.
+        provider_models[row.provider].append(row.id)
+        if row.id not in model_choices:
+            model_choices.append(row.id)
+        efforts = list(row.thinking_levels)
+        reasoning_efforts_by_model[f"{row.provider}/{row.id}"] = efforts
+        efforts_by_id.setdefault(row.id, []).append(efforts)
+    # A bare id key is a provider-less fallback, so it is only true when one
+    # provider serves that id: a virtual provider shares ids with the physical
+    # providers it routes to, and its levels would otherwise speak for theirs.
+    for model_id, variants in efforts_by_id.items():
+        if len(variants) == 1:
+            reasoning_efforts_by_model[model_id] = list(variants[0])
+    return provider_choices, model_choices, provider_models, reasoning_efforts_by_model
+
+
+def _read_pi_registry_models(paths: LaunchConfigPaths) -> tuple[PiRegistryModel, ...]:
+    try:
+        return tuple(pi_model_registry(models_path=paths.pi_models_path, settings_path=paths.pi_settings_path))
+    except Exception:
+        return ()
+
+
+def read_pi_launch_defaults(
+    paths: LaunchConfigPaths,
+    *,
+    registry_models: Sequence[PiRegistryModel] | None = None,
+) -> dict[str, Any]:
+    """Pi launch defaults: settings.json defaults plus the model catalog.
+
+    The catalog authority is Pi's runtime registry (``registry_models``, probed
+    when not supplied), because only it contains extension-registered providers
+    and virtual models. When the registry reports nothing (Pi missing, probe
+    failed), the catalog degrades to the static models.json + auth.json
+    projection, which cannot see those providers.
+    """
     configured_provider: str | None = None
     configured_model: str | None = None
     configured_effort: str | None = "high"
     provider_choices: list[str] = []
     model_choices: list[str] = []
     provider_models: dict[str, list[str]] = {}
-    reasoning_efforts_by_model = read_pi_reasoning_efforts_by_model(paths)
 
     if paths.pi_settings_path.exists():
         data = json.loads(paths.pi_settings_path.read_text(encoding="utf-8"))
@@ -477,7 +531,13 @@ def read_pi_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
         configured_provider = clean_optional_text(data.get("defaultProvider"))
         configured_model = clean_optional_text(data.get("defaultModel"))
 
-    if paths.pi_models_path.exists():
+    registry_rows = _read_pi_registry_models(paths) if registry_models is None else registry_models
+    if registry_rows:
+        provider_choices, model_choices, provider_models, reasoning_efforts_by_model = _pi_registry_catalog(registry_rows)
+    else:
+        reasoning_efforts_by_model = read_pi_reasoning_efforts_by_model(paths)
+
+    if not registry_rows and paths.pi_models_path.exists():
         data = json.loads(paths.pi_models_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError(f"invalid Pi models config in {paths.pi_models_path}")
@@ -505,7 +565,7 @@ def read_pi_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
                     model_choices.append(model_id)
                     provider_models[name].append(model_id)
 
-    if paths.pi_auth_path.exists():
+    if not registry_rows and paths.pi_auth_path.exists():
         data = json.loads(paths.pi_auth_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError(f"invalid Pi auth config in {paths.pi_auth_path}")

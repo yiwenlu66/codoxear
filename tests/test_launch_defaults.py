@@ -303,7 +303,7 @@ base_url = "https://example.com/v1"
                 encoding="utf-8",
             )
 
-            defaults = read_pi_launch_defaults(paths)
+            defaults = read_pi_launch_defaults(paths, registry_models=())
 
         self.assertEqual(defaults["provider_choice"], "macaron")
         self.assertEqual(defaults["model"], "gpt-5.4")
@@ -323,7 +323,7 @@ base_url = "https://example.com/v1"
                 encoding="utf-8",
             )
 
-            defaults = read_pi_launch_defaults(paths)
+            defaults = read_pi_launch_defaults(paths, registry_models=())
 
         self.assertEqual(defaults["reasoning_effort"], "off")
         self.assertEqual(defaults["reasoning_efforts"], ["off"])
@@ -432,7 +432,7 @@ base_url = "https://example.com/v1"
                 encoding="utf-8",
             )
 
-            defaults = read_pi_launch_defaults(paths)
+            defaults = read_pi_launch_defaults(paths, registry_models=())
 
         self.assertEqual(defaults["provider_choices"], ["macaron", "openai-codex"])
 

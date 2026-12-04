@@ -86,6 +86,23 @@ def _isolated_send_journal(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "SEND_JOURNAL_DIR", tmp_path / "send_journal")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_pi_registry_probe(monkeypatch):
+    """No test may start the developer's real Pi.
+
+    `codoxear.pi_registry` answers model-catalog questions by running `pi` with
+    the user's extensions loaded. Under test its subprocess seam reports "no
+    answer", so every caller that does not install its own fake probe sees the
+    static models.json projection, and the module cache never carries a
+    snapshot from one test into the next.
+    """
+    from codoxear import pi_registry
+    monkeypatch.setattr(pi_registry, "_run_probe", lambda argv, **_kwargs: None)
+    monkeypatch.setattr(pi_registry, "_CACHE", None)
+    monkeypatch.setattr(pi_registry, "_PROBE_THREAD", None)
+    monkeypatch.setattr(pi_registry, "_PROBE_DONE", None)
+
+
 # The source-text-test recovery uses neutral assertion names in files that load
 # source code for executable Node VM or import-based behavior checks.  Keeping
 # the aliases here preserves unittest's assertion diagnostics without allowing

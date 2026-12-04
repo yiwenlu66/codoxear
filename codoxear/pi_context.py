@@ -2,17 +2,13 @@ from __future__ import annotations
 
 import functools
 import json
-import os
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from .agent_backend import get_agent_backend
+from .pi_registry import pi_context_windows
 
 PI_DEFAULT_RESERVED_TOKENS = 16384
-PI_MODEL_QUERY_TIMEOUT_SECONDS = 10.0
-PI_MODEL_QUERY_ID = "codoxear-models"
 
 
 def _context_percent_remaining(*, used_input_context_tokens: int, max_input_tokens: int) -> int:
@@ -102,76 +98,11 @@ def _context_windows_from_models_file(path: Path) -> dict[tuple[str, str], int]:
         return {}
 
 
-def _file_mtime_ns(path: Path) -> int:
-    try:
-        return int(path.stat().st_mtime_ns)
-    except FileNotFoundError:
-        return -1
-    except Exception:
-        return -1
-
-
-@functools.lru_cache(maxsize=8)
-def _pi_rpc_context_windows(pi_executable: str, pi_mtime_ns: int, models_path_str: str, models_mtime_ns: int) -> dict[tuple[str, str], int]:
-    request = json.dumps({"id": PI_MODEL_QUERY_ID, "type": "get_available_models"}) + "\n"
-    env = dict(os.environ)
-    env["PI_OFFLINE"] = "1"
-    env.setdefault("PI_HOME", str(get_agent_backend("pi").home()))
-    cmd = [
-        pi_executable,
-        "--mode",
-        "rpc",
-        "--no-session",
-        "--no-tools",
-        "--no-extensions",
-        "--no-skills",
-        "--no-prompt-templates",
-        "--no-themes",
-        "--no-context-files",
-        "--offline",
-    ]
-    try:
-        proc = subprocess.run(
-            cmd,
-            input=request,
-            text=True,
-            capture_output=True,
-            timeout=PI_MODEL_QUERY_TIMEOUT_SECONDS,
-            env=env,
-            check=False,
-        )
-    except Exception:
-        return {}
-    if proc.returncode != 0:
-        return {}
-    for line in proc.stdout.splitlines():
-        try:
-            obj = json.loads(line)
-        except Exception:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        if obj.get("id") != PI_MODEL_QUERY_ID or obj.get("command") != "get_available_models" or obj.get("success") is not True:
-            continue
-        data = obj.get("data")
-        if not isinstance(data, dict):
-            return {}
-        return _context_windows_from_model_rows(data.get("models"))
-    return {}
-
-
 def _query_pi_context_windows(models_path: Path) -> dict[tuple[str, str], int]:
-    configured_pi = get_agent_backend("pi").cli_bin()
-    pi_executable = shutil.which(configured_pi)
-    if not pi_executable:
-        return {}
-    pi_path = Path(pi_executable)
-    return _pi_rpc_context_windows(
-        str(pi_path),
-        _file_mtime_ns(pi_path),
-        str(models_path),
-        _file_mtime_ns(models_path),
-    )
+    # Pi's runtime registry (builtin catalogs, extension providers, virtual
+    # models) answers for every model the models.json index does not declare.
+    # The registry read never raises; a failed probe is an empty index.
+    return pi_context_windows(models_path=models_path, settings_path=_default_pi_settings_path())
 
 
 @functools.lru_cache(maxsize=8)

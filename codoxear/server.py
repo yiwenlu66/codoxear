@@ -884,7 +884,7 @@ def _read_cc_launch_defaults() -> dict[str, Any]:
 def _read_new_session_defaults() -> dict[str, Any]:
     global _LAUNCH_DEFAULTS_CACHE
 
-    def _set_cache(value: tuple[tuple[tuple[str, bool, int | None, int | None], ...], dict[str, Any]] | None) -> None:
+    def _set_cache(value: tuple[tuple[tuple[Any, ...], ...], dict[str, Any]] | None) -> None:
         global _LAUNCH_DEFAULTS_CACHE
         _LAUNCH_DEFAULTS_CACHE = value
 
