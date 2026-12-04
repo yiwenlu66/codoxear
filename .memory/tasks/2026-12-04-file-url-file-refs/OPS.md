@@ -92,3 +92,10 @@
 ## 2026-12-04T21:10Z — browser run 4 with the committed script: PASS
 - Same result as run 3 with sanitized artifact names; `/tmp/codoxear-file-url-link-results.j5_v8tt5`.
 - Committed the verifier, the README/AGENTS wording, and this evidence trail.
+
+## 2026-12-04T21:25Z — user feedback submitted
+- User: "rate yourself 5/5: good work."
+- `submit.py self --rating 5 --request-id 2aa1c033-c628-4529-ab67-7f3269488404`
+  → accepted (model `deepseek-flash`, thinking `high`, role main, identity `pi-env`);
+  reward 2.0 CNY for week 2026-11-30.
+- Comment recorded the user's words only (no invented reason).
