@@ -84,7 +84,11 @@ import * as CodoxearUrls from "./app_application.js";
   function localPathFromFileUrl(rawPath) {
     const match = String(rawPath ?? "").match(FILE_URL_RE);
     if (!match) return "";
-    let path = match[1];
+    // A URL's query/fragment is not part of the file name; cut it in the raw
+    // (still percent-encoded) form so an encoded `%23`/`%3F` inside a real file
+    // name survives decoding. A `#Lnn` anchor was already stripped by
+    // parseFileLocation.
+    let path = match[1].split("#")[0].split("?")[0];
     try {
       path = decodeURIComponent(path);
     } catch {}
