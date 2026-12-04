@@ -6,9 +6,9 @@ Contract under test:
   * an explicit caller mode still wins (line-targeted transcript references
     keep source view because only source can show a line);
   * a non-document kind still opens as source;
-  * an html document previews only through a sandboxed frame fed by the
-    server-provided document URL, and falls back to source (with an explicit
-    status) when the server could not produce one.
+  * an html document previews through a frame fed by the server-provided
+    document URL, its scripts allowed, and falls back to source (with an
+    explicit status) when the server could not produce one.
 
 Everything here executes the real modules in a VM; no source-string assertions.
 """
@@ -216,14 +216,16 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(result["withUrl"]["renderPreview"], True)
         self.assertEqual(result["withUrl"]["previewKind"], "html")
         self.assertEqual(result["withUrl"]["previewUrl"], "/api/sessions/s1/file/raw/docs/report.html")
-        # The sandboxed frame never runs scripts, so the status says so instead
-        # of letting an inert JavaScript-dependent page read as a broken preview.
-        self.assertIn("preview (scripts blocked)", result["withUrl"]["status"])
+        # The html frame runs the document's own scripts, so its status carries
+        # no inert-preview qualifier and matches the markdown preview's.
+        self.assertIn("- preview -", result["withUrl"]["status"])
+        self.assertNotIn("scripts", result["withUrl"]["status"])
         self.assertEqual(result["markdown"]["renderPreview"], True)
         self.assertEqual(result["markdown"]["previewKind"], "markdown")
         self.assertEqual(result["markdown"]["previewUrl"], "")
         self.assertIn("preview", result["markdown"]["status"])
-        self.assertNotIn("scripts blocked", result["markdown"]["status"])
+        self.assertEqual(result["markdown"]["status"], "docs/notes.md - preview - 3 B")
+        self.assertEqual(result["withUrl"]["status"], "docs/report.html - preview - 10 B")
         self.assertEqual(result["sourceView"]["renderPreview"], False)
         self.assertEqual(result["plainText"]["renderPreview"], False)
         # No server document URL: source view, and the mode is corrected so the
@@ -296,8 +298,7 @@ const loadRuntime = viewer.createFileLoadResultRuntime({
         self.assertEqual(result["htmlTag"], "iframe")
         self.assertEqual(result["htmlAttrs"]["class"], "fileHtmlPreview")
         self.assertEqual(result["htmlAttrs"]["src"], "app:/api/sessions/s1/file/raw/docs/report.html")
-        self.assertEqual(result["htmlAttrs"]["sandbox"], "allow-same-origin")
-        self.assertNotIn("allow-scripts", result["htmlAttrs"]["sandbox"])
+        self.assertEqual(result["htmlAttrs"]["sandbox"], "allow-same-origin allow-scripts")
         self.assertEqual(result["htmlClearedHost"], "")
         self.assertEqual(result["mdTag"], "div")
         self.assertEqual(result["mdHtml"], "<p>md</p>")

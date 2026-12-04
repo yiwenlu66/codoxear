@@ -77,7 +77,8 @@ function listFromFilesField(val) {
   }
 
   // Previewable documents render a non-source surface: markdown through the
-  // markdown renderer, html in a sandboxed frame.
+  // markdown renderer, html in a same-origin frame that runs the document's own
+  // scripts.
   function isPreviewableFileKind(kind) {
     return kind === "markdown" || kind === "html";
   }

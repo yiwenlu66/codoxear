@@ -324,17 +324,19 @@ function requireFunction(value, name) {
     // HTML documents render from a real same-origin file URL rather than an
     // srcdoc string, so the browser resolves the document's own relative
     // subresources (img/src, stylesheet href, CSS url()) against its actual
-    // directory. The frame is sandboxed WITHOUT allow-scripts: the route serves
-    // documents from the session cwd on this authenticated single-user origin,
-    // so script execution would hand a repo file the app's own API. The route
-    // additionally sends `Content-Security-Policy: sandbox allow-same-origin`
-    // so the same guarantee holds for a direct navigation to that URL.
+    // directory. The frame allows scripts (per explicit user decision): a
+    // session-cwd document executes on this authenticated origin with the app's
+    // own API authority, which is the price of previewing JS-driven pages. The
+    // remaining sandbox flags still deny popups, forms, and top navigation, and
+    // the route sends the matching `Content-Security-Policy: sandbox
+    // allow-same-origin allow-scripts` so a direct navigation to that URL
+    // behaves the same.
     function renderHtmlDocument(rel, previewUrl) {
       host.innerHTML = "";
       const frame = el("iframe", {
         class: "fileHtmlPreview",
         src: String(previewUrl || ""),
-        sandbox: "allow-same-origin",
+        sandbox: "allow-same-origin allow-scripts",
         referrerpolicy: "no-referrer",
         title: `Preview of ${String(rel || "document")}`,
       });

@@ -394,7 +394,7 @@ def test_session_file_raw_route_decodes_paths_streams_sandboxed_documents_and_pr
         assert handler.status == 200
         assert dict(handler.sent_headers)["Content-Type"] == "text/html; charset=utf-8"
         assert dict(handler.sent_headers)["X-Content-Type-Options"] == "nosniff"
-        assert dict(handler.sent_headers)["Content-Security-Policy"] == "sandbox allow-same-origin"
+        assert dict(handler.sent_headers)["Content-Security-Policy"] == "sandbox allow-same-origin allow-scripts"
         assert handler.wfile.getvalue() == b"<h1>preview</h1>"
 
         sibling_url = urllib.parse.urljoin(document_url, "img/x.png")
@@ -429,7 +429,7 @@ def test_session_file_raw_route_decodes_paths_streams_sandboxed_documents_and_pr
         ) is True
         assert absolute_handler.status == 200
         assert dict(absolute_handler.sent_headers)["Content-Type"] == "application/xhtml+xml; charset=utf-8"
-        assert dict(absolute_handler.sent_headers)["Content-Security-Policy"] == "sandbox allow-same-origin"
+        assert dict(absolute_handler.sent_headers)["Content-Security-Policy"] == "sandbox allow-same-origin allow-scripts"
 
 
 def test_session_file_raw_route_maps_auth_session_and_resolution_errors() -> None:
@@ -492,13 +492,14 @@ def test_session_raw_file_path_codec_round_trips_utf8_and_surrogate_bytes() -> N
         assert decode_session_raw_file_path(tuple(encoded.split("/"))) == rel
 
 
-def test_session_file_raw_route_sandboxes_exactly_the_executable_document_types() -> None:
-    # The sandbox header is what keeps a session-cwd document from scripting on
-    # the authenticated origin, so it must follow the MIME table rather than a
-    # hand-checked list: every type a browser can execute as a document gets
-    # the CSP, and every other type does not. The executable set is spelled out
-    # here independently of the implementation, so adding a script-capable type
-    # to RAW_FILE_CONTENT_TYPES without sandboxing it fails this test.
+def test_session_file_raw_route_csp_follows_exactly_the_executable_document_types() -> None:
+    # The CSP header is what keeps a directly navigated session-cwd document
+    # inside the sandbox (scripts allowed, popups/forms/top-navigation denied),
+    # so it must follow the MIME table rather than a hand-checked list: every
+    # type a browser can execute as a document gets the CSP, and every other
+    # type does not. The executable set is spelled out here independently of the
+    # implementation, so adding a script-capable type to RAW_FILE_CONTENT_TYPES
+    # without the header fails this test.
     executable_document_types = {
         "text/html",
         "application/xhtml+xml",
@@ -540,7 +541,7 @@ def test_session_file_raw_route_sandboxes_exactly_the_executable_document_types(
             script_capable = content_type.split(";", 1)[0].strip() in executable_document_types
             assert ("Content-Security-Policy" in headers) is script_capable, (name, content_type, headers)
             if script_capable:
-                assert headers["Content-Security-Policy"] == "sandbox allow-same-origin", name
+                assert headers["Content-Security-Policy"] == "sandbox allow-same-origin allow-scripts", name
 
 
 def test_handle_absolute_file_preview_route_streams_previewable_blob() -> None:

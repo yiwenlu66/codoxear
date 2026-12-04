@@ -337,10 +337,12 @@ def _handle_session_file_raw(
     content_type = raw_file_content_type(path_obj)
     extra_headers = {"X-Content-Type-Options": "nosniff"}
     if content_type.split(";", 1)[0] in {"text/html", "application/xhtml+xml", "image/svg+xml"}:
-        # Session-cwd documents share the authenticated origin; sandboxing direct
-        # navigation prevents their scripts while allow-same-origin keeps relative
-        # subresource requests eligible for the SameSite=Strict auth cookie.
-        extra_headers["Content-Security-Policy"] = "sandbox allow-same-origin"
+        # Session-cwd documents share the authenticated origin. Scripts are
+        # allowed (per explicit user decision) so a JS-driven page previews as
+        # itself; allow-same-origin additionally keeps relative subresource
+        # requests eligible for the SameSite=Strict auth cookie. The other
+        # sandbox denials (popups, forms, top navigation) still apply.
+        extra_headers["Content-Security-Policy"] = "sandbox allow-same-origin allow-scripts"
     deps.send_inline_file_response(handler, path_obj, content_type, extra_headers=extra_headers)
 
 
