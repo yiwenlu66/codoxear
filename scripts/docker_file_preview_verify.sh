@@ -291,7 +291,7 @@ browser_step 23-markdown-preview-return eval '(() => { const v=(n)=>!!n&&getComp
 browser_step 24-close-notes click '#fileCloseBtn' || fail "cannot close markdown viewer"
 browser_step 25-click-report click 'a.inlineFileLink[data-file-path$="/report.html"]' || fail "report.html transcript link missing"
 browser_step 26-report-wait wait 2000 || fail "HTML preview did not settle"
-browser_step 27-html-preview eval '(() => { const v=(n)=>!!n&&getComputedStyle(n).display!=="none"&&n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0; const viewer=document.querySelector("#fileViewer"); const f=document.querySelector("iframe.fileHtmlPreview"); const d=f?.contentDocument; const img=d?.querySelector("#fixture-image"); const status=document.querySelector("#fileStatus"); return {viewerOpen:v(viewer), frameExists:!!f, frameVisible:v(f), src:f?.src||null, documentUrl:d?.URL||null, bodyText:d?.body?.innerText||null, sandbox:f?.getAttribute("sandbox")||null, hasAllowScripts:(f?.getAttribute("sandbox")||"").split(/\\s+/).includes("allow-scripts"), scriptRan:d?.getElementById("script-marker")?.getAttribute("data-ran")||null, statusLine:status?.textContent||null, heading:d?.querySelector("#title")?.textContent||null, imageNaturalWidth:img?.naturalWidth ?? null, backgroundColor:d?.body ? getComputedStyle(d.body).backgroundColor : null}; })()' --json || fail "cannot inspect HTML frame"
+browser_step 27-html-preview eval '(() => { const v=(n)=>!!n&&getComputedStyle(n).display!=="none"&&n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0; const viewer=document.querySelector("#fileViewer"); const f=document.querySelector("iframe.fileHtmlPreview"); const d=f?.contentDocument; const img=d?.querySelector("#fixture-image"); const status=document.querySelector("#fileStatus"); return {viewerOpen:v(viewer), frameExists:!!f, frameVisible:v(f), src:f?.src||null, documentUrl:d?.URL||null, bodyText:d?.body?.innerText||null, sandbox:f?.getAttribute("sandbox")||null, hasAllowScripts:(f?.getAttribute("sandbox")||"").indexOf("allow-scripts")!==-1, scriptRan:d?.getElementById("script-marker")?.getAttribute("data-ran")||null, statusLine:status?.textContent||null, heading:d?.querySelector("#title")?.textContent||null, imageNaturalWidth:img?.naturalWidth ?? null, backgroundColor:d?.body ? getComputedStyle(d.body).backgroundColor : null}; })()' --json || fail "cannot inspect HTML frame"
 # Fetching the same frame URL inside Chromium records the response headers
 # without probing the host/server API outside the real browser flow.
 browser_step 27a-errors-after-html errors --json || fail "cannot collect HTML checkpoint errors"
@@ -373,8 +373,14 @@ diff = browser_result("40-changed-diff")
 line = browser_result("45-line-reference")
 errors = browser_payload("46-errors").get("data", {}).get("errors", [])
 console = browser_payload("47-console").get("data", {}).get("messages", [])
-fatal_console = [x for x in console if isinstance(x, dict) and re.search(r"\\b(?:ReferenceError|TypeError|SyntaxError)\\b|\\bCodoxear\\b.*\\bfailed to load\\b", str(x.get("text") or ""), re.I)]
+fatal_console = [x for x in console if isinstance(x, dict) and re.search(r"\b(?:ReferenceError|TypeError|SyntaxError)\b|\bCodoxear\b.*\bfailed to load\b", str(x.get("text") or ""), re.I)]
 
+# F is a strict "no page errors" check and already fails on the release before
+# any of this: two 'Canceled' entries (the app's own AbortController cancelling a
+# request that is still in flight while the viewer switches) plus Monaco's
+# "TextModel got disposed before DiffEditorWidget model got reset" from closing a
+# diff editor. Measured identical on both bundles, so F stays strict here rather
+# than being widened to hide a real regression.
 checks = {
   "A_transcript_markdown_preview": bool(isinstance(links, list) and any(str(x.get("path") or "").endswith("/notes.md") for x in links if isinstance(x, dict)) and md.get("viewerOpen") is True and md.get("previewVisible") is True and md.get("heading") is True and md.get("monacoVisible") is False and md.get("previewActive") is True),
   "B_toggle_source_and_back": source.get("previewNodePresent") is False and source.get("monacoVisible") is True and source.get("previewActive") is False and returned.get("previewVisible") is True and returned.get("heading") is True and returned.get("previewActive") is True,
