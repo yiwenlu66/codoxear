@@ -354,6 +354,30 @@ load time. Command registration and runtime queries are deferred until
 `session_start`/`session_switch`; a failed registration retries from a
 later lifecycle event.
 
+Pi's model list is a **runtime** fact, not a config fact: builtin provider
+catalogs, `models.json`, extension `registerProvider` and extension
+`registerVirtualModel` compose into `modelRuntime.getAvailableSnapshot()`.
+`codoxear/pi_registry.py` is the single authority for it — a `pi --mode rpc`
+`get_available_models` probe with extensions loaded, answered **off-thread** and
+cached against a filesystem fingerprint (executable + resolved target,
+models/settings/auth, `provider-fallback.json`, `self-update.json`, the
+extensions tree, installed packages). The probe is a full headless Pi startup:
+it executes every extension factory (measured: a self-update git fetch/rebase,
+intercom presence, tmux socket, `npm root`, Pi's locks), so a successful
+snapshot is reused until the fingerprint changes — never on a timer — a cold
+caller waits at most `PI_REGISTRY_COLD_WAIT_SECONDS`, per-row context-window
+lookups never wait, and only a failed probe is retried (bounded window).
+`read_pi_launch_defaults` (both model pickers), `reasoning_efforts_by_model`
+(Pi's `getSupportedThinkingLevels` rule; bare ids only when one provider serves
+the id) and `pi_model_context_window` all read that snapshot and degrade to the
+static `models.json` + `auth.json` projection when it is unavailable. The
+launch-defaults cache signature carries the snapshot generation and a degraded
+retry bucket, so a projection built during a pending or failed probe can never
+be pinned. Agent dir = `PI_CODING_AGENT_DIR` (Pi's knob; `PI_HOME` is
+codoxear's), and the probe runs with an isolated `CODOXEAR_EXTERNAL_DIR` and
+without the broker's bridge identity, so it can never publish a phantom
+external session or be adopted as a broker's Pi.
+
 Pi first-send acceptance is independent of rollout persistence. The bridge's
 `message_start(user)` writes `<active-session-marker>.receipt` after preflight
 and before persistence; broker/sessiond read it before quiet-window settlement,
