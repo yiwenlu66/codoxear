@@ -150,6 +150,14 @@ build_context="$root/build-context"
 mkdir -p "$build_context/docker"
 git -C "$repo_root" archive --format=tar "$target_commit" | tar -x -C "$build_context"
 install -m 644 "$repo_root/docker/verify.Dockerfile" "$build_context/docker/verify.Dockerfile"
+# The browser loads dist/app.bundle.js, and the tracked copy is a build artifact
+# of an earlier release. Rebuild it from this commit's ESM sources inside the
+# archive context (same invocation as scripts/deploy.sh), or a frontend change
+# under test is never executed: measured once, a sandbox/status change landed in
+# source while the frame still rendered the previous build's attributes.
+npx --yes esbuild "$build_context/codoxear/static/app.js" --bundle --minify \
+  --outfile="$build_context/codoxear/static/dist/app.bundle.js" --format=esm \
+  > "$artifacts/esbuild.log" 2>&1 || fail "esbuild bundle rebuild failed; see $artifacts/esbuild.log"
 "${docker[@]}" build --file "$build_context/docker/verify.Dockerfile" --tag "$image" "$build_context" \
   > "$artifacts/docker-build.log" 2>&1 || fail "Docker image build failed; see $artifacts/docker-build.log"
 
