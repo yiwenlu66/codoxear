@@ -109,8 +109,11 @@ process.stdout.write(JSON.stringify({
   event: { registered: registered.length, type: listeners[0][1], sameHandler: bound === handler, capture: listeners[0][3].capture },
 }));
 """.replace("__SOURCES__", json.dumps(sources)).replace("__TOPBAR_KEYS__", json.dumps(topbar_keys)).replace("__FILE_OPS_KEYS__", json.dumps(file_ops_keys)).replace("__FILE_VIEWER_OPERATIONS_KEYS__", json.dumps(file_viewer_operations_keys)).replace("__FILE_PICKER_OPS_KEYS__", json.dumps(file_picker_ops_keys)).replace("__FILE_EDITOR_OPS_KEYS__", json.dumps(file_editor_ops_keys)).replace("__FILE_PICKER_DELEGATE_KEYS__", json.dumps(file_picker_delegate_keys)).replace("__FILE_PICKER_INTERACTION_KEYS__", json.dumps(file_picker_interaction_keys)).replace("__SESSION_SNAPSHOT_KEYS__", json.dumps(session_snapshot_keys))
+    # The program carries whole module sources, which outgrows argv's per-string
+    # limit (E2BIG) as the composition grows; stdin has no such ceiling.
     completed = subprocess.run(
-        ["node", "-e", program],
+        ["node"],
+        input=program,
         check=True,
         capture_output=True,
         text=True,

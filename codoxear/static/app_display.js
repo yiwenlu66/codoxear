@@ -280,6 +280,14 @@
     // is what stays recognizable at 18px, and the slash alone carries "off".
     if (name === "offline")
       return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 13a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M12 20h.01"/><path d="m2 2 20 20"/></svg>`;
+    // Commentary: the commentary view's show/hide switch. An eye, because the
+    // control owns visibility and the transcripts it filters are prose.
+    if (name === "commentary")
+      return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
+    // Restate: the request comes back around. A returning arrow, not the
+    // draft-undo glyph (that one means "put my text back").
+    if (name === "restate")
+      return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9h10.5a4.5 4.5 0 1 1 0 9H9"/><path d="M8.5 5 4.5 9l4 4"/></svg>`;
     if (name === "info")
       return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5"/><circle cx="12" cy="7.6" r="0.9" fill="currentColor" stroke="none"/></svg>`;
     if (name === "settings")

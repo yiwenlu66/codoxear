@@ -1375,7 +1375,9 @@
         line-height: 1.1;
       }
       .chatHeader {
-        --chat-nav-rail-w: 120px;
+        /* commentary + search + prev/next, with the rail's own gaps: the time
+           chip is positioned against this width. */
+        --chat-nav-rail-w: calc(3 * var(--space-2) + 4 * var(--ctl-chrome));
         order: 0;
         flex: 0 0 auto;
         position: relative;
@@ -1483,6 +1485,58 @@
       mark.searchHit.searchHitCurrent {
         background: var(--ink);
         color: var(--paper);
+      }
+      /* Commentary view: hidden rows stay in the DOM (the window, search,
+         copy, and position restore all read them); only their box is dropped,
+         and one controller is the sole writer of that attribute. */
+      :root[data-commentary="hidden"] .msg-row[data-commentary-hidden="1"] { display: none; }
+      /* A collapsed commentary run. Dashed because it is chrome — the same
+         language as the restore row — never agent prose. */
+      .commentary-stub {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        align-self: flex-start;
+        max-width: min(760px, 92%);
+        min-width: 0;
+        margin: var(--space-3) 0;
+        padding: 0 var(--space-4);
+        height: var(--ctl-chrome);
+        box-sizing: border-box;
+        border: 1px dashed var(--border);
+        border-radius: var(--radius-control);
+        background: transparent;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: var(--font-sm);
+        line-height: 1.1;
+        cursor: pointer;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .commentary-stub:hover { background: var(--wash); }
+      .commentary-stub:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+      .commentary-stub .stubCaret { font-size: var(--font-2xs); opacity: 0.8; }
+      .commentary-stub .stubCount { color: var(--text); }
+      .commentary-stub .stubSep { opacity: 0.45; }
+      .commentary-stub .stubLatest {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: var(--font-ui);
+        opacity: 0.85;
+      }
+      .commentary-stub .stubLive {
+        width: 6px;
+        height: 6px;
+        flex: 0 0 auto;
+        border-radius: var(--radius-dot);
+        background: var(--state-pending);
+        animation: stubPulse 1.4s ease-in-out infinite;
+      }
+      @keyframes stubPulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.25; }
       }
       .msg-row {
         display: flex;

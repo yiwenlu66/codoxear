@@ -82,6 +82,10 @@ function requireFunction(value, name) {
     diagBtn.disabled = true;
     const prevUserBtn = el("button", { id: "prevUserBtn", class: "icon-btn", title: "Previous user message", "aria-label": "Previous user message", "data-hint": "p", type: "button", html: iconSvg("up") });
     const nextUserBtn = el("button", { id: "nextUserBtn", class: "icon-btn", title: "Next user message", "aria-label": "Next user message", "data-hint": "n", type: "button", html: iconSvg("down") });
+    // The commentary switch is a reading filter, so it lives in the reading
+    // cluster (search + message navigation), not in Settings.
+    const commentaryBtn = el("button", { id: "commentaryBtn", class: "icon-btn active", title: "Commentary: shown \u2014 assistant text mid-turn (Alt+C)", "aria-label": "Commentary: shown. Assistant text mid-turn.", "aria-pressed": "true", "data-hint": "v", type: "button", html: iconSvg("commentary") });
+    commentaryBtn.disabled = true;
     const chatSearchBtn = el("button", { id: "chatSearchBtn", class: "icon-btn", title: "Search conversation", "aria-label": "Search conversation", "data-hint": "/", type: "button", html: iconSvg("search") });
     const fileBtn = el("button", { id: "fileBtn", class: "icon-btn", title: "View file", "aria-label": "View file", "data-hint": "b", type: "button", html: iconSvg("file") });
     prevUserBtn.disabled = nextUserBtn.disabled = chatSearchBtn.disabled = fileBtn.disabled = true;
@@ -91,10 +95,15 @@ function requireFunction(value, name) {
     const titleRow = el("div", { class: "titleRow" }, [titleLabel, topMeta]);
     const titleWrap = el("div", { class: "titleWrap" }, [titleRow]);
     const chatMessageNavControls = el("div", { class: "chatMessageNavControls", role: "group", "aria-label": "User message navigation" }, [prevUserBtn, nextUserBtn]);
-    const chatNavRail = el("div", { class: "chatNavRail", id: "chatNavRail", "aria-label": "Loaded chat navigation" }, [chatSearchBtn, chatMessageNavControls]);
+    const chatNavRail = el("div", { class: "chatNavRail", id: "chatNavRail", "aria-label": "Loaded chat navigation" }, [commentaryBtn, chatSearchBtn, chatMessageNavControls]);
     const chatHeader = el("div", { class: "chatHeader", id: "chatHeader" }, [chatTimeChip, chatNavRail]);
     chatWrap.append(chatHeader, chat, chatEmptyState, jumpBtn, chatSearchBar);
-    const topActions = el("div", { class: "actions topActions" }, [fileBtn, diagBtn, unattendedBtn]);
+    // Restate acts on the conversation as a whole, so it sits with the other
+    // session-scoped actions rather than in the composer's control row (which
+    // is the scarcest space on a phone and holds "add to what I'm sending").
+    const restateBtn = el("button", { id: "restateBtn", class: "icon-btn", title: "Restate my last request \u2014 results, not activity (Alt+R)", "aria-label": "Restate my last request", "data-hint": "r", type: "button", html: iconSvg("restate") });
+    restateBtn.disabled = true;
+    const topActions = el("div", { class: "actions topActions" }, [restateBtn, fileBtn, diagBtn, unattendedBtn]);
     const topbar = el("div", { class: "topbar" }, [el("div", { class: "pill" }, [toggleSidebarBtn, titleWrap, networkStatus]), topActions]);
     const composer = el("div", { class: "composer" });
     const stagedFiles = el("div", { class: "stagedFiles", id: "stagedFiles" });
@@ -133,7 +142,7 @@ function requireFunction(value, name) {
     app.append(sidebar, main, backdrop);
     root.append(app);
 
-    const elements = Object.freeze({ root, app, backdrop, sidebar, sessionsWrap, sidebarEmptyHint, main, chatWrap, chatHeader, chatEmptyState, chat, chatInner, olderWrap, olderBtn, olderRetryBtn, olderError, olderErrorText, bottomSentinel, jumpBtn, chatTimeChip, chatSearchInput, chatSearchPrevBtn, chatSearchNextBtn, chatSearchCloseBtn, chatSearchStatus, chatSearchAllHintEl, chatSearchBar, chatNavRail, titleLabel, topMeta, topActions, toast, networkStatus, networkStatusText, toggleSidebarBtn, unattendedBtn, sidebarHeaderActions, voiceHost, diagBtn, prevUserBtn, nextUserBtn, chatSearchBtn, fileBtn, composer, form, textarea, msgPh, modelPicker, imgInput, attachBtn, expandBtn, clearBtn, draftUndoBtn, composerStrip, queueBtn, sendBtn, stagedTray });
+    const elements = Object.freeze({ root, app, backdrop, sidebar, sessionsWrap, sidebarEmptyHint, main, chatWrap, chatHeader, chatEmptyState, chat, chatInner, olderWrap, olderBtn, olderRetryBtn, olderError, olderErrorText, bottomSentinel, jumpBtn, chatTimeChip, chatSearchInput, chatSearchPrevBtn, chatSearchNextBtn, chatSearchCloseBtn, chatSearchStatus, chatSearchAllHintEl, chatSearchBar, chatNavRail, commentaryBtn, titleLabel, topMeta, topActions, toast, networkStatus, networkStatusText, toggleSidebarBtn, unattendedBtn, sidebarHeaderActions, voiceHost, diagBtn, prevUserBtn, nextUserBtn, chatSearchBtn, restateBtn, fileBtn, composer, form, textarea, msgPh, modelPicker, imgInput, attachBtn, expandBtn, clearBtn, draftUndoBtn, composerStrip, queueBtn, sendBtn, stagedTray });
     return Object.freeze({ elements, cleanup() { root.innerHTML = ""; } });
   }
 

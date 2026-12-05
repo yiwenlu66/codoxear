@@ -36,6 +36,13 @@ LIVE_POLL_READ_MAX_BYTES = 2 * 1024 * 1024
 SENT_HISTORY_DEFAULT_LIMIT = 20
 SENT_HISTORY_MAX_LIMIT = 100
 
+# Backwards read budget for the restate source (see handle_messages_last_user).
+# One page is capped by the tail read bound (8 MiB); a request is nearly always
+# in the first, so the budget only exists so a pathological turn cannot make
+# the endpoint walk the whole file.
+LAST_USER_PAGE_EVENTS = 40
+LAST_USER_MAX_PAGES = 4
+
 
 @dataclass(frozen=True)
 class MessageRouteDeps:
@@ -1012,6 +1019,98 @@ def handle_messages_neighbor(handler: Any, *, session_id: str, query: str, manag
     deps.json_response(handler, 200, {"neighbor": target, "same_log": bool(target["same_log"])})
 
 
+def _last_user_request_matches(event: dict[str, Any], skip_prefix: str) -> bool:
+    """Whether one projected event is a human request worth restating.
+
+    A restate is a request to re-answer, so the candidates are the rows a
+    person typed *as a question*. Harness-delivered user rows
+    (``agent_internal_delivery``) are not the user's words, a restate block is
+    the client's own composition (quoting it again would nest one quote inside
+    another), and a slash command is an instruction to the harness whose text
+    has no question in it.
+    """
+    if event.get("role") != "user":
+        return False
+    if event.get("agent_internal_delivery"):
+        return False
+    text = event.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return False
+    body = text.lstrip()
+    if skip_prefix and body.startswith(skip_prefix):
+        return False
+    if body.startswith("/"):
+        return False
+    return True
+
+
+def _read_last_user_request(log_paths: list[Path], *, skip_prefix: str) -> tuple[dict[str, Any] | None, int]:
+    """Scan backwards for the newest human request, bounded by a page budget.
+
+    ``_read_chat_page_reverse`` reads a positioned page from the live end of a
+    log under the tail read bound, so a restate costs a bounded number of bytes
+    rather than a forward rescan of the whole file. Rotation and resume leave
+    earlier files in the backend's tree; they are searched newest-first after
+    the bound one, still under the same budget.
+    """
+    pages_read = 0
+    for path in reversed(log_paths):
+        try:
+            if not path.exists():
+                continue
+        except OSError:
+            continue
+        before_byte: int | None = None
+        for _page in range(LAST_USER_MAX_PAGES):
+            events, next_before, has_older, _after_byte, _records = _rollout_log._read_chat_page_reverse(
+                path, limit=LAST_USER_PAGE_EVENTS, before_byte=before_byte
+            )
+            pages_read += 1
+            for event in reversed(events):
+                if _last_user_request_matches(event, skip_prefix):
+                    return event, pages_read
+            if not has_older or not events or next_before == before_byte:
+                break
+            before_byte = next_before
+    return None, pages_read
+
+
+def handle_messages_last_user(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:
+    """The newest human request in a session, for the restate action.
+
+    The answer is the log's, not whatever a browser happens to have rendered:
+    a detached history window, a fresh page load, or a pruned row must not
+    change what gets quoted. ``skip_prefix`` is supplied by the client so a
+    second restate quotes the original request instead of its own block.
+    """
+    if not deps.require_auth(handler):
+        handler._unauthorized()
+        return
+    manager.refresh_session_meta(session_id)
+    session = manager.get_session(session_id)
+    if session is None:
+        deps.json_response(handler, 404, {"error": "unknown session"})
+        return
+    qs = urllib.parse.parse_qs(query)
+    skip_prefix = (qs.get("skip_prefix") or [""])[0] or ""
+    identity = _message_transcript_identity(session)
+    log_path = session.log_path
+    if log_path is None or not log_path.exists():
+        deps.json_response(handler, 200, {**identity, "message": None, "scanned_pages": 0})
+        return
+    log_paths = _session_log_paths_for_search(log_path, agent_backend=session.agent_backend, session_id=session.thread_id)
+    event, scanned_pages = _read_last_user_request(log_paths, skip_prefix=skip_prefix)
+    message = None
+    if event is not None:
+        message = {
+            "text": event.get("text"),
+            "message_id": event.get("message_id"),
+            "ts": event.get("ts"),
+            "message_class": event.get("message_class"),
+        }
+    deps.json_response(handler, 200, {**identity, "message": message, "scanned_pages": scanned_pages})
+
+
 def handle_messages_window(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:
     if not deps.require_auth(handler):
         handler._unauthorized()
@@ -1353,6 +1452,7 @@ MESSAGE_GET_ROUTES = (
     ("export", handle_messages_export),
     ("search", handle_messages_search),
     ("neighbor", handle_messages_neighbor),
+    ("last-user", handle_messages_last_user),
     ("window", handle_messages_window),
     ("tail", handle_messages_tail),
     ("history", handle_messages_history),

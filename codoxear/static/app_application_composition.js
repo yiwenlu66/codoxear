@@ -106,7 +106,7 @@ import * as CodoxearWiring from "./app_wiring.js";
       codoxearViewport, codoxearDisplay, codoxearVoice, el, codoxearShell, codoxearSessions, codoxearComposer, codoxearComposerHistory, codoxearAttachments, codoxearTopbar,
       codoxearSettings, themeController,
       codoxearMessageFlow, codoxearInterrupt, codoxearDialogMenus,
-      codoxearDraftSync,
+      codoxearDraftSync, codoxearCommentaryView, codoxearRestate,
       codoxearFileEditMode, codoxearPendingUser, codoxearNavigationPulse,
       codoxearFileTouch, pushPerfSample,
       resolveAppUrl, versionedShellAssetPath, storageGetItem,
@@ -168,6 +168,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           chatSearchAllHintEl,
           chatSearchBar,
           chatNavRail,
+          commentaryBtn,
+          restateBtn,
           titleLabel,
           topMeta,
           topActions,
@@ -318,6 +320,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (chatSearchController) chatSearchController.dispose();
           if (sessionTitleController) sessionTitleController.dispose();
           if (chatInteractionController) chatInteractionController.dispose();
+          commentaryViewController.dispose();
+          restateController.dispose();
           if (topbarController) topbarController.dispose();
           if (sessionSnapshotController) sessionSnapshotController.dispose();
           if (queueController) queueController.dispose();
@@ -854,6 +858,26 @@ import * as CodoxearWiring from "./app_wiring.js";
           renderTranscriptLoading, renderTranscriptLoadError, applyCachedTail, jumpToLatest,
           rememberPendingHashSession, maybeSelectPendingHashSession,
         } = chatInteractionController;
+        const commentaryViewController = codoxearCommentaryView.createCommentaryViewController(wiring.createCommentaryViewOptions({
+          root: chatInner,
+          documentTarget: document,
+          sessionState,
+          button: commentaryBtn,
+          time24: (date) => codoxearDisplay.time24(date),
+          storageGetItem,
+          storageSetItem,
+          subscribeTranscriptCommit,
+          addAppEvent,
+          isModalOpen: () => modalIsolationTargets.some(isModalTargetOpen),
+        }));
+        const restateController = codoxearRestate.createRestateController(wiring.createRestateOptions({
+          button: restateBtn,
+          sessionState,
+          documentTarget: document,
+          restate: () => messageFlowController.restate(),
+          addAppEvent,
+          isModalOpen: () => modalIsolationTargets.some(isModalTargetOpen),
+        }));
         const unattendedController = (function instantiateUnattendedController() {
           return CodoxearUnattended.createUnattendedController(wiring.createUnattendedOptions({
             unattendedBtn,

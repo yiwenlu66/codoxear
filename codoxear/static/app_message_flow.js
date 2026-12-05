@@ -1,6 +1,7 @@
 import * as CodoxearPolling from "./app_polling.js";
 import * as CodoxearNetwork from "./app_network.js";
 import * as CodoxearTranscript from "./app_transcript.js";
+import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
 
 
 // Message data-flow authority. Owns confirmed sends, initial-tail/poll request
@@ -727,12 +728,70 @@ import * as CodoxearTranscript from "./app_transcript.js";
       return false;
     }
 
-    async function sendText(raw, { sid = null, attachmentsRecovered = false, reentrant = false } = {}) {
+    let restateInFlight = false;
+
+    // Restate: ask the agent to answer its last request again, as results.
+    // The quoted request comes from the transcript log (the browser's rendered
+    // rows may be a detached window, a pruned row, or nothing at all), and the
+    // composed message goes out through the ordinary confirmed send so it gets
+    // the optimistic echo, the journal, and the undelivered verdict.
+    async function restate() {
+      const sessionId = sessionState.get("selected");
+      if (!sessionId) {
+        setToast("Select a session to restate.");
+        return false;
+      }
+      if (restateInFlight || sessionState.get("sending")) return false;
+      const sessionInfo = getSessionInfo(sessionId) || null;
+      if (sessionInfo && sessionLaunchFailed(sessionInfo)) {
+        setToast("failed launch cannot receive messages");
+        return false;
+      }
+      // Restate is text-only: silently consuming staged files would send them
+      // with a message the user did not write.
+      const staged = getStagedAttachments();
+      if (staged.length) {
+        setToast("restate sends text only \u2014 send or remove the staged attachment first");
+        return false;
+      }
+      if (hasPendingUploads()) {
+        const summary = uploadProgressSummary();
+        setToast(summary ? `wait for the attachment upload to finish \u2014 ${summary}` : "wait for the attachment upload to finish");
+        flashPendingUploads();
+        return false;
+      }
+      restateInFlight = true;
+      try {
+        const query = "?skip_prefix=" + encodeURIComponent(CodoxearRestatePrompt.restateSkipPrefix());
+        const response = await api(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`);
+        if (sessionState.get("selected") !== sessionId) return false;
+        const message = response && response.message;
+        const requestText = message && typeof message.text === "string" ? message.text : "";
+        if (!requestText.trim()) {
+          setToast("No earlier request in this session to restate.");
+          return false;
+        }
+        return await sendText(CodoxearRestatePrompt.buildRestatePrompt(requestText), { sid: sessionId, composeComments: false });
+      } catch (error) {
+        if (error && error.status === 401) {
+          handleAppAuthLoss();
+          return false;
+        }
+        setToast(`restate error: ${error && error.message ? error.message : "unknown error"}`);
+        return false;
+      } finally {
+        restateInFlight = false;
+      }
+    }
+
+    async function sendText(raw, { sid = null, attachmentsRecovered = false, reentrant = false, composeComments = true } = {}) {
       const sessionId = sid || sessionState.get("selected");
       // A recovered send re-enters while the original attempt still owns the
       // in-flight flag it will clear in its own `finally`.
       if (!sessionId || (!reentrant && sessionState.get("sending"))) return false;
-      const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
+      // A restate composes a complete message of its own; a review-comment block
+      // is a subject for the composer's draft, not for this send.
+      const outgoing = composeComments ? options.reviewCommentsStore?.prepareOutgoing(sessionId, raw) : null;
       const text = outgoing?.text ?? raw;
       if (CodoxearNetwork.browserOffline(navigatorValue())) {
         setToast("Offline — reconnect to send.");
@@ -942,6 +1001,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
       openMessageEventSource,
       pollMessages,
       prepareSessionOpen,
+      restate,
       resetMessagePollBackoff,
       resumeLiveDelivery,
       sendText,

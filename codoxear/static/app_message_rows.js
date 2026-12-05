@@ -76,6 +76,12 @@
     if (!pending && typeof ev.message_id === "string" && ev.message_id) row.dataset.messageId = ev.message_id;
     if (!pending && typeof ev.history_cursor === "string" && ev.history_cursor) row.dataset.historyCursor = ev.history_cursor;
     const messageClass = typeof ev.message_class === "string" ? ev.message_class : "";
+    // The class is the row's semantic identity, not just a styling hint: the
+    // commentary view hides "commentary" rows and trusts "final_response" as
+    // proof that a turn has an answer. Stamp it once here so every consumer
+    // reads the DOM instead of re-classifying the event.
+    if (messageClass) row.dataset.messageClass = messageClass;
+    if (messageClass === "commentary") row.dataset.commentary = "1";
     const assistantDedupeKey = role === "assistant" ? chatAssistantDedupeKey(ev) : "";
     if (assistantDedupeKey) row.dataset.assistantDedupeKey = assistantDedupeKey;
 
@@ -150,6 +156,8 @@
       if (!pending && typeof ev?.message_id === "string" && ev.message_id) row.dataset.messageId = ev.message_id;
       if (!pending && typeof ev?.history_cursor === "string" && ev.history_cursor) row.dataset.historyCursor = ev.history_cursor;
       const messageClass = typeof ev?.message_class === "string" ? ev.message_class : "";
+      if (messageClass) row.dataset.messageClass = messageClass;
+      if (messageClass === "commentary") row.dataset.commentary = "1";
       const assistantDedupeKey = role === "assistant" ? chatAssistantDedupeKey(ev) : "";
       if (assistantDedupeKey) row.dataset.assistantDedupeKey = assistantDedupeKey;
       const bubble = el("div", { class: role === "user" ? "msg user" : "msg assistant" });

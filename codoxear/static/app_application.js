@@ -3,6 +3,7 @@ import * as CodoxearApplicationComposition from "./app_application_composition.j
 import * as CodoxearAttachments from "./app_attachments.js";
 import * as CodoxearComposer from "./app_composer.js";
 import * as CodoxearComposerHistory from "./app_composer_history.js";
+import * as CodoxearCommentaryView from "./app_commentary_view.js";
 import * as CodoxearConversationCopy from "./app_conversation_copy.js";
 import * as CodoxearDialogMenus from "./app_dialog_menu.js";
 import * as CodoxearDisplay from "./app_display.js";
@@ -16,6 +17,7 @@ import * as CodoxearFileViewer from "./app_file_viewer.js";
 import * as CodoxearInterrupt from "./app_session_lifecycle.js";
 import * as CodoxearLaunch from "./app_launch.js";
 import * as CodoxearMarkdown from "./app_markdown.js";
+import * as CodoxearRestate from "./app_restate.js";
 import * as CodoxearMessageFlow from "./app_message_flow.js";
 import * as CodoxearNavigationPulse from "./app_transcript_render.js";
 import * as CodoxearNetwork from "./app_network.js";
@@ -607,7 +609,7 @@ const global = window;
         isTextEntryElement, updateAppHeightVar,
         codoxearViewport: CodoxearViewport, codoxearDisplay: CodoxearDisplay, codoxearVoice: CodoxearVoice, el, codoxearShell: CodoxearShell,
         codoxearSettings: CodoxearSettings, themeController, codoxearSessions: CodoxearSessions, codoxearComposer: CodoxearComposer, codoxearComposerHistory: CodoxearComposerHistory, codoxearAttachments: CodoxearAttachments, codoxearTopbar: CodoxearTopbar,
-        codoxearDraftSync: CodoxearDraftSync,
+        codoxearDraftSync: CodoxearDraftSync, codoxearCommentaryView: CodoxearCommentaryView, codoxearRestate: CodoxearRestate,
         codoxearMessageFlow: CodoxearMessageFlow, codoxearInterrupt: CodoxearInterrupt, codoxearDialogMenus: CodoxearDialogMenus,
         codoxearFileEditMode: CodoxearFileEditMode, codoxearPendingUser: CodoxearPendingUser, codoxearNavigationPulse: CodoxearNavigationPulse,
         codoxearFileTouch: CodoxearFileTouch, pushPerfSample,

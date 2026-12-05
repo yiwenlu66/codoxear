@@ -26,6 +26,7 @@ MODULE_NAMESPACES = {
     "app_chat_navigation.js": ["CodoxearChatNavigation"],
     "app_chat_search.js": ["CodoxearChatSearch"],
     "app_code_copy.js": ["CodoxearCodeCopy"],
+    "app_commentary_view.js": ["CodoxearCommentaryView"],
     "app_composer.js": ["CodoxearComposer"],
     "app_composer_history.js": ["CodoxearComposerHistory"],
     "app_conversation_copy.js": ["CodoxearConversationCopy"],
@@ -78,6 +79,8 @@ MODULE_NAMESPACES = {
     "app_path_completion.js": ["CodoxearPathCompletion"],
     "app_picker_geometry.js": ["CodoxearPickerGeometry"],
     "app_polling.js": ["CodoxearPolling"],
+    "app_restate.js": ["CodoxearRestate"],
+    "app_restate_prompt.js": ["CodoxearRestatePrompt"],
     "app_queue.js": ["CodoxearQueue"],
     "app_quick_session.js": ["CodoxearQuickSession"],
     "app_send_lifecycle.js": ["CodoxearSendLifecycle"],
@@ -199,6 +202,7 @@ def module_path(module_name: str) -> Path:
         ("app_snooze.js", "CodoxearSnooze"),
         ("app_sidebar_drag.js", "CodoxearSidebarDrag"),
         ("app_image_zoom.js", "CodoxearImageZoom"),
+        ("app_restate_prompt.js", "CodoxearRestatePrompt"),
     ):
         if re.search(rf'^import\s+\*\s+as\s+{namespace}\s+from', source, re.MULTILINE):
             helper = strip_esm((STATIC / dependency).read_text(encoding="utf-8"), dependency)
