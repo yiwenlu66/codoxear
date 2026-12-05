@@ -139,7 +139,7 @@ sessionState.set("selected", selected);
               const voiceNodes = {
                 announceBtn: node("announceBtn"), notificationBtn: node("notificationBtn"), liveAudio: node("liveAudio"),
                 voiceSettingsStatus: node("voiceSettingsStatus"), voiceBaseUrlInput: node("voiceBaseUrlInput"),
-                voiceApiKeyInput: node("voiceApiKeyInput"), voiceClearApiKeyToggle: node("voiceClearApiKeyToggle"), narrationSettingToggle: node("narrationSettingToggle"),
+                voiceApiKeyInput: node("voiceApiKeyInput"), voiceClearApiKeyToggle: node("voiceClearApiKeyToggle"), commentarySettingToggle: node("commentarySettingToggle"),
                 voiceSettingsCancelBtn: node("voiceSettingsCancelBtn"), voiceSettingsSaveBtn: node("voiceSettingsSaveBtn"),
               };
               const voiceController = ctx.window.CodoxearVoice.createVoiceController(Object.assign(voiceNodes, {

@@ -28,7 +28,7 @@ def run_idle_traffic_window() -> dict:
           "/api/me": {{ ok: true }},
           "/api/sessions": {{ sessions: [{{ session_id: "s1", thread_id: "t1", busy: false, queue_len: 0, token: null }}] }},
           "/api/sessions/s1/messages/tail?limit=60": {{ events: [], live_cursor: "cursor", history_cursor: null, has_older: false, busy: false, queue_len: 0, token: null }},
-          "/api/settings/voice": {{ tts_enabled_for_narration: false, audio: {{}}, notifications: {{}}, vapid_public_key: "key", subscriptions: [] }},
+          "/api/settings/voice": {{ tts_enabled_for_commentary: false, audio: {{}}, notifications: {{}}, vapid_public_key: "key", subscriptions: [] }},
           "/api/notifications/feed?since=0": {{ items: [] }},
         }};
         const ctx = {{ AbortController, setTimeout, clearTimeout,

@@ -83,16 +83,26 @@ def _chmod_private_file(path: Path) -> None:
         pass
 
 
+# The 2026-11 narration->commentary rename. Both persisted shapes outlive it:
+# a settings file written before the rename still carries the old key, and a
+# ledger row written before it carries the old message_class. Reading only the
+# new spelling would silently reset the user's checkbox and drop already-
+# announced ledger rows (whose ids then announce a second time), so both are
+# accepted on read and only the new spelling is ever written.
+_LEGACY_COMMENTARY_SETTINGS_KEY = "tts_enabled_for_narration"
+_LEGACY_COMMENTARY_MESSAGE_CLASS = "narration"
+
+
 def _clean_voice_settings(raw: Any) -> dict[str, Any]:
     obj = dict(raw) if isinstance(raw, dict) else {}
-    narration = bool(obj.get("tts_enabled_for_narration"))
+    commentary = bool(obj.get("tts_enabled_for_commentary", obj.get(_LEGACY_COMMENTARY_SETTINGS_KEY)))
     final_response = bool(obj.get("tts_enabled_for_final_response"))
     base_url = _normalize_base_url(obj.get("tts_base_url"))
     api_key = str(obj.get("tts_api_key") or "").strip()
     summarization_model = str(obj.get("summarization_model") or DEFAULT_SUMMARIZATION_MODEL).strip() or DEFAULT_SUMMARIZATION_MODEL
     tts_model = str(obj.get("tts_model") or DEFAULT_TTS_MODEL).strip() or DEFAULT_TTS_MODEL
     return {
-        "tts_enabled_for_narration": narration,
+        "tts_enabled_for_commentary": commentary,
         "tts_enabled_for_final_response": final_response,
         "tts_base_url": base_url,
         "tts_api_key": api_key,
@@ -179,7 +189,9 @@ def _clean_ledger(raw: Any) -> dict[str, dict[str, Any]]:
             continue
         session_id = str(row.get("session_id") or "").strip()
         message_class = str(row.get("message_class") or "").strip()
-        if not session_id or message_class not in {"narration", "final_response", "intercom"}:
+        if message_class == _LEGACY_COMMENTARY_MESSAGE_CLASS:
+            message_class = "commentary"
+        if not session_id or message_class not in {"commentary", "final_response", "intercom"}:
             continue
         cleaned[message_id] = {
             "message_id": message_id,

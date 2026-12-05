@@ -271,7 +271,7 @@ class TestUnattendedSweep(unittest.TestCase):
             self.assertFalse(cfg["enabled"])
             self.assertEqual(cfg["remaining_injections"], 0)
 
-    def test_does_not_inject_after_non_final_assistant_narration(self) -> None:
+    def test_does_not_inject_after_non_final_assistant_commentary(self) -> None:
         # Real log-tail reader (no injection): an analysis-phase agent_message is
         # not a final turn end, so the tail yields no injectable assistant ts.
         with TemporaryDirectory() as td:

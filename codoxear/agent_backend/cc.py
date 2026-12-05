@@ -182,7 +182,7 @@ class ClaudeCodeBackend(AgentBackend):
                 if cc_assistant_is_api_error(row):
                     message_class = "error"
                 else:
-                    message_class = "final_response" if cc_assistant_is_final_turn_end(row) and not cc_pending_tool_ids else "narration"
+                    message_class = "final_response" if cc_assistant_is_final_turn_end(row) and not cc_pending_tool_ids else "commentary"
                 event = {
                     "role": "assistant",
                     "text": assistant_text,

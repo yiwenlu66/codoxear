@@ -70,7 +70,7 @@ class OpenAICompatibleClient:
         max_words = 15 if int(target_words) <= 15 else 30
         if max_words <= 15:
             system_content = (
-                "You compress assistant progress narration for spoken mobile notifications. "
+                "You compress assistant progress commentary for spoken mobile notifications. "
                 "Return exactly one plain sentence with only the concrete progress fact. "
                 "Aim for about 15 words, roughly 12 to 18 words. "
                 "Use at most 15 words. If the source is already 15 words or fewer, do not expand it. "

@@ -129,7 +129,7 @@ const dom = {
   voiceBaseUrlInput: labeledNode("voiceBaseUrlInput"),
   voiceApiKeyInput: labeledNode("voiceApiKeyInput"),
   voiceClearApiKeyToggle: labeledNode("voiceClearApiKeyToggle"),
-  narrationSettingToggle: labeledNode("narrationSettingToggle"),
+  commentarySettingToggle: labeledNode("commentarySettingToggle"),
   voiceSettingsCancelBtn: labeledNode("voiceSettingsCancelBtn"),
   voiceSettingsSaveBtn: labeledNode("voiceSettingsSaveBtn"),
 };
@@ -148,7 +148,7 @@ function setApiRoutes(routes) { apiRoutes = Object.assign({}, routes); }
 function defaultApi(url) {
   if (String(url).indexOf("/api/settings/voice") !== -1) {
     return {
-      tts_enabled_for_narration: false,
+      tts_enabled_for_commentary: false,
       tts_enabled_for_final_response: true,
       tts_base_url: "https://api.openai.com/v1",
       has_tts_api_key: false,
@@ -171,7 +171,7 @@ function buildDeps(overrides = {}) {
     voiceBaseUrlInput: dom.voiceBaseUrlInput,
     voiceApiKeyInput: dom.voiceApiKeyInput,
     voiceClearApiKeyToggle: dom.voiceClearApiKeyToggle,
-    narrationSettingToggle: dom.narrationSettingToggle,
+    commentarySettingToggle: dom.commentarySettingToggle,
     voiceSettingsCancelBtn: dom.voiceSettingsCancelBtn,
     voiceSettingsSaveBtn: dom.voiceSettingsSaveBtn,
     openSettings: () => settingsDialog.show(),
@@ -418,7 +418,7 @@ class TestFrontendVoiceModuleSource(unittest.TestCase):
             // Server reports a saved key exists; the input stays blank.
             h.setApiRoutes({ "/api/settings/voice": (url, body) => {
               if (body) return Object.assign({}, body, { has_tts_api_key: true, tts_api_key: "" });
-              return { tts_enabled_for_narration: false, tts_enabled_for_final_response: true,
+              return { tts_enabled_for_commentary: false, tts_enabled_for_final_response: true,
                        tts_base_url: "https://api.openai.com/v1", has_tts_api_key: true, tts_api_key: "",
                        audio: { queue_depth: 0, segment_count: 0, last_error: "", stream_url: "/api/audio/live.m3u8" },
                        notifications: { enabled_devices: 0, total_devices: 0, vapid_public_key: "" } };
@@ -576,7 +576,7 @@ class TestFrontendVoiceModuleSource(unittest.TestCase):
             const h = globalThis.__harness;
             h.seedStorage({ "codoxear.announcementEnabled": "1" });
             h.setApiRoutes({ "/api/settings/voice": {
-              tts_enabled_for_narration: false, tts_enabled_for_final_response: true,
+              tts_enabled_for_commentary: false, tts_enabled_for_final_response: true,
               tts_base_url: "https://api.openai.com/v1", has_tts_api_key: true, tts_api_key: "",
               audio: { queue_depth: 0, segment_count: 0, last_error: "hls boom", stream_url: "/api/audio/live.m3u8" },
               notifications: { enabled_devices: 0, total_devices: 0, vapid_public_key: "" },
@@ -590,7 +590,7 @@ class TestFrontendVoiceModuleSource(unittest.TestCase):
             };
             // Clear the server error: a subsequent load must drop the error class.
             h.setApiRoutes({ "/api/settings/voice": {
-              tts_enabled_for_narration: false, tts_enabled_for_final_response: true,
+              tts_enabled_for_commentary: false, tts_enabled_for_final_response: true,
               tts_base_url: "https://api.openai.com/v1", has_tts_api_key: true, tts_api_key: "",
               audio: { queue_depth: 0, segment_count: 0, last_error: "", stream_url: "/api/audio/live.m3u8" },
               notifications: { enabled_devices: 0, total_devices: 0, vapid_public_key: "" },
@@ -616,8 +616,8 @@ class TestFrontendVoiceModuleSource(unittest.TestCase):
             const h = globalThis.__harness;
             h.seedStorage({ "codoxear.announcementEnabled": "1" });
             const c = h.createController();
-            // Arm a voice save timer via the narration toggle.
-            h.dom.narrationSettingToggle.onchange({ target: { checked: true } });
+            // Arm a voice save timer via the commentary toggle.
+            h.dom.commentarySettingToggle.onchange({ target: { checked: true } });
             const timersBefore = h.pendingTimerCount();
             // Capture liveAudio listeners registered by the controller.
             const liveAudioAdds = h.listenerLog.filter((x) => x[1] === "liveAudio" && x[0] === "add").length;

@@ -15,7 +15,7 @@ def emit_subagent_event(
     text: str,
     ts: float | None = None,
 ) -> dict[str, Any]:
-    """Build one normalized assistant narration event for a backend subagent.
+    """Build one normalized assistant commentary event for a backend subagent.
 
     Each backend supplies its native durable event identity.  The normalized
     prefix lets tail, history, search, and live delivery deduplicate the same
@@ -30,7 +30,7 @@ def emit_subagent_event(
     event: dict[str, Any] = {
         "role": "assistant",
         "text": text,
-        "message_class": "narration",
+        "message_class": "commentary",
         "message_id": f"{backend}-subagent:{event_id}",
     }
     if ts is not None:

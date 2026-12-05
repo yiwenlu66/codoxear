@@ -93,7 +93,7 @@ def _delivery_after_refresh(feed_items: list[dict[str, Any]]) -> dict[str, Any]:
         }}
         const dom = {{
           announceBtn: node(), notificationBtn: node(), liveAudio: node(),
-          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), narrationSettingToggle: node(),
+          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), commentarySettingToggle: node(),
           voiceSettingsCancelBtn: node(), voiceSettingsSaveBtn: node(),
         }};
         const documentTarget = {{ activeElement: null, contains: () => true, createElement: () => node() }};

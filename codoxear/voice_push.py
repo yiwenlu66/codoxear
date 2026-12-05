@@ -270,7 +270,7 @@ class VoicePushCoordinator:
             now_ts = float(time.time())
             observed_serial = 0
             slot_key = (session_id, msg.message_class)
-            narration_enabled = bool(self._voice_settings.get("tts_enabled_for_narration"))
+            commentary_enabled = bool(self._voice_settings.get("tts_enabled_for_commentary"))
             listener_epoch = 0
             listener_count = 0
             with self._lock:
@@ -290,8 +290,8 @@ class VoicePushCoordinator:
                     "preview_text": _clip_text(msg.text, limit=160),
                     "notification_text": "",
                     "summary_text": "",
-                    "summary_status": "pending" if (is_final_response or narration_enabled) else "skipped",
-                    "narrated_status": "pending" if (is_final_response or narration_enabled) else "skipped",
+                    "summary_status": "pending" if (is_final_response or commentary_enabled) else "skipped",
+                    "narrated_status": "pending" if (is_final_response or commentary_enabled) else "skipped",
                     "push_status": "pending" if is_final_response else "skipped",
                     "voice": "",
                     "created_ts": now_ts,
@@ -307,7 +307,7 @@ class VoicePushCoordinator:
                     session_display_name=session_display_name,
                     listener_epoch=listener_epoch,
                 )
-            elif narration_enabled:
+            elif commentary_enabled:
                 task = AnnouncementTask(
                     message_id=msg.message_id,
                     source_message_ids=(msg.message_id,),
@@ -463,7 +463,7 @@ class VoicePushCoordinator:
                     api_key=settings["tts_api_key"],
                     model=settings["summarization_model"],
                     session_name=task.session_display_name,
-                    source_label="Narration updates",
+                    source_label="Commentary updates",
                     text=task.source_text,
                     target_words=task.summary_word_target,
                 )

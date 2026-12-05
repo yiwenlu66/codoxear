@@ -54,7 +54,7 @@ None. The repository has unrelated uncommitted work; it is not assigned to any l
 - State honesty: typing counts monotonic per turn (max of live deltas and snapshots; cross-chunk `meta_turn_open` windows so steers preserve and queued turns reset); Pi error+retry stays busy; terminal Pi errors close via PTY retry-status probe (`Retrying (n/m)`); Pi run settings (model/effort/provider) authoritative from full-log replay; unattended edits reconciled server → in-flight → pending; no control shown without backing (`pi_thinking_command` capability gating).
 - Control completeness: `/model` and `/thinking` composer pickers (bridge-registered Pi command with clamp readback); interrupt is topbar-only on all viewports (composerStopBtn removed).
 - Design: paper sweep (86 radii zeroed, all alpha colors solidified), chrome 32px + 44px touch hit-slop, sidebar middle-ellipsis model + `·eff` suffix, search bar rewrite (`/` hint), diag view cleanup (no new-like, icon copy buttons).
-- Markdown on `marked`; SSE live transcript with polling fallback; subagent narration rows.
+- Markdown on `marked`; SSE live transcript with polling fallback; subagent commentary rows.
 - Mobile: 15 surfaces structurally verified at 390px; visual audit by image-capable agent with findings fixed (logo, active-card inversion, picker bounds, details mono/scroll, table palette, typing-row presence).
 
 ## Residuals (known, written down)

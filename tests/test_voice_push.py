@@ -24,7 +24,7 @@ class _FakeClient:
     def summarize(self, **kwargs):
         self.summary_calls.append(kwargs)
         if kwargs.get("target_words") == 15:
-            return "short narration summary"
+            return "short commentary summary"
         return "short final summary"
 
     def synthesize(self, **kwargs):
@@ -71,7 +71,7 @@ class TestDeliveryExtraction(unittest.TestCase):
         ]
         messages = _extract_delivery_messages(rows)
         self.assertEqual(len(messages), 1)
-        self.assertEqual(messages[0].message_class, "narration")
+        self.assertEqual(messages[0].message_class, "commentary")
         self.assertEqual(messages[0].text, "Working on it")
 
     def test_pi_aborted_text_is_not_delivered(self) -> None:
@@ -186,7 +186,7 @@ class TestDeliveryExtraction(unittest.TestCase):
 
 
 class TestOpenAICompatibleClient(unittest.TestCase):
-    def test_narration_summary_prompt_is_compression_only(self) -> None:
+    def test_commentary_summary_prompt_is_compression_only(self) -> None:
         client = OpenAICompatibleClient(timeout_seconds=1.0)
         captured = {}
 
@@ -200,7 +200,7 @@ class TestOpenAICompatibleClient(unittest.TestCase):
             api_key="test-key",
             model="gpt-test",
             session_name="Repo",
-            source_label="Narration updates",
+            source_label="Commentary updates",
             text="working on it",
             target_words=15,
         )
@@ -290,7 +290,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             )
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": False,
+                    "tts_enabled_for_commentary": False,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "secret-key",
@@ -304,7 +304,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
 
             post = coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "",
@@ -318,7 +318,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
 
             cleared = coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "ignored",
@@ -349,7 +349,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": False,
+                    "tts_enabled_for_commentary": False,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -394,7 +394,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             self.assertEqual(ledger["narrated_status"], "sent")
             self.assertEqual(ledger["push_status"], "skipped")
 
-    def test_narration_is_summarized_on_dequeue_before_tts(self) -> None:
+    def test_commentary_is_summarized_on_dequeue_before_tts(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -412,7 +412,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -453,15 +453,15 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._append_prepared(prepared)
             self.assertEqual(len(fake_client.summary_calls), 1)
             self.assertEqual(fake_client.summary_calls[0]["target_words"], 15)
-            self.assertEqual(fake_client.summary_calls[0]["source_label"], "Narration updates")
+            self.assertEqual(fake_client.summary_calls[0]["source_label"], "Commentary updates")
             self.assertEqual(len(fake_client.speech_calls), 1)
-            self.assertEqual(fake_client.speech_calls[0]["text"], "From Repo. short narration summary")
+            self.assertEqual(fake_client.speech_calls[0]["text"], "From Repo. short commentary summary")
             row = coord._delivery_ledger[message.message_id]
             self.assertEqual(row["summary_status"], "sent")
-            self.assertEqual(row["summary_text"], "short narration summary")
+            self.assertEqual(row["summary_text"], "short commentary summary")
             self.assertEqual(row["narrated_status"], "sent")
 
-    def test_short_narration_skips_summarization_and_speaks_raw_text(self) -> None:
+    def test_short_commentary_skips_summarization_and_speaks_raw_text(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -479,7 +479,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -516,7 +516,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             self.assertEqual(row["summary_text"], "")
             self.assertEqual(row["narrated_status"], "sent")
 
-    def test_short_narration_with_hash_is_sanitized_before_synthesis(self) -> None:
+    def test_short_commentary_with_hash_is_sanitized_before_synthesis(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -534,7 +534,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -581,7 +581,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             )
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": False,
+                    "tts_enabled_for_commentary": False,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "",
@@ -625,7 +625,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._client = fake_client  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": False,
+                    "tts_enabled_for_commentary": False,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -715,7 +715,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             )
             self.assertTrue(snapshot["subscriptions"][0]["notifications_enabled"])
 
-    def test_narration_is_dropped_immediately_without_listener(self) -> None:
+    def test_commentary_is_dropped_immediately_without_listener(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -729,7 +729,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             )
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -742,7 +742,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "Long and verbose narration body"}],
+                            "content": [{"type": "output_text", "text": "Long and verbose commentary body"}],
                         },
                         "ts": 4.0,
                     }
@@ -772,7 +772,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._client = fake_client  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": False,
+                    "tts_enabled_for_commentary": False,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -829,7 +829,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
         with patch("codoxear.voice_push.subprocess.check_output", return_value='{"Self":{"DNSName":"demo.tail.ts.net."}}'):
             self.assertEqual(_default_vapid_subject(), "https://demo.tail.ts.net")
 
-    def test_latest_narration_merges_pending_message_for_same_session(self) -> None:
+    def test_latest_commentary_merges_pending_message_for_same_session(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -843,7 +843,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             )
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -857,7 +857,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "older narration"}],
+                            "content": [{"type": "output_text", "text": "older commentary"}],
                         },
                         "ts": 1.0,
                     }
@@ -870,7 +870,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "newer narration"}],
+                            "content": [{"type": "output_text", "text": "newer commentary"}],
                         },
                         "ts": 2.0,
                     }
@@ -881,9 +881,9 @@ class TestVoicePushCoordinator(unittest.TestCase):
             with coord._lock:
                 self.assertEqual(len(coord._queue), 1)
                 current = coord._queue[0]
-                self.assertEqual(current.message_class, "narration")
+                self.assertEqual(current.message_class, "commentary")
                 self.assertEqual(current.source_message_ids, (older.message_id, newer.message_id))
-                self.assertEqual(current.source_text, "older narration\n\nnewer narration")
+                self.assertEqual(current.source_text, "older commentary\n\nnewer commentary")
             older_row = coord._delivery_ledger[older.message_id]
             newer_row = coord._delivery_ledger[newer.message_id]
             self.assertEqual(older_row["summary_status"], "pending")
@@ -893,7 +893,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             self.assertEqual(newer_row["narrated_status"], "pending")
             self.assertEqual(newer_row["last_error"], "")
 
-    def test_queued_narration_is_summarized_only_when_dequeued(self) -> None:
+    def test_queued_commentary_is_summarized_only_when_dequeued(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -911,7 +911,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -925,7 +925,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "older narration"}],
+                            "content": [{"type": "output_text", "text": "older commentary"}],
                         },
                         "ts": 1.0,
                     }
@@ -938,7 +938,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "newer narration"}],
+                            "content": [{"type": "output_text", "text": "newer commentary"}],
                         },
                         "ts": 2.0,
                     }
@@ -950,11 +950,11 @@ class TestVoicePushCoordinator(unittest.TestCase):
             with coord._lock:
                 self.assertEqual(len(coord._queue), 1)
                 task = coord._queue.pop(0)
-                self.assertEqual(task.source_text, "older narration\n\nnewer narration")
+                self.assertEqual(task.source_text, "older commentary\n\nnewer commentary")
             coord._process_task(task)
             self.assertEqual(fake_client.summary_calls, [])
             self.assertEqual(len(fake_client.speech_calls), 1)
-            self.assertEqual(fake_client.speech_calls[0]["text"], "From Repo. older narration newer narration")
+            self.assertEqual(fake_client.speech_calls[0]["text"], "From Repo. older commentary newer commentary")
 
     def test_generating_message_is_protected_from_queue_eviction(self) -> None:
         with TemporaryDirectory() as td:
@@ -974,7 +974,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -991,7 +991,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                             "payload": {
                                 "type": "message",
                                 "role": "assistant",
-                                "content": [{"type": "output_text", "text": "older narration"}],
+                                "content": [{"type": "output_text", "text": "older commentary"}],
                             },
                             "ts": 1.0,
                         }
@@ -1008,7 +1008,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "newer narration"}],
+                            "content": [{"type": "output_text", "text": "newer commentary"}],
                         },
                         "ts": 2.0,
                     }
@@ -1025,8 +1025,8 @@ class TestVoicePushCoordinator(unittest.TestCase):
             with coord._lock:
                 current = coord._queue[0]
                 self.assertEqual(current.source_message_ids, (newer.message_id,))
-                self.assertEqual(current.source_text, "newer narration")
-            old_row = [row for row in coord._delivery_ledger.values() if row["preview_text"] == "older narration"][0]
+                self.assertEqual(current.source_text, "newer commentary")
+            old_row = [row for row in coord._delivery_ledger.values() if row["preview_text"] == "older commentary"][0]
             self.assertEqual(old_row["summary_status"], "skipped")
             self.assertEqual(old_row["narrated_status"], "sent")
 
@@ -1050,8 +1050,8 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("queue-1",),
                 session_id="sid-1",
                 session_display_name="Repo",
-                message_class="narration",
-                source_text="queued narration",
+                message_class="commentary",
+                source_text="queued commentary",
                 spoken_text="",
                 notification_text="",
                 voice="alloy",
@@ -1064,8 +1064,8 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("gen-1",),
                 session_id="sid-2",
                 session_display_name="Repo 2",
-                message_class="narration",
-                source_text="generating narration",
+                message_class="commentary",
+                source_text="generating commentary",
                 spoken_text="",
                 notification_text="",
                 voice="ash",
@@ -1140,7 +1140,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._hls = fake_hls  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": False,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -1154,7 +1154,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "Long and verbose narration body"}],
+                            "content": [{"type": "output_text", "text": "Long and verbose commentary body"}],
                         },
                         "ts": 4.0,
                     }
@@ -1173,7 +1173,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             self.assertEqual(row["narrated_status"], "skipped")
             self.assertEqual(row["last_error"], "no active listener")
 
-    def test_queued_final_response_coexists_with_newer_narration(self) -> None:
+    def test_queued_final_response_coexists_with_newer_commentary(self) -> None:
         with TemporaryDirectory() as td:
             stop_event = threading.Event()
             stop_event.set()
@@ -1189,7 +1189,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._client = fake_client  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -1217,7 +1217,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "newer narration"}],
+                            "content": [{"type": "output_text", "text": "newer commentary"}],
                         },
                         "ts": 2.0,
                     }
@@ -1227,8 +1227,8 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord.observe_messages(session_id="sid-1", session_display_name="Repo", messages=newer)
             with coord._lock:
                 self.assertEqual(len(coord._queue), 2)
-                self.assertEqual([task.message_class for task in coord._queue], ["final_response", "narration"])
-                self.assertEqual(coord._queue[1].source_text, "newer narration")
+                self.assertEqual([task.message_class for task in coord._queue], ["final_response", "commentary"])
+                self.assertEqual(coord._queue[1].source_text, "newer commentary")
             old_row = coord._delivery_ledger[older.message_id]
             self.assertEqual(old_row["summary_status"], "sent")
             self.assertEqual(old_row["narrated_status"], "pending")
@@ -1251,7 +1251,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("gen-1",),
                 session_id="sid-1",
                 session_display_name="Repo",
-                message_class="narration",
+                message_class="commentary",
                 source_text="protected generating",
                 spoken_text="",
                 notification_text="",
@@ -1265,7 +1265,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("play-1",),
                 session_id="sid-2",
                 session_display_name="Repo 2",
-                message_class="narration",
+                message_class="commentary",
                 source_text="protected playing",
                 spoken_text="",
                 notification_text="",
@@ -1279,7 +1279,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("queue-1",),
                 session_id="sid-1",
                 session_display_name="Repo",
-                message_class="narration",
+                message_class="commentary",
                 source_text="old queued",
                 spoken_text="",
                 notification_text="",
@@ -1293,7 +1293,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                 source_message_ids=("queue-2",),
                 session_id="sid-1",
                 session_display_name="Repo",
-                message_class="narration",
+                message_class="commentary",
                 source_text="new queued",
                 spoken_text="",
                 notification_text="",
@@ -1351,7 +1351,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord._client = fake_client  # type: ignore[assignment]
             coord.set_settings(
                 {
-                    "tts_enabled_for_narration": True,
+                    "tts_enabled_for_commentary": True,
                     "tts_enabled_for_final_response": True,
                     "tts_base_url": "https://api.openai.com/v1",
                     "tts_api_key": "test-key",
@@ -1375,7 +1375,7 @@ class TestVoicePushCoordinator(unittest.TestCase):
                         "payload": {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": "newer narration"}],
+                            "content": [{"type": "output_text", "text": "newer commentary"}],
                         },
                         "ts": 2.0,
                     },
@@ -1384,8 +1384,8 @@ class TestVoicePushCoordinator(unittest.TestCase):
             coord.observe_messages(session_id="sid-1", session_display_name="Repo", messages=mixed)
             with coord._lock:
                 self.assertEqual(len(coord._queue), 2)
-                self.assertEqual([task.message_class for task in coord._queue], ["final_response", "narration"])
-                self.assertEqual(coord._queue[1].source_text, "newer narration")
+                self.assertEqual([task.message_class for task in coord._queue], ["final_response", "commentary"])
+                self.assertEqual(coord._queue[1].source_text, "newer commentary")
             final_row = [row for row in coord._delivery_ledger.values() if row["message_class"] == "final_response"][0]
             self.assertEqual(final_row["summary_status"], "sent")
             self.assertEqual(final_row["narrated_status"], "pending")

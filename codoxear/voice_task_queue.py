@@ -18,7 +18,7 @@ def voice_for_session(session_id: str) -> str:
     return DEFAULT_VOICES[int(token[:8], 16) % len(DEFAULT_VOICES)]
 
 
-def merge_narration_tasks(older: AnnouncementTask, newer: AnnouncementTask) -> AnnouncementTask:
+def merge_commentary_tasks(older: AnnouncementTask, newer: AnnouncementTask) -> AnnouncementTask:
     source_message_ids = tuple(dict.fromkeys((*older.source_message_ids, *newer.source_message_ids)))
     parts = [part for part in (older.source_text, newer.source_text) if part]
     return AnnouncementTask(
@@ -26,7 +26,7 @@ def merge_narration_tasks(older: AnnouncementTask, newer: AnnouncementTask) -> A
         source_message_ids=source_message_ids,
         session_id=newer.session_id,
         session_display_name=newer.session_display_name,
-        message_class="narration",
+        message_class="commentary",
         source_text="\n\n".join(parts),
         spoken_text="",
         notification_text="",
@@ -51,8 +51,8 @@ def enqueue_announcement_task(queue: list[AnnouncementTask], new_task: Announcem
             continue
         if insert_index is None:
             insert_index = len(kept)
-        if new_task.message_class == "narration":
-            task_to_enqueue = merge_narration_tasks(queued, task_to_enqueue)
+        if new_task.message_class == "commentary":
+            task_to_enqueue = merge_commentary_tasks(queued, task_to_enqueue)
         else:
             replaced.append(queued)
     if insert_index is None:

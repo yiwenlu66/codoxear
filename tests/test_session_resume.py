@@ -1190,7 +1190,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             self.assertEqual(len(messages), 1)
             self.assertEqual(messages[0].text, "fresh reply after resume")
 
-    def test_claude_split_tool_delta_delivery_keeps_final_as_narration(self) -> None:
+    def test_claude_split_tool_delta_delivery_keeps_final_as_commentary(self) -> None:
         with TemporaryDirectory() as td:
             root = Path(td)
             log_path = root / "claude.jsonl"
@@ -1232,7 +1232,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             self.assertEqual(len(voice_push.calls), 1)
             messages = voice_push.calls[0]["messages"]
             self.assertEqual(len(messages), 1)
-            self.assertEqual(messages[0].message_class, "narration")
+            self.assertEqual(messages[0].message_class, "commentary")
 
     def test_discover_existing_binds_open_rollout_when_sidecar_has_no_log(self) -> None:
         with TemporaryDirectory() as td:

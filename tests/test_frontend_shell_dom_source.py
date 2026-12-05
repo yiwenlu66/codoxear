@@ -64,7 +64,7 @@ def render_shell_parents() -> dict[str, str | None]:
           createVoiceDom: () => ({{
             announceBtn: createNode(), liveAudio: createNode(), voiceSettingsSection: createNode(),
             voiceSettingsStatus: createNode(), voiceBaseUrlInput: createNode(), voiceApiKeyInput: createNode(),
-            voiceClearApiKeyToggle: createNode(), narrationSettingToggle: createNode(),
+            voiceClearApiKeyToggle: createNode(), commentarySettingToggle: createNode(),
             unattendedPromptInput: createNode(), unattendedPromptResetBtn: createNode(),
             voiceSettingsCancelBtn: createNode(), voiceSettingsSaveBtn: createNode(),
           }}),

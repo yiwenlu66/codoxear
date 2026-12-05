@@ -445,7 +445,7 @@ function requireFunction(value, name) {
 </ul>
 <div class="muted">Announcements and notifications</div>
 <ul class="md">
-  <li><b>Announcement</b> is a per-browser toggle. It plays the shared server audio stream and announces every end-of-turn response. Narration announcements are optional in Settings.</li>
+  <li><b>Announcement</b> is a per-browser toggle. It plays the shared server audio stream and announces every end-of-turn response. Commentary announcements are optional in Settings.</li>
   <li><b>Notification</b> is a per-browser toggle. On desktop it enables live browser notifications for final responses. On iPhone/iPad it can also enable Web Push when you use the installed Home Screen app over HTTPS.</li>
   <li>If Announcement cannot be enabled yet, open <b>Settings</b> and fill in the OpenAI-compatible API base URL and API key used for summarization and speech.</li>
 </ul>`,
@@ -613,7 +613,7 @@ function requireFunction(value, name) {
       voiceBaseUrlInput,
       voiceApiKeyInput,
       voiceClearApiKeyToggle,
-      narrationSettingToggle,
+      commentarySettingToggle,
       unattendedPromptInput,
       unattendedPromptResetBtn,
       voiceSettingsCancelBtn,
@@ -636,7 +636,7 @@ function requireFunction(value, name) {
       editSnoozeCustomRow, editDependencyBtn, editDependencyMenu, editDependencyField,
       editSaveBtn, editViewer, announceBtn, liveAudio, voiceSettingsSection,
       voiceSettingsStatus, voiceBaseUrlInput, voiceApiKeyInput,
-      voiceClearApiKeyToggle, narrationSettingToggle, unattendedPromptInput,
+      voiceClearApiKeyToggle, commentarySettingToggle, unattendedPromptInput,
       unattendedPromptResetBtn, voiceSettingsCancelBtn, voiceSettingsSaveBtn
     });
   }

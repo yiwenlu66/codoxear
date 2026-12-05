@@ -111,7 +111,7 @@ Anyone reading this file in a future session should:
 
 ## 2026-09-11 — Voice announcements failing: invalid OpenAI key (resolved)
 
-- Symptom: all voice narrations erroring. Voice errors surface ONLY in
+- Symptom: all voice commentarys erroring. Voice errors surface ONLY in
   `~/.local/share/codoxear/voice_delivery_ledger.json` (`narrated_status`/`last_error`);
   journald has no voice logging.
 - Root cause: `voice_settings.json` held a revoked/wrong OpenAI key (saved via UI 12:34);

@@ -305,7 +305,7 @@ def test_pi_nonterminal_thinking_does_not_project_no_response() -> None:
     assert all(ev["text"] != _NO_RESPONSE_TEXT for ev in events)
 
 
-def test_pi_length_visible_text_projects_narration_not_final_response() -> None:
+def test_pi_length_visible_text_projects_commentary_not_final_response() -> None:
     records = [
         _rec(
             {
@@ -331,7 +331,7 @@ def test_pi_length_visible_text_projects_narration_not_final_response() -> None:
     events = _extract_positioned_chat_events(records)
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == "partial before compaction"
-    assert events[1]["message_class"] == "narration"
+    assert events[1]["message_class"] == "commentary"
     assert events[1]["message_class"] != "final_response"
     assert all(ev["text"] != _NO_RESPONSE_TEXT for ev in events)
 
@@ -409,9 +409,9 @@ def test_pi_length_text_compaction_continuation_does_not_insert_false_no_respons
     assert events[2]["kind"] == "compaction"
     assert "text" not in events[2]
     assert events[1]["text"] == "partial before compaction"
-    assert events[1]["message_class"] == "narration"
+    assert events[1]["message_class"] == "commentary"
     assert events[-1]["text"] == "continuing with a tool"
-    assert events[-1]["message_class"] == "narration"
+    assert events[-1]["message_class"] == "commentary"
     assert all(ev.get("text") != _NO_RESPONSE_TEXT for ev in events)
 
 
@@ -1001,18 +1001,18 @@ def test_event_msg_agent_message_final_answer_projects_as_final_response() -> No
     assert all(ev["text"] != _NO_RESPONSE_TEXT for ev in events)
 
 
-def test_event_msg_agent_message_non_final_projects_as_narration() -> None:
-    """event_msg agent_message without phase=final_answer renders as narration."""
+def test_event_msg_agent_message_non_final_projects_as_commentary() -> None:
+    """event_msg agent_message without phase=final_answer renders as commentary."""
     records = [
         _rec({"type": "event_msg", "ts": 1.0, "payload": {"type": "user_message", "message": "hi"}}, start=0),
         _rec({"type": "event_msg", "ts": 2.0, "payload": {"type": "agent_message", "phase": "reasoning", "message": "thinking aloud"}}, start=10),
         _rec({"type": "event_msg", "ts": 3.0, "payload": {"type": "task_complete", "turn_id": "t1"}}, start=20),
     ]
     events = _extract_positioned_chat_events(records)
-    # narration is still a visible assistant event → suppresses no-response.
+    # commentary is still a visible assistant event → suppresses no-response.
     assert [ev["role"] for ev in events] == ["user", "assistant"]
     assert events[1]["text"] == "thinking aloud"
-    assert events[1]["message_class"] == "narration"
+    assert events[1]["message_class"] == "commentary"
     assert all(ev["text"] != _NO_RESPONSE_TEXT for ev in events)
 
 

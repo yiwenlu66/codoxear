@@ -82,7 +82,7 @@ def test_codex_child_header_drives_count_source_and_normalized_event(tmp_path: P
     assert event == {
         "role": "assistant",
         "text": "Subagent started (thread child-th)",
-        "message_class": "narration",
+        "message_class": "commentary",
         "message_id": "codex-subagent:child-thread",
         "ts": 1_785_888_000.0,
     }
@@ -107,6 +107,6 @@ def test_cc_hook_record_drives_count_source_and_normalized_event(tmp_path: Path,
     assert runs[CC_SESSION_ID][0]["event"] == {
         "role": "assistant",
         "text": "Subagent started — Explore",
-        "message_class": "narration",
+        "message_class": "commentary",
         "message_id": "cc-subagent:agent-abc",
     }

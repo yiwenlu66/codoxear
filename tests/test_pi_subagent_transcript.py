@@ -25,7 +25,7 @@ def test_pi_backend_normalizes_subagent_notices_but_excludes_generic_coordinatio
     assert pi.chat_event_from_log_row(notice) == {
         "role": "assistant",
         "text": "Subagent progress update (run abcdef12): executor finished the inspection",
-        "message_class": "narration",
+        "message_class": "commentary",
         "message_id": "pi-subagent:notice-1",
         "ts": 1_785_888_000.0,
     }
@@ -40,7 +40,7 @@ def test_pi_backend_normalizes_subagent_notices_but_excludes_generic_coordinatio
     assert pi.chat_event_from_log_row(intercom) == {
         "role": "assistant",
         "text": "Subagent needs attention",
-        "message_class": "narration",
+        "message_class": "commentary",
         "message_id": "pi-subagent:intercom-1",
         "ts": 1_785_888_001.0,
     }

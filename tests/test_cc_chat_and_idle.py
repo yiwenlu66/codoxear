@@ -42,7 +42,7 @@ class TestCcChatAndIdle(unittest.TestCase):
         self.assertEqual(events[0]["text"], "hello")
         self.assertEqual(events[1]["role"], "assistant")
         self.assertEqual(events[1]["text"], "Hi")
-        self.assertEqual(events[1]["message_class"], "narration")
+        self.assertEqual(events[1]["message_class"], "commentary")
         self.assertEqual(meta["thinking"], 1)
         self.assertEqual(meta["tool"], 1)
         self.assertEqual(diag["tool_names"], ["Bash"])
@@ -84,7 +84,7 @@ class TestCcChatAndIdle(unittest.TestCase):
                 assistant([{"type": "text", "text": "done"}], stop_reason="end_turn"),
             ]
         )
-        self.assertEqual(events[-1]["message_class"], "narration")
+        self.assertEqual(events[-1]["message_class"], "commentary")
         self.assertFalse(flags["turn_end"])
 
     def test_cc_live_delta_at_eof_does_not_scan_prior_context(self) -> None:
@@ -112,7 +112,7 @@ class TestCcChatAndIdle(unittest.TestCase):
             assistant([{"type": "text", "text": "done"}], stop_reason="end_turn"),
         ]
         events, _meta, flags, _diag = _extract_chat_events(rows)
-        self.assertEqual(events[-1]["message_class"], "narration")
+        self.assertEqual(events[-1]["message_class"], "commentary")
         self.assertFalse(flags["turn_end"])
 
     def test_cc_top_level_tool_use_result_clears_pending_tool(self) -> None:
@@ -176,17 +176,17 @@ class TestCcChatAndIdle(unittest.TestCase):
             assistant([{"type": "text", "text": "done"}], stop_reason="end_turn"),
         ]
         events, _meta, flags, _diag = _extract_chat_events(rows)
-        self.assertEqual(events[-1]["message_class"], "narration")
+        self.assertEqual(events[-1]["message_class"], "commentary")
         self.assertFalse(flags["turn_end"])
         delivery = _extract_delivery_messages(rows)
-        self.assertEqual(delivery[-1].message_class, "narration")
+        self.assertEqual(delivery[-1].message_class, "commentary")
         with TemporaryDirectory() as td:
             path = Path(td) / "session.jsonl"
             write_log(path, rows)
             tail_events, _before, _after, _has_older = _read_chat_tail_page(path, limit=10)
-            self.assertEqual(tail_events[-1]["message_class"], "narration")
+            self.assertEqual(tail_events[-1]["message_class"], "commentary")
             live_events, _next, _meta, live_flags, _diag, _token = _read_chat_live_delta(path, after_byte=0)
-            self.assertEqual(live_events[-1]["message_class"], "narration")
+            self.assertEqual(live_events[-1]["message_class"], "commentary")
             self.assertFalse(live_flags["turn_end"])
             self.assertFalse(_compute_idle_from_log(path))
 
@@ -200,16 +200,16 @@ class TestCcChatAndIdle(unittest.TestCase):
             ]
             write_log(path, rows)
             tail_events, _before, _after, _has_older = _read_chat_tail_page(path, limit=10)
-            self.assertEqual(tail_events[-1]["message_class"], "narration")
+            self.assertEqual(tail_events[-1]["message_class"], "commentary")
             live_events, _next, _meta, flags, _diag, _token = _read_chat_live_delta(path, after_byte=0)
-            self.assertEqual(live_events[-1]["message_class"], "narration")
+            self.assertEqual(live_events[-1]["message_class"], "commentary")
             self.assertFalse(flags["turn_end"])
             first_two_bytes = len(json.dumps(rows[0]) + "\n" + json.dumps(rows[1]) + "\n")
             split_events, _next, _meta, split_flags, _diag, _token = _read_chat_live_delta(path, after_byte=first_two_bytes)
-            self.assertEqual(split_events[-1]["message_class"], "narration")
+            self.assertEqual(split_events[-1]["message_class"], "commentary")
             self.assertFalse(split_flags["turn_end"])
 
-    def test_cc_delivery_final_text_with_pending_tool_is_narration(self) -> None:
+    def test_cc_delivery_final_text_with_pending_tool_is_commentary(self) -> None:
         messages = _extract_delivery_messages(
             [
                 assistant([{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}], stop_reason="tool_use"),
@@ -217,7 +217,7 @@ class TestCcChatAndIdle(unittest.TestCase):
             ]
         )
         self.assertEqual(len(messages), 1)
-        self.assertEqual(messages[0].message_class, "narration")
+        self.assertEqual(messages[0].message_class, "commentary")
 
     def test_cc_delivery_split_delta_uses_seeded_pending_tool_state(self) -> None:
         with TemporaryDirectory() as td:
@@ -228,7 +228,7 @@ class TestCcChatAndIdle(unittest.TestCase):
             pending = _cc_pending_tool_ids_before(path, len(first))
         messages = _extract_delivery_messages([second_obj], initial_cc_pending_tool_ids=pending)
         self.assertEqual(len(messages), 1)
-        self.assertEqual(messages[0].message_class, "narration")
+        self.assertEqual(messages[0].message_class, "commentary")
 
     def test_cc_idle_heuristic(self) -> None:
         with TemporaryDirectory() as td:
@@ -315,7 +315,7 @@ class TestCcChatAndIdle(unittest.TestCase):
             self.assertEqual(_cc_pending_tool_ids_before(path, final_offset, max_scan_bytes=8 * 1024 * 1024), set())
             self.assertFalse(_compute_idle_from_log(path))
             live_events, _next, _meta, flags, _diag, _token = _read_chat_live_delta(path, after_byte=final_offset)
-            self.assertEqual(live_events[-1]["message_class"], "narration")
+            self.assertEqual(live_events[-1]["message_class"], "commentary")
             self.assertFalse(flags["turn_end"])
 
     def test_cc_idle_expands_tail_for_later_context_without_user_start(self) -> None:

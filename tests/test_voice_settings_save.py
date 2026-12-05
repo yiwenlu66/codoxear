@@ -58,7 +58,7 @@ def run_voice_settings_save_harness() -> dict:
 
         const dom = {{
           announceBtn: node(), notificationBtn: node(), liveAudio: node(),
-          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), narrationSettingToggle: node(),
+          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), commentarySettingToggle: node(),
           voiceSettingsCancelBtn: node(), voiceSettingsSaveBtn: node(),
         }};
         const documentTarget = {{ activeElement: null, contains: () => true, createElement: () => node() }};
@@ -102,7 +102,7 @@ def run_voice_settings_save_harness() -> dict:
             if (url === "/api/settings/voice") {{
               return {{
                 ...(body || {{
-                  tts_enabled_for_narration: false,
+                  tts_enabled_for_commentary: false,
                   tts_enabled_for_final_response: true,
                   tts_base_url: "https://api.openai.com/v1",
                   tts_api_key: "",
@@ -129,7 +129,7 @@ def run_voice_settings_save_harness() -> dict:
         (async () => {{
           await controller.loadVoiceSettings();
           dom.voiceBaseUrlInput.value = "https://voice.example/v1";
-          dom.narrationSettingToggle.onchange({{ target: {{ checked: true }} }});
+          dom.commentarySettingToggle.onchange({{ target: {{ checked: true }} }});
           await dom.voiceSettingsSaveBtn.onclick();
 
           await dom.notificationBtn.onclick({{ preventDefault() {{}}, stopPropagation() {{}} }});
@@ -148,11 +148,11 @@ def run_voice_settings_save_harness() -> dict:
     return json.loads(completed.stdout)
 
 
-def test_voice_settings_save_posts_narration_change_and_primes_notification_audio() -> None:
+def test_voice_settings_save_posts_commentary_change_and_primes_notification_audio() -> None:
     result = run_voice_settings_save_harness()
 
     assert result["settingsSave"] == {
-        "tts_enabled_for_narration": True,
+        "tts_enabled_for_commentary": True,
         "tts_enabled_for_final_response": True,
         "tts_base_url": "https://voice.example/v1",
         "tts_api_key": "",

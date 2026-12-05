@@ -54,7 +54,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
     const voiceBaseUrlInput = el("input", { id: "voiceBaseUrlInput", type: "text", autocomplete: "off", spellcheck: "false", autocorrect: "off", autocapitalize: "off" });
     const voiceApiKeyInput = el("input", { id: "voiceApiKeyInput", type: "password", autocomplete: "off", spellcheck: "false" });
     const voiceClearApiKeyToggle = el("input", { id: "voiceClearApiKeyToggle", type: "checkbox" });
-    const narrationSettingToggle = el("input", { id: "narrationSettingToggle", type: "checkbox" });
+    const commentarySettingToggle = el("input", { id: "commentarySettingToggle", type: "checkbox" });
     const unattendedPromptInput = el("textarea", {
       id: "unattendedPromptInput",
       rows: "6",
@@ -86,7 +86,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
         el("label", { class: "checkField" }, [voiceClearApiKeyToggle, el("span", { text: "Clear saved API key" })]),
       ]),
       el("div", { class: "field" }, [
-        el("label", { class: "checkField" }, [narrationSettingToggle, el("span", { text: "Announce narration messages" })]),
+        el("label", { class: "checkField" }, [commentarySettingToggle, el("span", { text: "Announce commentary messages" })]),
       ]),
       el("div", { class: "field" }, [
         el("span", { class: "fieldLabel", text: "Unattended mode prompt" }),
@@ -105,7 +105,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
       voiceBaseUrlInput,
       voiceApiKeyInput,
       voiceClearApiKeyToggle,
-      narrationSettingToggle,
+      commentarySettingToggle,
       unattendedPromptInput,
       unattendedPromptResetBtn,
       voiceSettingsCancelBtn,
@@ -123,7 +123,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
     const voiceBaseUrlInput = requireNode(options.voiceBaseUrlInput, "voiceBaseUrlInput");
     const voiceApiKeyInput = requireNode(options.voiceApiKeyInput, "voiceApiKeyInput");
     const voiceClearApiKeyToggle = requireNode(options.voiceClearApiKeyToggle, "voiceClearApiKeyToggle");
-    const narrationSettingToggle = requireNode(options.narrationSettingToggle, "narrationSettingToggle");
+    const commentarySettingToggle = requireNode(options.commentarySettingToggle, "commentarySettingToggle");
     const unattendedPromptInput = options.unattendedPromptInput ? requireNode(options.unattendedPromptInput, "unattendedPromptInput") : null;
     const unattendedPromptResetBtn = options.unattendedPromptResetBtn ? requireNode(options.unattendedPromptResetBtn, "unattendedPromptResetBtn") : null;
     const voiceSettingsCancelBtn = requireNode(options.voiceSettingsCancelBtn, "voiceSettingsCancelBtn");
@@ -162,7 +162,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
 
     let voiceSaveTimer = null;
     let voiceSettings = {
-      tts_enabled_for_narration: false,
+      tts_enabled_for_commentary: false,
       tts_enabled_for_final_response: true,
       tts_base_url: "https://api.openai.com/v1",
       tts_api_key: "",
@@ -484,7 +484,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
         voiceApiKeyInput.placeholder = voiceSettings.has_tts_api_key ? "Saved API key (leave blank to keep)" : "Enter API key";
       }
       if (voiceClearApiKeyToggle) voiceClearApiKeyToggle.checked = false;
-      if (narrationSettingToggle) narrationSettingToggle.checked = !!voiceSettings.tts_enabled_for_narration;
+      if (commentarySettingToggle) commentarySettingToggle.checked = !!voiceSettings.tts_enabled_for_commentary;
       if (unattendedPromptInput && !unattendedPromptInput.matches(":focus")) {
         unattendedPromptInput.value = String(unattendedPrompt.prompt || unattendedPrompt.default_prompt || "");
       }
@@ -575,7 +575,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
     async function saveVoiceSettings() {
       const clearApiKey = !!(voiceClearApiKeyToggle && voiceClearApiKeyToggle.checked);
       const payload = {
-        tts_enabled_for_narration: !!voiceSettings.tts_enabled_for_narration,
+        tts_enabled_for_commentary: !!voiceSettings.tts_enabled_for_commentary,
         tts_enabled_for_final_response: true,
         tts_base_url: String(voiceBaseUrlInput.value || voiceSettings.tts_base_url || "").trim(),
         tts_api_key: clearApiKey ? "" : String(voiceApiKeyInput.value || "").trim(),
@@ -718,8 +718,8 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
       liveAudioSuspectSinceTs = 0;
       updateVoiceUi();
     });
-    narrationSettingToggle.onchange = (e) => {
-      voiceSettings.tts_enabled_for_narration = Boolean(e.target.checked);
+    commentarySettingToggle.onchange = (e) => {
+      voiceSettings.tts_enabled_for_commentary = Boolean(e.target.checked);
       scheduleVoiceSave();
     };
     if (unattendedPromptResetBtn) {
@@ -760,7 +760,7 @@ import * as CodoxearVoiceHelpers from "./app_voice_helpers.js";
       notificationRuntime.dispose();
       settingsOpen = false;
       announceBtn.onclick = null;
-      narrationSettingToggle.onchange = null;
+      commentarySettingToggle.onchange = null;
       if (unattendedPromptResetBtn) unattendedPromptResetBtn.onclick = null;
       voiceSettingsCancelBtn.onclick = null;
       voiceSettingsSaveBtn.onclick = null;

@@ -94,7 +94,7 @@ class TestCcBackendRegistration(unittest.TestCase):
         self.assertEqual(pending, set())
         pending = {"tool-a"}
         cc_assistant = cc.chat_event_from_log_row({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "working"}], "stop_reason": "end_turn"}}, cc_pending_tool_ids=pending)
-        self.assertEqual(cc_assistant["message_class"], "narration")
+        self.assertEqual(cc_assistant["message_class"], "commentary")
 
     def test_backend_adapters_own_row_busy_predicates(self) -> None:
         pi = get_agent_backend("pi")

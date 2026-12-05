@@ -265,12 +265,12 @@ dependencies are focused dataclass records
   `_extract_delivery_messages` applies `pi_log_row_is_transcript_excluded`, so
   every `custom_message` envelope (intercom, subagent control, supervisor
   updates) and every tagged harness row is agent plumbing — never announced
-  and never a feed item. Speakable classes are only `narration` and
+  and never a feed item. Speakable classes are only `commentary` and
   `final_response`.
 - The TTS speech boundary is sanitized: `_sanitize_spoken_text`
   (`voice_push_state.py`) strips UUIDs, hex hashes, and long numeric IDs from
   anything synthesized, covering both the LLM-summary path and the verbatim
-  short-message path (narration under 15 words skips summarization).
+  short-message path (commentary under 15 words skips summarization).
 - Per-session announcement voice is deterministic:
   `DEFAULT_VOICES[sha256(sock-stem session_id)[:8] mod 13]`. The catalog is
   male-skewed (7 male-leaning of 13); the mapping itself is uniform.

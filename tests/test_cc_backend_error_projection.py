@@ -2,7 +2,7 @@
 
 Claude Code logs API/gateway/provider failures as synthetic assistant rows
 with ``isApiErrorMessage: true``. Before the fix, these rows were extracted
-as normal assistant text and classified as ``narration`` — the error was
+as normal assistant text and classified as ``commentary`` — the error was
 visible in the transcript but without error styling, without closing the
 turn, and without clearing the busy indicator. These tests verify the
 correct projection: ``message_class == "error"``, ``turn_end == True``,
@@ -178,7 +178,7 @@ class TestCcApiErrorNormalUnaffected(unittest.TestCase):
         self.assertEqual(events[-1]["message_class"], "final_response")
         self.assertTrue(flags["turn_end"])
 
-    def test_normal_cc_narration_still_narration(self) -> None:
+    def test_normal_cc_commentary_still_commentary(self) -> None:
         events, _meta, flags, _diag = _extract_chat_events([
             _user(),
             {
@@ -188,7 +188,7 @@ class TestCcApiErrorNormalUnaffected(unittest.TestCase):
                 "message": {"role": "assistant", "content": [{"type": "text", "text": "working"}], "stop_reason": "tool_use"},
             },
         ])
-        self.assertEqual(events[-1]["message_class"], "narration")
+        self.assertEqual(events[-1]["message_class"], "commentary")
         self.assertFalse(flags["turn_end"])
 
 
@@ -291,7 +291,7 @@ class TestCcApiErrorLogIdleReducer(unittest.TestCase):
             ])
             self.assertIs(_compute_idle_from_log(path), True)
 
-    def test_normal_cc_narration_still_busy_via_reducer(self) -> None:
+    def test_normal_cc_commentary_still_busy_via_reducer(self) -> None:
         with TemporaryDirectory() as td:
             path = Path(td) / "cc-session.jsonl"
             _write_log(path, [

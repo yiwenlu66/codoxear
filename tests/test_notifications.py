@@ -56,7 +56,7 @@ def run_voice_vm() -> dict:
         }}
         const dom = {{
           announceBtn: node(), notificationBtn: node(), liveAudio: node(),
-          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), narrationSettingToggle: node(),
+          voiceSettingsStatus: node(), voiceBaseUrlInput: node(), voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), commentarySettingToggle: node(),
           voiceSettingsCancelBtn: node(), voiceSettingsSaveBtn: node(),
         }};
         const documentTarget = {{ activeElement: null, contains: () => true, createElement: () => node() }};
@@ -158,7 +158,7 @@ def test_tagged_harness_rows_are_excluded_from_delivery() -> None:
                 "role": "assistant",
                 "stopReason": "end_turn",
                 "metadata": {"source": "harness"},
-                "content": [{"type": "text", "text": "harness-injected narration"}],
+                "content": [{"type": "text", "text": "harness-injected commentary"}],
             },
         }
     ]

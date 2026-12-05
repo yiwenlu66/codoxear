@@ -448,7 +448,7 @@ import * as CodoxearWiring from "./app_wiring.js";
       editSnoozeCustomRow, editDependencyBtn, editDependencyMenu, editDependencyField,
       editSaveBtn, editViewer, announceBtn, liveAudio, voiceSettingsSection,
       voiceSettingsStatus, voiceBaseUrlInput, voiceApiKeyInput,
-      voiceClearApiKeyToggle, narrationSettingToggle, unattendedPromptInput,
+      voiceClearApiKeyToggle, commentarySettingToggle, unattendedPromptInput,
       unattendedPromptResetBtn, voiceSettingsCancelBtn, voiceSettingsSaveBtn
         } = applicationModalDOM;
 
@@ -924,7 +924,7 @@ import * as CodoxearWiring from "./app_wiring.js";
             voiceBaseUrlInput,
             voiceApiKeyInput,
             voiceClearApiKeyToggle,
-            narrationSettingToggle,
+            commentarySettingToggle,
             unattendedPromptInput,
             unattendedPromptResetBtn,
             voiceSettingsCancelBtn,

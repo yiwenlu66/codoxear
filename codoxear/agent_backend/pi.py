@@ -200,7 +200,7 @@ class PiBackend(AgentBackend):
         row_type = row.get("type")
         # Pi writes harness coordination rows for subagent progress and
         # results.  Normalize their user-meaningful summaries as assistant
-        # narration; generic coordination traffic remains private.
+        # commentary; generic coordination traffic remains private.
         if row_type == "active_long_running":
             return None
         if row_type == "custom_message":
@@ -217,7 +217,7 @@ class PiBackend(AgentBackend):
                 summary = _pi_subagent_intercom_summary(content)
             else:
                 summary = None
-            return self._subagent_narration_event(row, summary) if summary else None
+            return self._subagent_commentary_event(row, summary) if summary else None
         if row_type != "message":
             return None
         user_text = pi_user_text(row)
@@ -236,7 +236,7 @@ class PiBackend(AgentBackend):
         assistant_text = pi_assistant_text(row)
         if isinstance(assistant_text, str) and assistant_text:
             ts = _event_ts(row)
-            message_class = "final_response" if pi_assistant_is_final_turn_end(row) else "narration"
+            message_class = "final_response" if pi_assistant_is_final_turn_end(row) else "commentary"
             event = {
                 "role": "assistant",
                 "text": assistant_text,
@@ -263,7 +263,7 @@ class PiBackend(AgentBackend):
         return None
 
     @staticmethod
-    def _subagent_narration_event(row: Mapping[str, Any], text: str) -> dict[str, Any]:
+    def _subagent_commentary_event(row: Mapping[str, Any], text: str) -> dict[str, Any]:
         from ..rollout_events import _event_ts
         from ..rollout_events import _text_message_id
 
@@ -272,7 +272,7 @@ class PiBackend(AgentBackend):
         event_id = (
             row_id
             if isinstance(row_id, str) and row_id
-            else _text_message_id(message_class="narration", text=text, ts=ts)
+            else _text_message_id(message_class="commentary", text=text, ts=ts)
         )
         return emit_subagent_event("pi", event_id=event_id, text=text, ts=ts)
 

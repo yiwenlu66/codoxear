@@ -32,7 +32,7 @@ def run_voice_resume_harness() -> dict:
           const dom = {{
             announceBtn: node(), notificationBtn: node(), liveAudio: node(),
             voiceSettingsStatus: node(), voiceBaseUrlInput: node(),
-            voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), narrationSettingToggle: node(),
+            voiceApiKeyInput: node(), voiceClearApiKeyToggle: node(), commentarySettingToggle: node(),
             voiceSettingsCancelBtn: node(), voiceSettingsSaveBtn: node(),
           }};
           return ctx.window.CodoxearVoice.createVoiceController({{
@@ -61,7 +61,7 @@ def run_voice_resume_harness() -> dict:
                 return {{ active_listener_count: server.listeners.size }};
               }}
               if (url === "/api/settings/voice") return {{
-                tts_enabled_for_narration: false, tts_enabled_for_final_response: true,
+                tts_enabled_for_commentary: false, tts_enabled_for_final_response: true,
                 tts_base_url: "https://api.openai.com/v1", has_tts_api_key: true,
                 audio: {{ queue_depth: 0, segment_count: 0, last_error: "", stream_url: "/api/audio/live.m3u8", active_listener_count: server.listeners.size }},
                 notifications: {{ enabled_devices: 0, total_devices: 0, vapid_public_key: "" }},

@@ -95,7 +95,7 @@ class CodexBackend(AgentBackend):
                 if not isinstance(message, str) or not message.strip():
                     return None
                 ts = _event_ts(row)
-                message_class = "final_response" if payload.get("phase") == "final_answer" else "narration"
+                message_class = "final_response" if payload.get("phase") == "final_answer" else "commentary"
                 event = {
                     "role": "assistant",
                     "text": message,
@@ -145,7 +145,7 @@ class CodexBackend(AgentBackend):
                 return None
             text = "".join(out_text_parts)
             ts = _event_ts(row)
-            message_class = "final_response" if (payload.get("phase") == "final_answer" or payload.get("end_turn") is True) else "narration"
+            message_class = "final_response" if (payload.get("phase") == "final_answer" or payload.get("end_turn") is True) else "commentary"
             event = {
                 "role": "assistant",
                 "text": text,

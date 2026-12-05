@@ -37,7 +37,7 @@ def _extract_delivery_messages(
         text = ""
         # Delivery reuses the transcript's structural exclusion: harness
         # coordination rows (every custom_message envelope, tagged plumbing)
-        # are agent-internal traffic and never speakable narration.
+        # are agent-internal traffic and never speakable commentary.
         if pi_log_row_is_transcript_excluded(obj):
             continue
         if typ == "user":
@@ -54,14 +54,14 @@ def _extract_delivery_messages(
             text = pi_assistant_text(obj) or ""
             if not text.strip():
                 continue
-            message_class = "final_response" if pi_assistant_is_final_turn_end(obj) else "narration"
+            message_class = "final_response" if pi_assistant_is_final_turn_end(obj) else "commentary"
         elif typ == "assistant":
             if cc_assistant_tool_use_count(obj) > 0:
                 cc_pending_tool_ids.update(cc_assistant_pending_tool_use_ids(obj))
             text = cc_assistant_text(obj) or ""
             if not text.strip():
                 continue
-            message_class = "final_response" if cc_assistant_is_final_turn_end(obj) and not cc_pending_tool_ids else "narration"
+            message_class = "final_response" if cc_assistant_is_final_turn_end(obj) and not cc_pending_tool_ids else "commentary"
         elif typ == "event_msg":
             payload = obj.get("payload")
             if not isinstance(payload, dict):
@@ -72,7 +72,7 @@ def _extract_delivery_messages(
             if not isinstance(message, str) or not message.strip():
                 continue
             text = message
-            message_class = "final_response" if payload.get("phase") == "final_answer" else "narration"
+            message_class = "final_response" if payload.get("phase") == "final_answer" else "commentary"
         elif typ == "response_item":
             payload = obj.get("payload")
             if not isinstance(payload, dict):
@@ -89,7 +89,7 @@ def _extract_delivery_messages(
             text = "".join(text_parts)
             if not text.strip():
                 continue
-            message_class = "final_response" if (payload.get("phase") == "final_answer" or payload.get("end_turn") is True) else "narration"
+            message_class = "final_response" if (payload.get("phase") == "final_answer" or payload.get("end_turn") is True) else "commentary"
         else:
             continue
         text = _strip_oai_mem_citation_tail(text)

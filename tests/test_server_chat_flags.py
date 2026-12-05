@@ -166,7 +166,7 @@ class TestServerChatFlags(unittest.TestCase):
         self.assertEqual(meta["tool"], 0)
         self.assertEqual(diag["tool_names"], [])
 
-    def test_pi_message_counts_thinking_and_tool_use_as_narration(self) -> None:
+    def test_pi_message_counts_thinking_and_tool_use_as_commentary(self) -> None:
         events, meta, flags, diag = _extract_chat_events(
             [
                 {
@@ -183,7 +183,7 @@ class TestServerChatFlags(unittest.TestCase):
             ]
         )
         self.assertFalse(flags["turn_end"])
-        self.assertEqual(events[0]["message_class"], "narration")
+        self.assertEqual(events[0]["message_class"], "commentary")
         self.assertEqual(meta["thinking"], 1)
         self.assertEqual(meta["tool"], 1)
         self.assertEqual(diag["last_tool"], "pi_tool")
@@ -287,7 +287,7 @@ class TestServerChatFlags(unittest.TestCase):
         self.assertIn("interrupted", event["text"])
         self.assertIn("partial", event["text"])
 
-    def test_final_assistant_only_rejects_newer_narration(self) -> None:
+    def test_final_assistant_only_rejects_newer_commentary(self) -> None:
         with TemporaryDirectory() as td:
             path = Path(td) / "rollout.jsonl"
             path.write_text(
