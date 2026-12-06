@@ -632,3 +632,81 @@ def test_host_without_systemd_run_keeps_the_plain_tmux_invocation() -> None:
     launch_broker_process(_request(create_in_tmux=True), recorder=_recorder([]), deps=deps)
     new_session = next(call for call in calls if "new-session" in call)
     assert new_session[:2] == ["/usr/bin/tmux", "new-session"]
+
+def test_tmux_out_of_descriptors_raises_the_server_limit_and_retries_once() -> None:
+    """A full tmux server is a limit problem: raise it, then launch normally.
+
+    One descriptor per pane accumulates for the server's whole life, so a server
+    inherited from a 1024-limited shell fails every new session at 1024 panes.
+    Recovering must not require the reader to find the server pid by hand.
+    """
+    records: list[dict] = []
+    state = {"raised": False, "launches": 0, "calls": []}
+    limits_table = "RESOURCE DESCRIPTION                 SOFT   HARD\nNOFILE   max number of open files    1024 524288\n"
+
+    def run(argv: list[str], **kwargs):
+        state["calls"].append(list(argv))
+        if "display-message" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout="1062373\n", stderr="")
+        if argv[0].endswith("prlimit"):
+            if argv[-1].startswith("--nofile="):
+                state["raised"] = True
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            assert argv[-1] == "--nofile", argv
+            return subprocess.CompletedProcess(argv, 0, stdout=limits_table, stderr="")
+        if "new-window" in argv or "new-session" in argv:
+            state["launches"] += 1
+            if not state["raised"]:
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr="server exited unexpectedly: too many open files")
+            return subprocess.CompletedProcess(argv, 0, stdout="%9\n", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    result = launch_broker_process(
+        _request(create_in_tmux=True),
+        recorder=_recorder(records),
+        deps=_deps(run=run, which=lambda name: "/usr/bin/prlimit" if name == "prlimit" else None),
+    )
+
+    assert result["broker_pid"] == 5678
+    attempts = records[1]["tmux_attempts"]
+    raise_attempts = [item for item in attempts if item["cmd"] == "raise-nofile"]
+    assert len(raise_attempts) == 1, attempts
+    assert raise_attempts[0]["pid"] == "1062373"
+    assert raise_attempts[0]["returncode"] == 0
+    assert raise_attempts[0]["detail"] == "1024 -> 65536 of 524288"
+    assert ["/usr/bin/prlimit", "--pid", "1062373", "--nofile=65536:524288"] in state["calls"]
+    # The refused launch is retried after the limit moves, and the pane id that
+    # the caller records comes from the retry.
+    assert [item["cmd"] for item in attempts] == ["new-window", "raise-nofile", "new-window"]
+    assert attempts[-1]["returncode"] == 0
+    assert state["launches"] == 2
+
+
+def test_tmux_out_of_descriptors_without_headroom_names_the_fix() -> None:
+    records: list[dict] = []
+    limits_table = "RESOURCE DESCRIPTION                 SOFT   HARD\nNOFILE   max number of open files    1024 1024\n"
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs):
+        calls.append(list(argv))
+        if "display-message" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout="42\n", stderr="")
+        if argv[0].endswith("prlimit"):
+            return subprocess.CompletedProcess(argv, 0, stdout=limits_table, stderr="")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="server exited unexpectedly: too many open files")
+
+    with pytest.raises(LaunchProcessFailure) as err:
+        launch_broker_process(
+            _request(create_in_tmux=True),
+            recorder=_recorder(records),
+            deps=_deps(run=run, which=lambda name: "/usr/bin/prlimit" if name == "prlimit" else None),
+        )
+
+    record = err.value.record
+    assert record["stage"] == "tmux_launch"
+    message = record["error"]
+    assert "ran out of file descriptors" in message
+    assert "prlimit --pid <tmux server pid> --nofile=65536" in message
+    # A server with no headroom is never retried: nothing could change.
+    assert [item["cmd"] for item in record["tmux_attempts"]] == ["new-window", "raise-nofile"]
+    assert not any("--nofile=" in call[-1] for call in calls if call and call[0].endswith("prlimit"))

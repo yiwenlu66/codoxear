@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import secrets
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -48,6 +49,9 @@ class LaunchProcessDeps:
     wait_for_spawned_broker_meta: Callable[..., dict[str, Any]]
     tmux_pane_snapshot: Callable[..., dict[str, Any]]
     drain_stream: Callable[[Any], None]
+    # The descriptor remedy shells out to `prlimit`; resolving it through the
+    # same injected surface keeps every subprocess in tests on one seam.
+    which: Callable[[str], str | None] = shutil.which
 
 
 @dataclass(frozen=True)
@@ -221,6 +225,80 @@ def _tmux_duplicate_session(detail: str) -> bool:
     return "duplicate session" in detail.lower()
 
 
+def _tmux_out_of_descriptors(detail: str) -> bool:
+    """A server that ran out of file descriptors cannot open a new pane's pty.
+
+    One descriptor per pane accumulates for the life of the server, so a tmux
+    server started by a process with the old 1024 soft limit fails every new
+    session once it fills, with only "too many open files" to explain it.
+    """
+    low = detail.lower()
+    return "too many open files" in low
+
+
+# The ceiling worth taking: enough headroom that a server never fills again,
+# small enough to stay far below the kernel's per-user file-max.
+_TMUX_NOFILE_TARGET = 65536
+
+
+def _parse_prlimit_nofile(text: str) -> tuple[int, int] | None:
+    """Read the (soft, hard) limits out of `prlimit --nofile` output."""
+    for line in (text or "").splitlines():
+        fields = line.split()
+        if not fields or fields[0] != "NOFILE":
+            continue
+        numbers = [int(value) for value in fields if value.isdigit()]
+        if len(numbers) >= 2:
+            return numbers[-2], numbers[-1]
+    return None
+
+
+def _raise_tmux_server_nofile(
+    tmux_bin: str,
+    *,
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    env: dict[str, str],
+    attempts: list[dict[str, Any]],
+    which: Callable[[str], str | None] = shutil.which,
+) -> bool:
+    """Raise the running tmux server's descriptor limit, leaving the hard cap.
+
+    A server inherited its limit from whichever process created it, and tmux
+    cannot raise its own; the soft limit can be raised up to the hard cap
+    without privilege, which is exactly what a full server needs. Returns True
+    when the limit moved, so the caller can retry the launch it just lost.
+    """
+    prlimit_bin = which("prlimit")
+    if prlimit_bin is None:
+        attempts.append({"cmd": "raise-nofile", "ok": False, "detail": "prlimit is not installed"})
+        return False
+    pid_proc = run([tmux_bin, "display-message", "-p", "#{pid}"])
+    pid = (pid_proc.stdout or "").strip()
+    if not pid.isdigit():
+        attempts.append({"cmd": "raise-nofile", "ok": False, "detail": "no tmux server pid"})
+        return False
+    limits = _parse_prlimit_nofile(run([prlimit_bin, "--pid", pid, "--nofile"]).stdout or "")
+    if limits is None:
+        attempts.append({"cmd": "raise-nofile", "pid": pid, "ok": False, "detail": "unreadable descriptor limits"})
+        return False
+    soft, hard = limits
+    target = min(hard, _TMUX_NOFILE_TARGET)
+    if target <= soft:
+        attempts.append({"cmd": "raise-nofile", "pid": pid, "ok": False, "detail": f"server already at {soft} of a {hard} hard cap"})
+        return False
+    raised = run([prlimit_bin, "--pid", pid, f"--nofile={target}:{hard}"])
+    attempts.append(
+        {
+            "cmd": "raise-nofile",
+            "pid": pid,
+            "returncode": raised.returncode,
+            "detail": f"{soft} -> {target} of {hard}",
+            "stderr": (raised.stderr or "").strip(),
+        }
+    )
+    return raised.returncode == 0
+
+
 def _tmux_launch_fields(snapshot: dict[str, Any] | None = None, **fields: Any) -> dict[str, Any]:
     out = dict(snapshot or {})
     out.update(fields)
@@ -357,23 +435,40 @@ def _launch_tmux_broker(
         return deps.run(argv, capture_output=True, text=True, env=request.env, check=False)
 
     attempts: list[dict[str, Any]] = []
-    tmux_proc = tmux_run(new_window_argv)
-    attempts.append({"cmd": "new-window", "returncode": tmux_proc.returncode, "stderr": (tmux_proc.stderr or "").strip(), "stdout": (tmux_proc.stdout or "").strip()})
-    if tmux_proc.returncode != 0 and _tmux_missing_session(_tmux_detail(tmux_proc)):
-        tmux_proc = tmux_run(new_session_argv)
-        attempts.append({"cmd": "new-session", "returncode": tmux_proc.returncode, "stderr": (tmux_proc.stderr or "").strip(), "stdout": (tmux_proc.stdout or "").strip()})
-        if systemd_run_bin and tmux_proc.returncode != 0 and not (tmux_proc.stdout or "").strip() and _systemd_run_unusable(_tmux_detail(tmux_proc)):
-            # systemd-run itself can be unusable (no user manager, no bus). The
-            # session still has to start, so retry the bare invocation once.
-            tmux_proc = tmux_run(plain_new_session_argv)
-            attempts.append({"cmd": "new-session-bare", "returncode": tmux_proc.returncode, "stderr": (tmux_proc.stderr or "").strip(), "stdout": (tmux_proc.stdout or "").strip()})
-        if tmux_proc.returncode != 0 and _tmux_duplicate_session(_tmux_detail(tmux_proc)):
-            tmux_proc = tmux_run(new_window_argv)
-            attempts.append({"cmd": "new-window-after-duplicate", "returncode": tmux_proc.returncode, "stderr": (tmux_proc.stderr or "").strip(), "stdout": (tmux_proc.stdout or "").strip()})
+
+    def record_attempt(name: str, proc: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
+        attempts.append({"cmd": name, "returncode": proc.returncode, "stderr": (proc.stderr or "").strip(), "stdout": (proc.stdout or "").strip()})
+        return proc
+
+    def attempt_launch() -> subprocess.CompletedProcess[str]:
+        proc = record_attempt("new-window", tmux_run(new_window_argv))
+        if proc.returncode != 0 and _tmux_missing_session(_tmux_detail(proc)):
+            proc = record_attempt("new-session", tmux_run(new_session_argv))
+            if systemd_run_bin and proc.returncode != 0 and not (proc.stdout or "").strip() and _systemd_run_unusable(_tmux_detail(proc)):
+                # systemd-run itself can be unusable (no user manager, no bus). The
+                # session still has to start, so retry the bare invocation once.
+                proc = record_attempt("new-session-bare", tmux_run(plain_new_session_argv))
+            if proc.returncode != 0 and _tmux_duplicate_session(_tmux_detail(proc)):
+                proc = record_attempt("new-window-after-duplicate", tmux_run(new_window_argv))
+        return proc
+
+    tmux_proc = attempt_launch()
+    if tmux_proc.returncode != 0 and _tmux_out_of_descriptors(_tmux_detail(tmux_proc)):
+        # A full server is a limit problem, not a launch problem: raise the
+        # server's ceiling and give the same chain one more chance. The retry is
+        # worth it because nothing about the request was wrong.
+        if _raise_tmux_server_nofile(tmux_bin, run=tmux_run, env=request.env, attempts=attempts, which=deps.which):
+            tmux_proc = attempt_launch()
 
     tmux_pane_id = _clean_optional_text(tmux_proc.stdout)
     if tmux_proc.returncode != 0:
         detail = _tmux_detail(tmux_proc)
+        if _tmux_out_of_descriptors(detail):
+            detail = (
+                f"{detail} — the tmux server ran out of file descriptors (it spends one per pane) and its "
+                f"limit could not be raised automatically; raise it with `prlimit --pid <tmux server pid> "
+                f"--nofile={_TMUX_NOFILE_TARGET}`, or restart the server after raising your shell's `ulimit -n`"
+            )
         fail_launch(
             "tmux_launch",
             f"tmux launch failed: {detail}",
