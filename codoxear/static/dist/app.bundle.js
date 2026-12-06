@@ -15586,7 +15586,7 @@ function createWiring(_deps = {}) {
       return select(deps, ["textarea", "sessionState", "api"]);
     },
     createComposerOptions(deps) {
-      return select(deps, ["reviewCommentsStore", "form", "textarea", "msgPh", "modelPicker", "composer", "expandBtn", "clearBtn", "draftUndoBtn", "composerStrip", "sendBtn", "sendChoice", "sendChoiceBackdrop", "sendChoiceNowBtn", "sendChoiceLaterBtn", "sendChoiceCancelBtn", "sessionCatalog", "sessionLaunchFailed", "sessionState", "getStagedAttachments", "quickSession", "isModalOpen", "api", "setToast", "setPollFastUntilMs", "kickPoll", "sendText", "enqueueComposerText", "prepareModalOpen", "afterModalVisibilityChanged", "restoreModalFocus", "storageGetItem", "storageSetItem", "storageRemoveItem", "onDraftEdited", "onAutoGrow", "requestFrame", "getComputedStyle", "activeElement", "isHTMLElement", "now", "consoleError", "windowTarget", "historyController"]);
+      return select(deps, ["reviewCommentsStore", "restateStore", "form", "textarea", "msgPh", "modelPicker", "composer", "expandBtn", "clearBtn", "draftUndoBtn", "composerStrip", "sendBtn", "sendChoice", "sendChoiceBackdrop", "sendChoiceNowBtn", "sendChoiceLaterBtn", "sendChoiceCancelBtn", "sessionCatalog", "sessionLaunchFailed", "sessionState", "getStagedAttachments", "quickSession", "isModalOpen", "api", "setToast", "setPollFastUntilMs", "kickPoll", "sendText", "enqueueComposerText", "prepareModalOpen", "afterModalVisibilityChanged", "restoreModalFocus", "storageGetItem", "storageSetItem", "storageRemoveItem", "onDraftEdited", "onAutoGrow", "requestFrame", "getComputedStyle", "activeElement", "isHTMLElement", "now", "consoleError", "windowTarget", "historyController"]);
     },
     createDraftSyncOptions(deps) {
       return select(deps, ["sessionState", "sessionCatalog", "api", "storageGetItem", "storageSetItem", "storageRemoveItem", "getComposerText", "applyServerDraft", "resolveAppUrl", "windowTarget", "setTimeout", "clearTimeout", "consoleError"]);
@@ -17226,7 +17226,8 @@ function createApplicationComposition(deps = {}) {
       consoleError: (...args) => console.error(...args),
       windowTarget: window2,
       historyController: composerHistoryController,
-      reviewCommentsStore
+      reviewCommentsStore,
+      restateStore
     }));
     const documentTarget = document2;
     const windowTarget = window2;
@@ -18882,7 +18883,7 @@ function iconSvg(name) {
   if (name === "commentary-collapse")
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8 4 4 4-4"/><path d="m16 16-4-4-4 4"/></svg>`;
   if (name === "restate")
-    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>`;
+    return `<span class="restateGlyph" aria-hidden="true">\u21BA</span>`;
   if (name === "info")
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5"/><circle cx="12" cy="7.6" r="0.9" fill="currentColor" stroke="none"/></svg>`;
   if (name === "settings")
@@ -20411,7 +20412,8 @@ function createComposerController(options = {}) {
     }
     const raw = textarea.value;
     if (sessionState.get("sending")) return;
-    if (!raw.trim() && !options.reviewCommentsStore?.get(sessionId).length && !stagedAttachmentCount(sessionInfo)) return;
+    const hasStagedBlock = Boolean(options.restateStore?.get(sessionId));
+    if (!raw.trim() && !hasStagedBlock && !options.reviewCommentsStore?.get(sessionId).length && !stagedAttachmentCount(sessionInfo)) return;
     if (unsupportedPiThinkingCommand(raw, sessionInfo)) {
       setToast("this session runs an older bridge \u2014 send /reload to enable /effort");
       return;

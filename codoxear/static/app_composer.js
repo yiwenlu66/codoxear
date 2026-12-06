@@ -1173,7 +1173,11 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       if (sessionLaunchFailed(sessionInfo)) { setToast("failed session cannot receive messages"); return; }
       const raw = textarea.value;
       if (sessionState.get("sending")) return;
-      if (!raw.trim() && !options.reviewCommentsStore?.get(sessionId).length && !stagedAttachmentCount(sessionInfo)) return;
+      // A staged block is content: a restate tip or a review-comment draft is
+      // sent by itself when the composer is empty, so an empty textarea is not a
+      // reason to drop the submit.
+      const hasStagedBlock = Boolean(options.restateStore?.get(sessionId));
+      if (!raw.trim() && !hasStagedBlock && !options.reviewCommentsStore?.get(sessionId).length && !stagedAttachmentCount(sessionInfo)) return;
       if (unsupportedPiThinkingCommand(raw, sessionInfo)) {
         setToast("this session runs an older bridge — send /reload to enable /effort");
         return;

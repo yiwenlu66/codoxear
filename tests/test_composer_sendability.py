@@ -72,7 +72,7 @@ def run_controller_harness() -> dict[str, Any]:
         }}
         const noop = () => {{}};
 
-        function composerHarness({{ running = false, attachments = [], catalogAttachments = [], slashCommands = null }} = {{}}) {{
+        function composerHarness({{ running = false, attachments = [], catalogAttachments = [], slashCommands = null, restateStore = undefined }} = {{}}) {{
           let submitCount = 0;
           const form = node({{ requestSubmit: () => {{ submitCount += 1; }} }});
           const textarea = node();
@@ -90,6 +90,7 @@ def run_controller_harness() -> dict[str, Any]:
             form, textarea, msgPh: node(), sendBtn, sendChoice: node(), sendChoiceBackdrop: node(),
             sendChoiceNowBtn: node(), sendChoiceLaterBtn, sendChoiceCancelBtn: node(),
             sessionCatalog,
+            restateStore,
             sessionLaunchFailed: () => false, sessionState,
             getStagedAttachments: () => attachments, api: async () => ({{}}), setToast: noop,
             setPollFastUntilMs: noop, kickPoll: noop,
@@ -117,6 +118,16 @@ def run_controller_harness() -> dict[str, Any]:
 
         const catalogAttachmentOnly = composerHarness({{ catalogAttachments: [{{ id: "a1" }}] }});
         await catalogAttachmentOnly.form.onsubmit({{ preventDefault: noop }});
+
+        // A staged restate block is content of its own: the tip quotes the last
+        // request and the message is that block, so an empty draft must submit.
+        const stagedBlock = {{ requestText: "make the tail fast" }};
+        const restateOnly = composerHarness({{ restateStore: {{ get: (id) => (id === "sid" ? stagedBlock : null) }} }});
+        await restateOnly.form.onsubmit({{ preventDefault: noop }});
+
+        // The block belongs to its session: it cannot submit another one.
+        const restateOtherSession = composerHarness({{ restateStore: {{ get: () => null }} }});
+        await restateOtherSession.form.onsubmit({{ preventDefault: noop }});
 
         const queuedWithAttachment = composerHarness({{ running: true, catalogAttachments: [{{ id: "a1" }}] }});
         await queuedWithAttachment.form.onsubmit({{ preventDefault: noop }});
@@ -190,6 +201,8 @@ def run_controller_harness() -> dict[str, Any]:
           queuedWithAttachment: {{ queueDisabled: queuedWithAttachment.sendChoiceLaterBtn.disabled }},
           attachmentOnly: {{ disabled: attachmentOnly.sendBtn.disabled, calls: attachmentOnly.calls }},
           catalogAttachmentOnly: {{ disabled: catalogAttachmentOnly.sendBtn.disabled, calls: catalogAttachmentOnly.calls }},
+          restateOnly: {{ disabled: restateOnly.sendBtn.disabled, calls: restateOnly.calls }},
+          restateOtherSession: {{ disabled: restateOtherSession.sendBtn.disabled, calls: restateOtherSession.calls }},
           stagedAttachment: {{ attachDisabled: attachBtn.disabled }},
           emptyQueue: {{ disabled: queueBtn.disabled }},
           slashPicker: {{
@@ -229,6 +242,13 @@ def test_empty_draft_can_send_a_locally_staged_or_catalog_attachment() -> None:
 
     assert result["attachmentOnly"] == {"disabled": False, "calls": [["send", ""]]}
     assert result["catalogAttachmentOnly"] == {"disabled": False, "calls": [["send", ""]]}
+
+
+def test_empty_draft_sends_a_staged_restate_block_for_its_own_session() -> None:
+    result = run_controller_harness()
+
+    assert result["restateOnly"] == {"disabled": False, "calls": [["send", ""]]}
+    assert result["restateOtherSession"] == {"disabled": False, "calls": []}
 
 
 def test_staged_attachment_disables_the_send_after_current_choice() -> None:

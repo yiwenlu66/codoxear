@@ -1161,6 +1161,41 @@
 	        height: 18px;
 	        display: inline-block;
 	      }
+      /* One icon is a character, not a path: the restate control and the
+         message it produces lead with the same returning arrow (U+21BA), which
+         no drawn arrow reproduces exactly. It occupies the icon box so button
+         geometry and hit areas are unchanged, and a slight weight bump keeps a
+         text glyph from reading thinner than the 2px strokes beside it. */
+      .restateGlyph {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        font-size: 17px;
+        font-weight: 500;
+        line-height: 1;
+      }
+      .pcRestateLabel {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-width: 0;
+      }
+      .pcRestateGlyph {
+        display: inline-flex;
+        flex: 0 0 auto;
+      }
+      .pcRestateText {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .pcRestateGlyph .restateGlyph {
+        width: auto;
+        height: auto;
+        font-size: var(--font-md);
+      }
       .attachBadge {
         position: absolute;
         top: -4px;
@@ -1258,6 +1293,12 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
+        /* `overflow: hidden` alone stopped clipping a composited message row on
+           iOS Safari: transcript text painted over the composer, leaving the
+           draft unreadable (observed on a phone with the keyboard open, where
+           nothing about the layout was wrong). Containment enforces the clip
+           for descendants that own their own layer. */
+        contain: paint;
       }
       .chatEmptyState {
         position: absolute;
@@ -2077,6 +2118,10 @@
       }
 
       .composer {
+        /* The app's one opaque footer layer, at an explicit paint level: a
+           transcript layer must never be able to draw over the draft. */
+        position: relative;
+        z-index: 2;
         --composerCtl: 32px;
         --composer-picker-inset: 8px;
         /* App chrome separators are uniform 1px ink rules (sidebar, header,
@@ -2139,6 +2184,15 @@
       }
       .stagedAttachments:has(.stagedAttachmentChip:not([hidden])) { display: flex; }
       .stagedFiles { display: none; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+      /* A chip's `hidden` attribute is load-bearing, not decorative: the tray's
+         `:has(...:not([hidden]))` visibility test reads it, and a chip that
+         stays painted after its state is gone lies about what will be sent (a
+         discarded restate block reappeared as soon as a comment made the tray
+         visible). The class's own `display` outranks the UA `[hidden]` rule, so
+         the attribute needs an explicit rule here. */
+      .stagedAttachmentChip[hidden] {
+        display: none;
+      }
       .stagedAttachmentChip {
         display: inline-flex;
         align-items: center;

@@ -290,11 +290,11 @@
       return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg>`;
     if (name === "commentary-collapse")
       return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8 4 4 4-4"/><path d="m16 16-4-4-4 4"/></svg>`;
-    // Restate: the request is brought down into the composer, where it becomes a
-    // staged block. The down-arrow-to-line says "place it there" — a returning
-    // arrow used to promise an immediate send, which the action no longer is.
+    // Restate: the literal returning arrow the sent message leads with, so the
+    // control and its result are the same mark. Drawn as text rather than a
+    // path because the glyph is the sign users already read in the message.
     if (name === "restate")
-      return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>`;
+      return `<span class="restateGlyph" aria-hidden="true">\u21ba</span>`;
     if (name === "info")
       return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5"/><circle cx="12" cy="7.6" r="0.9" fill="currentColor" stroke="none"/></svg>`;
     if (name === "settings")

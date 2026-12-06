@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+APP_CSS = Path(__file__).resolve().parents[1] / "codoxear" / "static" / "app.css"
+
 from frontend_module_loader import module_path
 
 RESTATE = module_path("app_restate.js")
@@ -329,3 +331,25 @@ def test_alt_r_stages_unless_a_modal_owns_the_keyboard() -> None:
     assert out["whileModal"] == {"staged": False, "prevented": 0}
     assert out["afterClose"] is True
     assert out["capture"] is True
+
+
+def test_the_chip_hidden_attribute_wins_over_its_chip_display_rule():
+    """A discarded block must leave no chip painted.
+
+    The chip carries the tray's ``hidden`` state, and the class rule that makes a
+    chip a flex row would otherwise outrank the UA ``[hidden]`` rule — a stale
+    restate chip reappeared as soon as any other chip made the tray visible.
+    """
+    from css_tokens import all_rules, declarations, parse_stylesheet, selector_text
+
+    rules = all_rules(parse_stylesheet(APP_CSS))
+    display = {}
+    for rule in rules:
+        selector = selector_text(rule)
+        if "stagedAttachmentChip" in selector and "hidden" in selector:
+            display[selector] = declarations(rule).get("display")
+        if selector == ".stagedAttachmentChip":
+            display[selector] = declarations(rule).get("display")
+
+    assert display.get(".stagedAttachmentChip[hidden]") == "none"
+    assert display.get(".stagedAttachmentChip") == "inline-flex"

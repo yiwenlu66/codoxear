@@ -332,6 +332,8 @@ browser eval '(() => {
     chipTitle: pill ? pill.title : "",
     draft: document.querySelector("#msg").value,
     armed: document.querySelector("#restateBtn").classList.contains("active"),
+    chipGap: getComputedStyle(document.querySelector(".pcRestateLabel")).columnGap,
+    chipDisplay: getComputedStyle(document.querySelector(".pcRestateLabel")).display,
   };
 })()' --json > "$artifacts/report-staged.json" 2>&1 || fail "staged-state eval failed"
 browser screenshot --full "$artifacts/staged-chip.png" > "$artifacts/screenshot-staged.txt" 2>&1 || true
@@ -358,6 +360,86 @@ browser eval '(() => {
 })()' --json > "$artifacts/report-sent.json" 2>&1 || fail "sent-state eval failed"
 
 browser screenshot --full "$artifacts/commentary-verify.png" > "$artifacts/screenshot.txt" 2>&1 || true
+
+# 6b. A staged block is content: the empty composer still sends it.
+browser fill '#msg' "" > "$artifacts/fill-empty-draft.txt" 2>&1 || fail "clearing the draft failed"
+browser click '#restateBtn' > "$artifacts/click-restate-2.txt" 2>&1 || fail "second restate click failed"
+browser wait '.pcRestatePill:not([hidden])' > "$artifacts/wait-restate-2.txt" 2>&1 || fail "the restate chip never reappeared"
+browser eval '(() => ({ draft: document.querySelector("#msg").value }))()' --json > "$artifacts/report-restaged.json" 2>&1 || fail "restaged eval failed"
+browser click '#sendBtn' > "$artifacts/click-send-empty.txt" 2>&1 || fail "send with an empty draft failed"
+browser wait 400 > "$artifacts/wait-send-choice.txt" 2>&1 || true
+# The previous send may still hold its turn open, in which case the submit asks
+# whether to send now or queue. Take "Send now": the point here is that an empty
+# composer submits at all.
+if browser is visible '#sendChoiceNow' >"$artifacts/is-send-choice.txt" 2>&1; then
+  browser click '#sendChoiceNow' >>"$artifacts/is-send-choice.txt" 2>&1 || fail "send-now click failed"
+fi
+browser wait 2500 > "$artifacts/wait-sent-empty.txt" 2>&1 || true
+browser eval '(() => {
+  const rows = Array.from(document.querySelectorAll("#chatInner .msg-row.user"));
+  const texts = rows.map((row) => String(row.copyText || row.innerText || ""));
+  const found = texts.filter((value) => value.indexOf("Restating my last request") >= 0);
+  const pill = document.querySelector(".pcRestatePill");
+  return {
+    restateRows: found.length,
+    blockOnly: (found[1] || "").indexOf("\n---\n") === -1,
+    secondText: (found[1] || "").slice(-80),
+    chipHiddenAfterSend: Boolean(pill) && pill.hidden,
+  };
+})()' --json > "$artifacts/report-sent-empty.json" 2>&1 || fail "empty-send eval failed"
+
+# 7. The phone layout: the same staged state at 390x844, where the composer tray
+# shares one narrow row with the draft.
+browser set viewport 390 844 > "$artifacts/set-viewport.txt" 2>&1 || fail "viewport change failed"
+# The session is opened through the URL hash: on a phone the sidebar is an
+# off-canvas drawer, so its card is not clickable without opening the drawer.
+browser open "http://127.0.0.1:${port}/#${session_id}" > "$artifacts/open-phone.txt" 2>&1 || fail "phone open failed"
+browser wait '#chatInner .msg-row' > "$artifacts/wait-phone-rows.txt" 2>&1 || fail "phone transcript never rendered"
+browser screenshot --full "$artifacts/phone-before-restate.png" > "$artifacts/screenshot-phone-before.txt" 2>&1 || true
+browser click '#restateBtn' > "$artifacts/click-phone-restate.txt" 2>&1 || fail "phone restate click failed"
+browser wait '.pcRestatePill:not([hidden])' > "$artifacts/wait-phone-chip.txt" 2>&1 || fail "phone restate chip never appeared"
+browser fill '#msg' "and keep the docker verifier in the loop" > "$artifacts/fill-phone-draft.txt" 2>&1 || fail "phone draft fill failed"
+browser wait 400 > "$artifacts/wait-phone-settle.txt" 2>&1 || true
+browser screenshot --full "$artifacts/phone.png" > "$artifacts/screenshot-phone.txt" 2>&1 || true
+browser eval '(() => {
+  const box = (selector) => {
+    const node = document.querySelector(selector);
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height), width: Math.round(rect.width) };
+  };
+  const composer = document.querySelector(".composer");
+  const form = document.querySelector(".composer form");
+  const chip = document.querySelector(".pcRestatePill");
+  const chipRect = chip ? chip.getBoundingClientRect() : null;
+  const under = chipRect ? document.elementFromPoint(Math.round(chipRect.left) + 6, Math.round(chipRect.top) + 6) : null;
+  return {
+    appH: getComputedStyle(document.documentElement).getPropertyValue("--appH").trim(),
+    heightMode: composer ? composer.dataset.height || "" : "",
+    composer: box(".composer"),
+    form: box(".composer form"),
+    tray: box(".stagedAttachments"),
+    chip: box(".pcRestatePill"),
+    chatWrap: box(".chatWrap"),
+    chat: box("#chat"),
+    lastRow: box("#chatInner .msg-row:last-child"),
+    composerBg: composer ? getComputedStyle(composer).backgroundColor : "",
+    composerZ: composer ? getComputedStyle(composer).zIndex : "",
+    composerPosition: composer ? getComputedStyle(composer).position : "",
+    chatContain: getComputedStyle(document.querySelector(".chatWrap")).contain,
+    chipGap: getComputedStyle(document.querySelector(".pcRestateLabel")).columnGap,
+    // A gap is geometry, not characters: textContent can never show one.
+    chipGlyphGap: (() => {
+      const glyph = document.querySelector(".pcRestateGlyph");
+      const text = document.querySelector(".pcRestateText");
+      if (!glyph || !text) return null;
+      return Math.round(text.getBoundingClientRect().left - glyph.getBoundingClientRect().right);
+    })(),
+    formOverflow: form ? getComputedStyle(form).overflow : "",
+    overChip: under ? (typeof under.className === "string" ? under.className : under.tagName) : null,
+  };
+})()' --json > "$artifacts/report-phone.json" 2>&1 || fail "phone layout eval failed"
+
 browser errors --json > "$artifacts/browser-errors.json" 2>&1 || true
 
 python3 - "$artifacts" <<'PY'
@@ -399,6 +481,19 @@ check(default["pressed"] == "false", "the rail control reports unpressed while c
 check(default["glyphExpand"] != "none", "the hidden state advertises the expand action")
 check(default["glyphCollapse"] == "none", "the collapse glyph is not shown while hidden")
 
+phone = browser_payload("report-phone.json")
+check(phone["chatWrap"]["bottom"] <= phone["composer"]["top"], f"the transcript ends where the composer begins: {phone['chatWrap']} vs {phone['composer']}")
+check(phone["composerPosition"] == "relative", f"the composer owns a paint level, position {phone['composerPosition']!r}")
+check(int(phone["composerZ"]) >= 2, f"the composer paints above the transcript, z-index {phone['composerZ']!r}")
+check("paint" in phone["chatContain"], f"the transcript clips its own layers, contain {phone['chatContain']!r}")
+check(phone["chip"]["top"] >= phone["composer"]["top"], f"the chip sits inside the composer: chip {phone['chip']} composer {phone['composer']}")
+check(phone["chip"]["bottom"] <= phone["composer"]["bottom"], "the chip never hangs below the composer")
+check(phone["tray"]["width"] <= phone["form"]["width"], f"the tray fits the composer row: {phone['tray']} vs {phone['form']}")
+check(phone["chipGap"] != "0px", f"the chip's glyph and label have a gap, got {phone['chipGap']}")
+check(phone["chipGlyphGap"] is not None and phone["chipGlyphGap"] >= 4, f"the glyph and its label are separated by a gap, measured {phone['chipGlyphGap']}px")
+check(phone["overChip"] == "stagedAttachmentChip pcRestatePill", f"nothing paints over the chip, found {phone['overChip']!r}")
+check(phone["heightMode"] == "normal", f"the composer is at its normal height, got {phone['heightMode']!r}")
+
 shown = browser_payload("report-shown.json")
 check(shown["commentaryVisible"] == 3, f"Alt+C shows every commentary row, {shown['commentaryVisible']} visible")
 check(shown["stubs"] == 0, "no stubs exist while commentary is shown")
@@ -412,6 +507,14 @@ check(hidden["commentaryVisible"] == 0, f"every commentary row collapses again, 
 check(hidden["stubs"] == 2, f"one stub per turn, got {hidden['stubs']}")
 check(hidden["mode"] == "hidden", f"mode attribute should be hidden, got {hidden['mode']!r}")
 
+restaged = browser_payload("report-restaged.json")
+check(restaged["draft"] == "", "the empty draft stays empty after staging")
+
+sent_empty = browser_payload("report-sent-empty.json")
+check(sent_empty["restateRows"] == 2, f"an empty composer sends the staged block alone, got {sent_empty['restateRows']} restate rows")
+check(sent_empty["blockOnly"] is True, f"a block-only send carries no rule: {sent_empty['secondText']!r}")
+check(sent_empty["chipHiddenAfterSend"] is True, "the chip is consumed by the block-only send")
+
 expanded = browser_payload("report-expanded.json")
 check(expanded["commentaryVisible"] >= 2, f"clicking a stub reveals its run, {expanded['commentaryVisible']} visible")
 check(expanded["stubs"] == 2, "the stub stays as the run's control while expanded")
@@ -422,6 +525,9 @@ check("Restate last request" in staged["chipText"], f"the chip names the action:
 check("and does that hold" in staged["chipTitle"], f"the chip previews the quote: {staged['chipTitle']!r}")
 check(staged["draft"] == "and keep the docker verifier in the loop", f"staging leaves the draft alone, got {staged['draft']!r}")
 check(staged["armed"] is True, "the restate button shows the staged state")
+check(staged["chipGap"] != "0px", f"the chip's glyph and label do not run together, gap {staged['chipGap']}")
+# A flex item is blockified, so the declared inline-flex computes as flex.
+check(staged["chipDisplay"] in ("flex", "inline-flex"), f"the chip's glyph row is a flex row, got {staged['chipDisplay']!r}")
 check(staged["userRows"] == default["userRows"], f"staging sends nothing, got {staged['userRows']} user rows (was {default['userRows']})")
 
 sent = browser_payload("report-sent.json")
@@ -443,7 +549,9 @@ print(json.dumps({
     "hidden": hidden,
     "expanded": expanded,
     "staged": {k: v for k, v in staged.items() if k != "chipTitle"},
+    "phone": phone,
     "sent": {k: v for k, v in sent.items() if k != "sentText"},
+    "sentEmpty": sent_empty,
     "ok": True,
 }, indent=2))
 PY

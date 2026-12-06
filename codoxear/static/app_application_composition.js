@@ -1469,6 +1469,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           windowTarget: window,
           historyController: composerHistoryController,
           reviewCommentsStore,
+          restateStore,
         }));
 
         const documentTarget = document;
