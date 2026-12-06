@@ -151,7 +151,7 @@ def test_missing_log_is_an_empty_answer_not_an_error() -> None:
 
     assert status == 200
     assert body["message"] is None
-    assert body["scanned_pages"] == 0
+    assert body["scanned_bytes"] == 0
 
 
 def test_unknown_session_is_404() -> None:
@@ -179,3 +179,47 @@ def test_reads_the_previous_log_when_the_newest_has_no_request() -> None:
 
     assert status == 200
     assert body["message"]["text"] == "request from the rotated log"
+
+
+def test_finds_the_request_after_a_long_tool_run() -> None:
+    """The request can sit far behind thousands of rows in one agentic turn.
+
+    Counting projected events (the old page budget) reported "no earlier
+    request" for exactly the long sessions the restate action exists for: the
+    last user row here is ~600 records back, ordinary for a long tool run.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        log_path = Path(td) / "pi-session.jsonl"
+        rows: list[dict[str, object]] = [
+            {"type": "session", "id": "pi-thread", "cwd": td, "timestamp": "2026-01-01T00:00:00Z"},
+            {
+                "type": "message",
+                "timestamp": "2026-01-01T00:00:01Z",
+                "message": {"role": "user", "content": [{"type": "text", "text": "the request that opened this turn"}]},
+            },
+        ]
+        for index in range(600):
+            rows.append({
+                "type": "message",
+                "timestamp": "2026-01-01T00:00:02Z",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "toolCall", "id": f"call-{index}", "name": "bash", "arguments": {"command": "true"}}],
+                },
+            })
+            rows.append({
+                "type": "message",
+                "timestamp": "2026-01-01T00:00:03Z",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": f"call-{index}",
+                    "content": [{"type": "text", "text": "ok " + "x" * 200}],
+                },
+            })
+        log_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        _status, body = _call(_Manager(_session(td, log_path, backend="pi")))
+
+    assert body["message"]["text"] == "the request that opened this turn"
+    # The scan walked the whole tool run (this fixture is ~600 records and
+    # >100 KB of rows after the request), not just a bounded event window.
+    assert body["scanned_bytes"] > 100_000

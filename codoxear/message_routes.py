@@ -36,12 +36,13 @@ LIVE_POLL_READ_MAX_BYTES = 2 * 1024 * 1024
 SENT_HISTORY_DEFAULT_LIMIT = 20
 SENT_HISTORY_MAX_LIMIT = 100
 
-# Backwards read budget for the restate source (see handle_messages_last_user).
-# One page is capped by the tail read bound (8 MiB); a request is nearly always
-# in the first, so the budget only exists so a pathological turn cannot make
-# the endpoint walk the whole file.
-LAST_USER_PAGE_EVENTS = 40
-LAST_USER_MAX_PAGES = 4
+# Backwards scan budget for the restate source (see handle_messages_last_user).
+# The scan is record-based, not page-based: a single agentic turn can append
+# thousands of tool rows after the user's request, so counting projected events
+# reported "no earlier request" for exactly the long sessions this feature is
+# for. The byte cap only bounds a pathological file; a prefilter keeps the JSON
+# parse to lines that can hold a user row.
+LAST_USER_MAX_SCAN_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -1044,35 +1045,60 @@ def _last_user_request_matches(event: dict[str, Any], skip_prefix: str) -> bool:
     return True
 
 
-def _read_last_user_request(log_paths: list[Path], *, skip_prefix: str) -> tuple[dict[str, Any] | None, int]:
-    """Scan backwards for the newest human request, bounded by a page budget.
+def _line_may_hold_user_row(line: bytes) -> bool:
+    """Raw-bytes prefilter for the reverse scan.
 
-    ``_read_chat_page_reverse`` reads a positioned page from the live end of a
-    log under the tail read bound, so a restate costs a bounded number of bytes
-    rather than a forward rescan of the whole file. Rotation and resume leave
-    earlier files in the backend's tree; they are searched newest-first after
-    the bound one, still under the same budget.
+    Deliberately loose: the three backends spell the same row differently
+    (``"role": "user"``, ``"type": "user"``, ``"type": "user_message"``), so the
+    bare substring is the only spelling-independent test. A false positive costs
+    one JSON parse; tool output — the bulk of a long log — almost never mentions
+    users at all, which is what makes a full-file scan cheap.
     """
-    pages_read = 0
+    return b"user" in line
+
+
+def _read_last_user_request(
+    log_paths: list[Path], *, skip_prefix: str
+) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    """Scan backwards for the newest human request.
+
+    The unit is a *record*, never a projected page: the request the reader wants
+    quoted is the one that opened the current turn, and a long turn writes
+    thousands of tool rows after it. Rotation and resume leave earlier files in
+    the backend's tree; they are searched newest-first when the bound one holds
+    no request, still under a total byte cap.
+    """
+    stats = {"candidates": 0, "scanned_bytes": 0, "files": 0}
     for path in reversed(log_paths):
         try:
-            if not path.exists():
-                continue
+            size = int(path.stat().st_size)
         except OSError:
             continue
-        before_byte: int | None = None
-        for _page in range(LAST_USER_MAX_PAGES):
-            events, next_before, has_older, _after_byte, _records = _rollout_log._read_chat_page_reverse(
-                path, limit=LAST_USER_PAGE_EVENTS, before_byte=before_byte
+        if size <= 0:
+            continue
+        stats["files"] += 1
+        try:
+            records = _rollout_log._iter_jsonl_records_reverse(
+                path, prefilter=_line_may_hold_user_row
             )
-            pages_read += 1
-            for event in reversed(events):
-                if _last_user_request_matches(event, skip_prefix):
-                    return event, pages_read
-            if not has_older or not events or next_before == before_byte:
-                break
-            before_byte = next_before
-    return None, pages_read
+            for record in records:
+                stats["candidates"] += 1
+                stats["scanned_bytes"] = max(stats["scanned_bytes"], size - record.start)
+                try:
+                    event = _rollout_log._single_chat_event(record.obj)
+                except (ValueError, KeyError, TypeError):
+                    # A malformed record is not a request; one bad line deep in
+                    # a long log must not fail the whole lookup.
+                    continue
+                if event is not None and _last_user_request_matches(event, skip_prefix):
+                    return event, stats
+                if stats["scanned_bytes"] >= LAST_USER_MAX_SCAN_BYTES:
+                    break
+        except OSError:
+            continue
+        if stats["scanned_bytes"] >= LAST_USER_MAX_SCAN_BYTES:
+            break
+    return None, stats
 
 
 def handle_messages_last_user(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:
@@ -1096,10 +1122,10 @@ def handle_messages_last_user(handler: Any, *, session_id: str, query: str, mana
     identity = _message_transcript_identity(session)
     log_path = session.log_path
     if log_path is None or not log_path.exists():
-        deps.json_response(handler, 200, {**identity, "message": None, "scanned_pages": 0})
+        deps.json_response(handler, 200, {**identity, "message": None, "scanned_records": 0, "scanned_bytes": 0, "files": 0})
         return
     log_paths = _session_log_paths_for_search(log_path, agent_backend=session.agent_backend, session_id=session.thread_id)
-    event, scanned_pages = _read_last_user_request(log_paths, skip_prefix=skip_prefix)
+    event, stats = _read_last_user_request(log_paths, skip_prefix=skip_prefix)
     message = None
     if event is not None:
         message = {
@@ -1108,7 +1134,7 @@ def handle_messages_last_user(handler: Any, *, session_id: str, query: str, mana
             "ts": event.get("ts"),
             "message_class": event.get("message_class"),
         }
-    deps.json_response(handler, 200, {**identity, "message": message, "scanned_pages": scanned_pages})
+    deps.json_response(handler, 200, {**identity, "message": message, **stats})
 
 
 def handle_messages_window(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:

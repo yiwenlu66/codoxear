@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from typing import Callable
 from typing import Iterator
 
 
@@ -130,7 +131,20 @@ def _iter_jsonl_objects_reverse(path: Path, *, block_bytes: int = 64 * 1024) -> 
                     yield obj
 
 
-def _iter_jsonl_records_reverse(path: Path, *, before: int | None = None, block_bytes: int = 64 * 1024) -> Iterator[JsonlRecord]:
+def _iter_jsonl_records_reverse(
+    path: Path,
+    *,
+    before: int | None = None,
+    block_bytes: int = 64 * 1024,
+    prefilter: Callable[[bytes], bool] | None = None,
+) -> Iterator[JsonlRecord]:
+    """Yield parsed records newest-first.
+
+    ``prefilter`` sees the raw line bytes and may reject it before the JSON
+    parse. A caller looking for one kind of row in a huge log pays the parse
+    only for lines that can possibly match (the newest-user-request scan is
+    one: a long tool run is megabytes of lines that cannot hold the request).
+    """
     if block_bytes <= 0:
         raise ValueError("block_bytes must be positive")
     with path.open("rb") as f:
@@ -168,6 +182,8 @@ def _iter_jsonl_records_reverse(path: Path, *, before: int | None = None, block_
                 pos = end_off
                 line = raw_line.rstrip(b"\r")
                 if not line:
+                    continue
+                if prefilter is not None and not prefilter(line):
                     continue
                 obj = _parse_jsonl_line(line)
                 if obj is not None:
