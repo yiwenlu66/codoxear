@@ -656,6 +656,10 @@ import * as CodoxearWiring from "./app_wiring.js";
           sessionState,
           now: Date.now,
         }));
+        // Staged restate blocks: created before the send paths because both the
+        // direct send and the enqueue compose them; the button/chip controller
+        // is created later with the rest of the reading affordances.
+        const restateStore = codoxearRestate.createRestateStore();
         let fileReviewController = null;
         let reviewMarginController = null;
         let reviewTrayController = null;
@@ -758,6 +762,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           refreshQueueViewer: refreshQueueViewer,
           restoreUndeliveredDraft: restoreUndeliveredDraft,
           reviewCommentsStore,
+          restateStage: restateStore,
           isAppDisposed: () => appDisposed,
           isFileViewerOpen: () => fileOpsController?.isFileViewerOpen() || false,
           upgradeCandidateFileRefs: (...args) => fileOpsController.fileReferenceRuntime.upgradeCandidateRefs(...args),
@@ -872,11 +877,18 @@ import * as CodoxearWiring from "./app_wiring.js";
         }));
         const restateController = codoxearRestate.createRestateController(wiring.createRestateOptions({
           button: restateBtn,
+          store: restateStore,
           sessionState,
           documentTarget: document,
-          restate: () => messageFlowController.restate(),
+          stagedTray: composer.querySelector(".stagedAttachments"),
+          api,
+          setToast,
+          showToastAction: toastController.showAction,
+          focusComposer: () => textarea.focus(),
           addAppEvent,
           isModalOpen: () => modalIsolationTargets.some(isModalTargetOpen),
+          handleAppAuthLoss,
+          iconHtml: codoxearDisplay.iconSvg("restate"),
         }));
         const unattendedController = (function instantiateUnattendedController() {
           return CodoxearUnattended.createUnattendedController(wiring.createUnattendedOptions({
@@ -1042,6 +1054,7 @@ import * as CodoxearWiring from "./app_wiring.js";
             refreshSessions,
             getComposerText: () => (textarea ? textarea.value : ""),
             reviewCommentsStore,
+            restateStage: restateStore,
             clearComposerInput,
             kickPoll,
             setPollFastUntilMs,

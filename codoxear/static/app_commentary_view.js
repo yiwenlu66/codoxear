@@ -83,15 +83,24 @@ function createCommentaryViewController(options = {}) {
 
   const rootElement = documentTarget.documentElement;
   const expandedRuns = new Set();
-  let mode = storageGetItem(MODE_KEY) === HIDDEN ? HIDDEN : SHOWN;
+  // Default hidden: a long thread's problem is the commentary itself, so the
+  // reading filter starts in the state that solves it. Only an explicit choice
+  // is stored, so a reader who has never toggled keeps the default.
+  let mode = storageGetItem(MODE_KEY) === SHOWN ? SHOWN : HIDDEN;
 
   function renderMode() {
     if (rootElement && rootElement.dataset) rootElement.dataset.commentary = mode;
     button.setAttribute("aria-pressed", mode === SHOWN ? "true" : "false");
     button.classList.toggle("active", mode === SHOWN);
-    const label = mode === SHOWN ? "Commentary: shown" : "Commentary: hidden";
-    button.title = `${label} — assistant text mid-turn (Alt+C)`;
-    button.setAttribute("aria-label", `${label}. Assistant text mid-turn.`);
+    button.title = mode === SHOWN
+      ? "Commentary: shown — click to hide mid-turn text (Alt+C)"
+      : "Commentary: hidden — click to show mid-turn text (Alt+C)";
+    button.setAttribute(
+      "aria-label",
+      mode === SHOWN
+        ? "Commentary shown. Click to hide mid-turn assistant text."
+        : "Commentary hidden. Click to show mid-turn assistant text."
+    );
   }
 
   function messageRows() {

@@ -323,6 +323,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       storageRemoveItem: options.storageRemoveItem,
       storageSetItem: options.storageSetItem,
       reviewCommentsStore: options.reviewCommentsStore,
+      restateStage: options.restateStage,
       restoreUndeliveredDraft: options.restoreUndeliveredDraft,
       textarea: options.textarea,
       window: options.window,

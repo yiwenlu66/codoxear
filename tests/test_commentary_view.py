@@ -196,7 +196,7 @@ function build(options) {
 
 const out = {};
 
-// 1. Shown by default: nothing is hidden and no stub exists.
+// 1. Hidden by default: the run collapses before anything is clicked.
 {
   const f = build({ rows: [
     { role: "user", text: "do the thing" },
@@ -204,19 +204,8 @@ const out = {};
     { role: "assistant", messageClass: "commentary", text: "second note", ts: 1060 },
     { role: "assistant", messageClass: "final_response", text: "the answer", ts: 1120 },
   ] });
-  out.shownDefault = {
+  out.defaultHidden = {
     mode: f.controller.mode(),
-    attribute: doc.documentElement.dataset.commentary,
-    stubs: stubs(f.root).length,
-    hidden: hiddenRows(f.root),
-    pressed: f.button.getAttribute("aria-pressed"),
-  };
-
-  // 2. Hidden: the run collapses to one stub, and only the run's rows hide.
-  f.controller.toggle();
-  out.hiddenAfterToggle = {
-    mode: f.controller.mode(),
-    persisted: f.mode(),
     attribute: doc.documentElement.dataset.commentary,
     stubs: stubs(f.root),
     hidden: hiddenRows(f.root),
@@ -224,10 +213,20 @@ const out = {};
     answerVisible: f.rows[3].getAttribute("data-commentary-hidden") !== "1",
   };
 
-  // 3. Expanding one run shows exactly that run.
+  // 2. Toggling shows every row and persists the choice.
+  f.controller.toggle();
+  out.shownAfterToggle = {
+    mode: f.controller.mode(),
+    persisted: f.mode(),
+    attribute: doc.documentElement.dataset.commentary,
+    stubs: stubs(f.root).length,
+    hidden: hiddenRows(f.root),
+    pressed: f.button.getAttribute("aria-pressed"),
+  };
+
+  // 3. Hiding again, then expanding one run shows exactly that run.
+  f.controller.setMode("hidden");
   const stub = f.root.querySelectorAll(".commentary-stub")[0];
-  stub.listeners.click = stub.listeners.click || [];
-  f.appEvents.filter((e) => e.type === "click" && e.target === stub).length;
   const rootClick = f.appEvents.find((e) => e.type === "click" && e.target === f.root);
   rootClick.handler({ target: stub, preventDefault() {}, });
   out.expandedRun = { stubs: stubs(f.root), hidden: hiddenRows(f.root) };
@@ -318,19 +317,9 @@ def _run() -> dict:
     return json.loads(proc.stdout)
 
 
-def test_shown_by_default_hides_nothing() -> None:
-    out = _run()["shownDefault"]
-    assert out["mode"] == "shown"
-    assert out["attribute"] == "shown"
-    assert out["stubs"] == 0
-    assert out["hidden"] == 0
-    assert out["pressed"] == "true"
-
-
-def test_hidden_collapses_a_run_to_one_stub_and_keeps_the_answer() -> None:
-    out = _run()["hiddenAfterToggle"]
+def test_hidden_by_default_collapses_the_run_and_keeps_the_answer() -> None:
+    out = _run()["defaultHidden"]
     assert out["mode"] == "hidden"
-    assert out["persisted"] == "hidden"
     assert out["attribute"] == "hidden"
     assert out["pressed"] == "false"
     assert out["answerVisible"] is True
@@ -342,6 +331,16 @@ def test_hidden_collapses_a_run_to_one_stub_and_keeps_the_answer() -> None:
     assert "second note" in stub["text"]
     assert "show" in stub["label"]
     assert stub["live"] is False
+
+
+def test_toggling_shows_every_row_and_persists_the_choice() -> None:
+    out = _run()["shownAfterToggle"]
+    assert out["mode"] == "shown"
+    assert out["persisted"] == "shown"
+    assert out["attribute"] == "shown"
+    assert out["stubs"] == 0
+    assert out["hidden"] == 0
+    assert out["pressed"] == "true"
 
 
 def test_expanding_one_run_reveals_only_that_run() -> None:

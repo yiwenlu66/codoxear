@@ -2070,6 +2070,7 @@ function createSendLifecycleController(options = {}) {
     resolveAppUrl: resolveAppUrl4,
     restoreUndeliveredDraft,
     reviewCommentsStore,
+    restateStage,
     safeAttachmentStem,
     sessionHasOrphanQueueRecovery: sessionHasOrphanQueueRecovery3,
     sessionHasUnknownSend: sessionHasUnknownSend3,
@@ -2191,6 +2192,7 @@ function createSendLifecycleController(options = {}) {
     hasPendingForSession: (sessionId) => transcriptEventRuntime.hasPendingForSession(sessionId),
     restoreUndeliveredDraft,
     reviewCommentsStore,
+    restateStage,
     visibilityState: () => document2.visibilityState,
     navigatorValue: () => typeof navigator2 === "undefined" ? void 0 : navigator2,
     // A live stream opening is transport evidence the request layer cannot see.
@@ -5357,6 +5359,7 @@ function createChatInteractionController(options = {}) {
     storageRemoveItem: options.storageRemoveItem,
     storageSetItem: options.storageSetItem,
     reviewCommentsStore: options.reviewCommentsStore,
+    restateStage: options.restateStage,
     restoreUndeliveredDraft: options.restoreUndeliveredDraft,
     textarea: options.textarea,
     window: options.window,
@@ -8265,6 +8268,7 @@ function composeOutgoing(typed, drafts) {
   const instruction = text.trim();
   if (!instruction) return block;
   return `${block}
+
 ---
 
 ${instruction}`;
@@ -12396,7 +12400,9 @@ function createQueueController(options = {}) {
     const sessionId = sid || selected;
     if (!sessionId) return false;
     const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
-    const text = outgoing?.text ?? String(raw || "");
+    const withComments = outgoing?.text ?? String(raw || "");
+    const stagedRestate = options.restateStage?.prepareOutgoing(sessionId, withComments) ?? null;
+    const text = stagedRestate?.text ?? withComments;
     if (!text.trim()) return false;
     if (browserOffline(typeof navigator === "undefined" ? void 0 : navigator)) {
       setToast("Offline \u2014 reconnect to queue.");
@@ -12425,6 +12431,7 @@ function createQueueController(options = {}) {
     syncQueueSubmitState();
     try {
       const res = await api3(`/api/sessions/${sessionId}/enqueue`, { method: "POST", body: { text } });
+      stagedRestate?.confirm();
       outgoing?.confirm();
       const qn = res && typeof res.queue_len === "number" ? res.queue_len : null;
       if (res && res.commit_unknown) setToast("send status unknown; queued item needs review");
@@ -15333,7 +15340,7 @@ function createWiring(_deps = {}) {
       return select(deps, ["root", "documentTarget", "sessionState", "button", "time24", "storageGetItem", "storageSetItem", "subscribeTranscriptCommit", "addAppEvent", "isModalOpen"]);
     },
     createRestateOptions(deps) {
-      return select(deps, ["button", "sessionState", "documentTarget", "restate", "addAppEvent", "isModalOpen"]);
+      return select(deps, ["button", "store", "sessionState", "documentTarget", "stagedTray", "api", "setToast", "showToastAction", "focusComposer", "addAppEvent", "isModalOpen", "handleAppAuthLoss", "iconHtml"]);
     },
     createSettingsDialogOptions(deps) {
       return select(deps, ["root", "el", "iconSvg", "themeController", "openButton", "voiceSection", "activateVoiceSection", "deactivateVoiceSection", "updateSection", "activateUpdateSection", "deactivateUpdateSection", "documentTarget", "ElementCtor", "prepareModalOpen", "afterModalVisibilityChanged", "addEvent", "setTimeout", "clearTimeout", "focusModalSurface", "isModalTargetOpen", "restoreModalFocus"]);
@@ -15408,19 +15415,19 @@ function createWiring(_deps = {}) {
       return select(deps, ["sessionState", "sessionCatalog", "attachBtn", "imgInput", "composer", "textarea", "sessionLaunchFailed", "sessionHasUnknownSend", "sessionIsOrphanRecovery", "sessionHasOrphanQueueRecovery", "api", "setToast", "handleAppAuthLoss", "refreshSessions", "setPollFastUntilMs", "kickPoll", "resizeComposer", "getTray", "el", "fmtBytes", "safeAttachmentStem", "isLikelyHeic", "looksLikeImage", "b64FromBytes", "dataTransferHasFiles", "extractFilesFromClipboardData", "extractFilesFromDropData", "addEventListener", "uploadMaxBytes"]);
     },
     createMessageFlowOptions(deps) {
-      return select(deps, ["reviewCommentsStore", "currentGeneration", "isAppDisposed", "sessionState", "sessionCatalog", "sessionLaunchFailed", "api", "resolveAppUrl", "handleAppAuthLoss", "refreshSessions", "openSession", "clearSelectedSessionAfterRemoval", "activeTranscriptSnapshot", "updateSessionTranscriptSlot", "renderPendingTranscriptSlot", "renderSessionTail", "applySessionRuntimeFromTail", "resetChatRenderState", "setAttachCount", "setLiveCursor", "appendEvents", "appendTailSnapshotEvents", "initPageLimit", "typingRowRuntime", "getStagedAttachments", "hasPendingUploads", "uploadProgressSummary", "flashPendingUploads", "applySendAttachmentResource", "recoverAttachments", "discardAttachments", "normalizedStagedAttachments", "setSelectedSessionPendingAttachment", "confirmAction", "chooseAction", "setToast", "isTranscriptRenewalCommand", "nextLocalEchoId", "renderedAtLiveTail", "getSessionTranscriptSlot", "addPendingUser", "deleteTailCache", "beginTranscriptRenewal", "clearLiveCursor", "invalidateOlderLoad", "dropPendingUser", "removePendingUserRow", "hasPendingForSession", "restoreUndeliveredDraft", "visibilityState", "navigatorValue", "reportTransportSuccess", "EventSource", "AbortController", "setTimeout", "clearTimeout", "now", "consoleWarn", "consoleError"]);
+      return select(deps, ["reviewCommentsStore", "restateStage", "currentGeneration", "isAppDisposed", "sessionState", "sessionCatalog", "sessionLaunchFailed", "api", "resolveAppUrl", "handleAppAuthLoss", "refreshSessions", "openSession", "clearSelectedSessionAfterRemoval", "activeTranscriptSnapshot", "updateSessionTranscriptSlot", "renderPendingTranscriptSlot", "renderSessionTail", "applySessionRuntimeFromTail", "resetChatRenderState", "setAttachCount", "setLiveCursor", "appendEvents", "appendTailSnapshotEvents", "initPageLimit", "typingRowRuntime", "getStagedAttachments", "hasPendingUploads", "uploadProgressSummary", "flashPendingUploads", "applySendAttachmentResource", "recoverAttachments", "discardAttachments", "normalizedStagedAttachments", "setSelectedSessionPendingAttachment", "confirmAction", "chooseAction", "setToast", "isTranscriptRenewalCommand", "nextLocalEchoId", "renderedAtLiveTail", "getSessionTranscriptSlot", "addPendingUser", "deleteTailCache", "beginTranscriptRenewal", "clearLiveCursor", "invalidateOlderLoad", "dropPendingUser", "removePendingUserRow", "hasPendingForSession", "restoreUndeliveredDraft", "visibilityState", "navigatorValue", "reportTransportSuccess", "EventSource", "AbortController", "setTimeout", "clearTimeout", "now", "consoleWarn", "consoleError"]);
     },
     createTranscriptRenderOptions(deps) {
       return select(deps, ["currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "sessionState", "isAppDisposed", "getSessionEditController", "getQueueController", "isFileViewerOpen", "upgradeCandidateFileRefs", "isMobile", "chatNavRail", "chatEmptyState", "refreshSessions", "jumpToLatest", "getHistoryController", "getSendLifecycleController", "getAttachmentsController", "CHAT_DOM_WINDOW", "CHAT_DOM_WINDOW_WITH_HISTORY_SLACK", "INIT_PAGE_LIMIT", "Node", "OLDER_CANCEL_PX", "OLDER_TOP_TRIGGER_PX", "addAppEvent", "api", "appConfirm", "bottomSentinel", "chat", "chatInner", "chatMarkdownHtmlCached", "chatSearchAllHintEl", "chatSearchBar", "chatSearchBtn", "chatSearchCloseBtn", "chatSearchInput", "chatSearchNextBtn", "chatSearchPrevBtn", "chatSearchStatus", "chatTimeChip", "codeBlockCopyRuntime", "codoxearCodeCopy", "codoxearDisplay", "codoxearModal", "codoxearNavigationPulse", "codoxearPendingUser", "codoxearViewport", "confirmApp", "copyToClipboard", "diagViewer", "document", "editViewer", "el", "handleAppAuthLoss", "helpViewer", "iconSvg", "isModalTargetOpen", "isTextEntryElement", "jumpBtn", "modalIsolationTargets", "newSessionDialogController", "nextUserBtn", "olderWrap", "performance", "prevUserBtn", "pushPerfSample", "queueViewer", "refreshQueueViewer", "requestAnimationFrame", "sendChoice", "sessionAgentBackend", "setTimeout", "setToast", "textarea", "window", "wiring"]);
     },
     createSendLifecycleOptions(deps) {
-      return select(deps, ["reviewCommentsStore", "currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "sessionState", "isAppDisposed", "getSessionEditController", "getQueueController", "isFileViewerOpen", "upgradeCandidateFileRefs", "transcript", "history", "ATTACH_UPLOAD_MAX_BYTES", "AbortController", "EventSource", "$", "addAppEvent", "api", "attachBtn", "b64FromBytes", "chatInner", "codoxearAttachments", "codoxearMessageFlow", "composer", "confirmApp", "chooseApp", "dataTransferHasFiles", "document", "el", "extractFilesFromClipboardData", "extractFilesFromDropData", "fmtBytes", "handleAppAuthLoss", "imgInput", "isLikelyHeic", "looksLikeImage", "navigator", "networkStatus", "resizeComposer", "resolveAppUrl", "restoreUndeliveredDraft", "safeAttachmentStem", "sessionHasOrphanQueueRecovery", "sessionHasUnknownSend", "sessionIsOrphanRecovery", "sessionLaunchFailed", "setTimeout", "setToast", "textarea", "window", "wiring"]);
+      return select(deps, ["reviewCommentsStore", "restateStage", "currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "sessionState", "isAppDisposed", "getSessionEditController", "getQueueController", "isFileViewerOpen", "upgradeCandidateFileRefs", "transcript", "history", "ATTACH_UPLOAD_MAX_BYTES", "AbortController", "EventSource", "$", "addAppEvent", "api", "attachBtn", "b64FromBytes", "chatInner", "codoxearAttachments", "codoxearMessageFlow", "composer", "confirmApp", "chooseApp", "dataTransferHasFiles", "document", "el", "extractFilesFromClipboardData", "extractFilesFromDropData", "fmtBytes", "handleAppAuthLoss", "imgInput", "isLikelyHeic", "looksLikeImage", "navigator", "networkStatus", "resizeComposer", "resolveAppUrl", "restoreUndeliveredDraft", "safeAttachmentStem", "sessionHasOrphanQueueRecovery", "sessionHasUnknownSend", "sessionIsOrphanRecovery", "sessionLaunchFailed", "setTimeout", "setToast", "textarea", "window", "wiring"]);
     },
     createMessageHistoryOptions(deps) {
       return select(deps, ["currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "getSendLifecycleController", "transcript", "wiring", "olderWrap", "olderBtn", "olderError", "olderErrorText", "AbortController", "performance", "OLDER_AUTO_COOLDOWN_MS", "OLDER_PAGE_LIMIT", "api", "handleAppAuthLoss", "sessionState", "sessionLaunchFailed", "confirmApp", "setToast", "codoxearDisplay", "redactedLaunchErrorText", "sessionIdFromHash", "sessionSelectable"]);
     },
     createChatInteractionOptions(deps) {
-      return select(deps, ["reviewCommentsStore", "currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "sessionState", "getSessionEditController", "getQueueController", "codoxearTranscriptRender", "codoxearMessageHistory", "codoxearSendLifecycle", "wiring", "document", "storageSetItem", "storageRemoveItem", "codoxearViewport", "codoxearSessions", "sessionsWrap", "sidebarEmptyHint", "el", "iconSvg", "sidebarRenderSignature", "sidebarSessionEntries", "sessionDisplayName", "sessionLaunchFailed", "sessionLaunchPending", "redactedLaunchErrorText", "fmtRelativeAge", "sidebarEffortCode", "sidebarModelText", "baseName", "sessionIsFast", "agentBackendLogoPath", "agentBackendDisplayName", "sessionAgentBackend", "sessionLaunchIcon", "sessionLaunchLabel", "confirmApp", "chooseApp", "api", "setToast", "sessionProviderChoice", "queueViewer", "refreshQueueViewer", "isAppDisposed", "isFileViewerOpen", "upgradeCandidateFileRefs", "$", "ATTACH_UPLOAD_MAX_BYTES", "AbortController", "CHAT_DOM_WINDOW", "CHAT_DOM_WINDOW_WITH_HISTORY_SLACK", "EventSource", "INIT_PAGE_LIMIT", "Node", "OLDER_AUTO_COOLDOWN_MS", "OLDER_CANCEL_PX", "OLDER_PAGE_LIMIT", "OLDER_TOP_TRIGGER_PX", "addAppEvent", "appConfirm", "attachBtn", "b64FromBytes", "bottomSentinel", "chat", "chatInner", "chatNavRail", "chatEmptyState", "chatMarkdownHtmlCached", "chatSearchAllHintEl", "chatSearchBar", "chatSearchBtn", "chatSearchCloseBtn", "chatSearchInput", "chatSearchNextBtn", "chatSearchPrevBtn", "chatSearchStatus", "chatTimeChip", "codeBlockCopyRuntime", "codoxearAttachments", "codoxearCodeCopy", "codoxearDisplay", "codoxearMessageFlow", "codoxearModal", "codoxearNavigationPulse", "codoxearPendingUser", "composer", "copyToClipboard", "dataTransferHasFiles", "diagViewer", "editViewer", "extractFilesFromClipboardData", "extractFilesFromDropData", "fmtBytes", "handleAppAuthLoss", "helpViewer", "imgInput", "isLikelyHeic", "isModalTargetOpen", "isTextEntryElement", "jumpBtn", "looksLikeImage", "modalIsolationTargets", "navigator", "networkStatus", "newSessionDialogController", "nextUserBtn", "olderBtn", "olderError", "olderErrorText", "olderWrap", "performance", "prevUserBtn", "pushPerfSample", "requestAnimationFrame", "resizeComposer", "resolveAppUrl", "restoreUndeliveredDraft", "safeAttachmentStem", "sendChoice", "sessionHasOrphanQueueRecovery", "sessionHasUnknownSend", "sessionIdFromHash", "sessionIsOrphanRecovery", "sessionSelectable", "setTimeout", "textarea", "window"]);
+      return select(deps, ["reviewCommentsStore", "restateStage", "currentGeneration", "sessionCatalog", "getSessionLifecycleController", "getSessionRefreshController", "sessionState", "getSessionEditController", "getQueueController", "codoxearTranscriptRender", "codoxearMessageHistory", "codoxearSendLifecycle", "wiring", "document", "storageSetItem", "storageRemoveItem", "codoxearViewport", "codoxearSessions", "sessionsWrap", "sidebarEmptyHint", "el", "iconSvg", "sidebarRenderSignature", "sidebarSessionEntries", "sessionDisplayName", "sessionLaunchFailed", "sessionLaunchPending", "redactedLaunchErrorText", "fmtRelativeAge", "sidebarEffortCode", "sidebarModelText", "baseName", "sessionIsFast", "agentBackendLogoPath", "agentBackendDisplayName", "sessionAgentBackend", "sessionLaunchIcon", "sessionLaunchLabel", "confirmApp", "chooseApp", "api", "setToast", "sessionProviderChoice", "queueViewer", "refreshQueueViewer", "isAppDisposed", "isFileViewerOpen", "upgradeCandidateFileRefs", "$", "ATTACH_UPLOAD_MAX_BYTES", "AbortController", "CHAT_DOM_WINDOW", "CHAT_DOM_WINDOW_WITH_HISTORY_SLACK", "EventSource", "INIT_PAGE_LIMIT", "Node", "OLDER_AUTO_COOLDOWN_MS", "OLDER_CANCEL_PX", "OLDER_PAGE_LIMIT", "OLDER_TOP_TRIGGER_PX", "addAppEvent", "appConfirm", "attachBtn", "b64FromBytes", "bottomSentinel", "chat", "chatInner", "chatNavRail", "chatEmptyState", "chatMarkdownHtmlCached", "chatSearchAllHintEl", "chatSearchBar", "chatSearchBtn", "chatSearchCloseBtn", "chatSearchInput", "chatSearchNextBtn", "chatSearchPrevBtn", "chatSearchStatus", "chatTimeChip", "codeBlockCopyRuntime", "codoxearAttachments", "codoxearCodeCopy", "codoxearDisplay", "codoxearMessageFlow", "codoxearModal", "codoxearNavigationPulse", "codoxearPendingUser", "composer", "copyToClipboard", "dataTransferHasFiles", "diagViewer", "editViewer", "extractFilesFromClipboardData", "extractFilesFromDropData", "fmtBytes", "handleAppAuthLoss", "helpViewer", "imgInput", "isLikelyHeic", "isModalTargetOpen", "isTextEntryElement", "jumpBtn", "looksLikeImage", "modalIsolationTargets", "navigator", "networkStatus", "newSessionDialogController", "nextUserBtn", "olderBtn", "olderError", "olderErrorText", "olderWrap", "performance", "prevUserBtn", "pushPerfSample", "requestAnimationFrame", "resizeComposer", "resolveAppUrl", "restoreUndeliveredDraft", "safeAttachmentStem", "sendChoice", "sessionHasOrphanQueueRecovery", "sessionHasUnknownSend", "sessionIdFromHash", "sessionIsOrphanRecovery", "sessionSelectable", "setTimeout", "textarea", "window"]);
     },
     createSessionsOptions(deps) {
       return select(deps, ["sessionState", "sessionsWrap", "sidebarEmptyHint", "el", "iconSvg", "sidebarRenderSignature", "sidebarSessionEntries", "sessionDisplayName", "sessionLaunchFailed", "sessionLaunchPending", "redactedLaunchErrorText", "fmtRelativeAge", "sidebarEffortCode", "sidebarModelText", "baseName", "sessionIsFast", "agentBackendLogoPath", "agentBackendDisplayName", "sessionAgentBackend", "sessionLaunchIcon", "sessionLaunchLabel", "confirmAction", "api", "clearDeletedSessionClientState", "refreshSessions", "setToast", "openEditSession", "duplicateSession", "selectSession", "setSidebarOpen", "now", "performanceNow", "consoleError"]);
@@ -15558,7 +15565,7 @@ function createWiring(_deps = {}) {
       return select(deps, ["addAppEvent", "document", "fileVimModeChip", "fileDiff", "isFileViewerOpen", "hasBlockingFileEditorModal", "hintModeActive", "touchSelectActive", "fileEditorShortcutBlocked", "currentFileEditMode", "setFileEditMode", "currentFileDirty", "currentFileEditorKind", "activeFileEditor", "focusActiveFileEditor", "activeFileEditorInsertWritable", "syncFileEditorReadOnly", "getFileEditorText", "currentActiveFileText", "setFileDirty", "setToast", "enterHintMode"]);
     },
     createQueueOptions(deps) {
-      return select(deps, ["reviewCommentsStore", "queueBackdrop", "queueCloseBtn", "queueList", "queueEmpty", "queueViewer", "queueBtn", "sessionCatalog", "isAppDisposed", "api", "setToast", "clearCommitUnknownSend", "refreshSessions", "sessionState", "getComposerText", "clearComposerInput", "kickPoll", "setPollFastUntilMs", "handleAppAuthLoss", "prepareModalOpen", "afterModalVisibilityChanged", "el", "iconSvg", "confirmAction", "recoveryPanelFocusFallback"]);
+      return select(deps, ["reviewCommentsStore", "restateStage", "queueBackdrop", "queueCloseBtn", "queueList", "queueEmpty", "queueViewer", "queueBtn", "sessionCatalog", "isAppDisposed", "api", "setToast", "clearCommitUnknownSend", "refreshSessions", "sessionState", "getComposerText", "clearComposerInput", "kickPoll", "setPollFastUntilMs", "handleAppAuthLoss", "prepareModalOpen", "afterModalVisibilityChanged", "el", "iconSvg", "confirmAction", "recoveryPanelFocusFallback"]);
     },
     createDiagnosticsOptions(deps) {
       return select(deps, ["sessionState", "diagBackdrop", "diagViewer", "diagContent", "diagStatus", "diagCloseBtn", "diagBtn", "diagCopyConversationBtn", "diagCopyBtn", "getSessionInfo", "api", "setToast", "copyToClipboard", "copyConversation", "recoveryDetailsText", "redactedLaunchErrorText", "sessionLaunchLabel", "agentBackendDisplayName", "diagnosticsProviderDisplay", "diagnosticsCopyText", "fmtTs", "fmtRelativeAge", "formatPriorityOffset", "prepareModalOpen", "afterModalVisibilityChanged", "el", "uiVersion"]);
@@ -16316,6 +16323,7 @@ function createApplicationComposition(deps = {}) {
       sessionState,
       now: Date.now
     }));
+    const restateStore = codoxearRestate.createRestateStore();
     let fileReviewController = null;
     let reviewMarginController = null;
     let reviewTrayController = null;
@@ -16409,6 +16417,7 @@ function createApplicationComposition(deps = {}) {
       refreshQueueViewer,
       restoreUndeliveredDraft,
       reviewCommentsStore,
+      restateStage: restateStore,
       isAppDisposed: () => appDisposed,
       isFileViewerOpen: () => fileOpsController?.isFileViewerOpen() || false,
       upgradeCandidateFileRefs: (...args) => fileOpsController.fileReferenceRuntime.upgradeCandidateRefs(...args),
@@ -16553,11 +16562,18 @@ function createApplicationComposition(deps = {}) {
     }));
     const restateController = codoxearRestate.createRestateController(wiring.createRestateOptions({
       button: restateBtn,
+      store: restateStore,
       sessionState,
       documentTarget: document2,
-      restate: () => messageFlowController.restate(),
+      stagedTray: composer.querySelector(".stagedAttachments"),
+      api: api3,
+      setToast,
+      showToastAction: toastController.showAction,
+      focusComposer: () => textarea.focus(),
       addAppEvent,
-      isModalOpen: () => modalIsolationTargets.some(isModalTargetOpen4)
+      isModalOpen: () => modalIsolationTargets.some(isModalTargetOpen4),
+      handleAppAuthLoss,
+      iconHtml: codoxearDisplay.iconSvg("restate")
     }));
     const unattendedController = (function instantiateUnattendedController() {
       return createUnattendedController(wiring.createUnattendedOptions({
@@ -16820,6 +16836,7 @@ function createApplicationComposition(deps = {}) {
         refreshSessions,
         getComposerText: () => textarea ? textarea.value : "",
         reviewCommentsStore,
+        restateStage: restateStore,
         clearComposerInput,
         kickPoll,
         setPollFastUntilMs,
@@ -18860,10 +18877,12 @@ function iconSvg(name) {
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.35 9.25a2.85 2.85 0 1 1 5.3 1.4c-.55.88-1.46 1.34-2.15 1.83-.74.53-1.25 1.08-1.25 2.02"/><circle cx="12" cy="17.2" r="0.9" fill="currentColor" stroke="none"/></svg>`;
   if (name === "offline")
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 13a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M12 20h.01"/><path d="m2 2 20 20"/></svg>`;
-  if (name === "commentary")
-    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
+  if (name === "commentary-expand")
+    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg>`;
+  if (name === "commentary-collapse")
+    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8 4 4 4-4"/><path d="m16 16-4-4-4 4"/></svg>`;
   if (name === "restate")
-    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9h10.5a4.5 4.5 0 1 1 0 9H9"/><path d="M8.5 5 4.5 9l4 4"/></svg>`;
+    return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>`;
   if (name === "info")
     return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v5"/><circle cx="12" cy="7.6" r="0.9" fill="currentColor" stroke="none"/></svg>`;
   if (name === "settings")
@@ -20656,14 +20675,16 @@ function createCommentaryViewController(options = {}) {
   const isModalOpen = requireFunction32(options.isModalOpen, "isModalOpen");
   const rootElement = documentTarget.documentElement;
   const expandedRuns = /* @__PURE__ */ new Set();
-  let mode = storageGetItem2(MODE_KEY) === HIDDEN ? HIDDEN : SHOWN;
+  let mode = storageGetItem2(MODE_KEY) === SHOWN ? SHOWN : HIDDEN;
   function renderMode() {
     if (rootElement && rootElement.dataset) rootElement.dataset.commentary = mode;
     button.setAttribute("aria-pressed", mode === SHOWN ? "true" : "false");
     button.classList.toggle("active", mode === SHOWN);
-    const label = mode === SHOWN ? "Commentary: shown" : "Commentary: hidden";
-    button.title = `${label} \u2014 assistant text mid-turn (Alt+C)`;
-    button.setAttribute("aria-label", `${label}. Assistant text mid-turn.`);
+    button.title = mode === SHOWN ? "Commentary: shown \u2014 click to hide mid-turn text (Alt+C)" : "Commentary: hidden \u2014 click to show mid-turn text (Alt+C)";
+    button.setAttribute(
+      "aria-label",
+      mode === SHOWN ? "Commentary shown. Click to hide mid-turn assistant text." : "Commentary hidden. Click to show mid-turn assistant text."
+    );
   }
   function messageRows() {
     const rows = typeof root.querySelectorAll === "function" ? Array.from(root.querySelectorAll(".msg-row")) : [];
@@ -27740,39 +27761,242 @@ function chatMarkdownHtmlCached(src, sessionId) {
 // codoxear/static/app_restate.js
 var app_restate_exports = {};
 __export(app_restate_exports, {
-  createRestateController: () => createRestateController
+  createRestateController: () => createRestateController,
+  createRestateStore: () => createRestateStore
 });
+
+// codoxear/static/app_restate_prompt.js
+var RESTATE_MARKER = "\u21BA Restating my last request";
+var RESTATE_SENTINEL = RESTATE_MARKER + " \u2014 answer with results, not activity.";
+var RESTATE_MAX_REQUEST_CHARS = 8e3;
+var RESTATE_INSTRUCTIONS = [
+  "Answer it directly:",
+  "",
+  "- Lead with the conclusion: what is now true, what you produced, or the exact next step.",
+  "- Report results, evidence and decisions \u2014 not your process. No play-by-play of what you tried, read, ran or discarded; keep a failure only when the failure is the answer.",
+  '- Write it so it stands alone. I have read none of your progress reports: no shorthand labels ("approach B", "the second option"), no back-references ("as above", "same as before"), no undefined terms. Say what a thing is and what it does, in words that carry their own meaning.',
+  "- Be concise: short on process, not on meaning. No preamble, no restating my question, no closing summary of what you did.",
+  "",
+  "If you already reached the answer earlier in this thread, state it again here in full rather than pointing back at it."
+].join("\n");
+function normalizeRequestText(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
+}
+function quoteLines2(text) {
+  return text.split("\n").map((line) => line.length ? "> " + line : ">").join("\n");
+}
+function elidedRequest(text, maxChars) {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : RESTATE_MAX_REQUEST_CHARS;
+  if (text.length <= limit) return { text, elided: 0 };
+  return { text: text.slice(0, limit).trimEnd(), elided: text.length - limit };
+}
+function buildRestatePrompt(requestText, options = {}) {
+  const normalized = normalizeRequestText(requestText);
+  if (!normalized) throw new TypeError("restate prompt needs a request to quote");
+  const clipped = elidedRequest(normalized, options && options.maxChars);
+  const quoted = clipped.elided ? quoteLines2(clipped.text) + "\n> \u2026[" + clipped.elided + " characters elided]" : quoteLines2(clipped.text);
+  return RESTATE_SENTINEL + "\n\n" + quoted + "\n\n" + RESTATE_INSTRUCTIONS;
+}
+function composeRestateMessage(block, typed) {
+  const text = String(typed ?? "");
+  if (text.trimStart().startsWith("/")) return text;
+  if (!block) return text;
+  const instruction = text.trim();
+  if (!instruction) return block;
+  return `${block}
+
+---
+
+${instruction}`;
+}
+function restateSkipPrefix() {
+  return RESTATE_MARKER;
+}
+
+// codoxear/static/app_restate.js
+function createRestateStore() {
+  const staged = /* @__PURE__ */ new Map();
+  const listeners = /* @__PURE__ */ new Set();
+  function notify() {
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (_error) {
+      }
+    }
+  }
+  function get(sessionId) {
+    return sessionId && staged.get(sessionId) || null;
+  }
+  function stage(sessionId, entry) {
+    if (!sessionId || !entry || typeof entry.requestText !== "string" || !entry.requestText.trim()) return null;
+    const value = Object.freeze({
+      requestText: entry.requestText,
+      ts: entry.ts ?? null,
+      messageId: entry.messageId ?? null
+    });
+    staged.set(sessionId, value);
+    notify();
+    return value;
+  }
+  function clear(sessionId) {
+    if (sessionId && staged.delete(sessionId)) notify();
+  }
+  function restore(sessionId, entry) {
+    if (!sessionId || !entry) return;
+    staged.set(sessionId, entry);
+    notify();
+  }
+  function prepareOutgoing(sessionId, typed) {
+    const entry = staged.get(sessionId);
+    if (!entry) return null;
+    return {
+      text: composeRestateMessage(buildRestatePrompt(entry.requestText), typed),
+      confirm() {
+        if (staged.get(sessionId) === entry) clear(sessionId);
+      },
+      recover() {
+        if (!staged.has(sessionId)) restore(sessionId, entry);
+      }
+    };
+  }
+  function subscribe(listener) {
+    if (typeof listener !== "function") return () => {
+    };
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  return Object.freeze({
+    get,
+    stage,
+    clear,
+    restore,
+    prepareOutgoing,
+    subscribe,
+    size: () => staged.size
+  });
+}
 function requireFunction50(value, name) {
-  if (typeof value !== "function") throw new TypeError(`restate control dependency missing: ${name}`);
+  if (typeof value !== "function") throw new TypeError(`restate dependency missing: ${name}`);
   return value;
 }
 function requireNode19(value, name) {
   if (!value || typeof value !== "object" || typeof value.addEventListener !== "function") {
-    throw new TypeError(`restate control dependency missing: ${name}`);
+    throw new TypeError(`restate dependency missing: ${name}`);
   }
   return value;
 }
+function quotePreview(text, maxChars = 140) {
+  const flat = String(text || "").replace(/\s+/g, " ").trim();
+  return flat.length > maxChars ? flat.slice(0, maxChars - 1) + "\u2026" : flat;
+}
 function createRestateController(options = {}) {
-  if (!options || typeof options !== "object") throw new TypeError("restate control dependency missing: options");
+  if (!options || typeof options !== "object") throw new TypeError("restate dependency missing: options");
   const button = requireNode19(options.button, "button");
+  const store = options.store;
+  if (!store || typeof store.stage !== "function" || typeof store.subscribe !== "function") {
+    throw new TypeError("restate dependency missing: store");
+  }
   const sessionState = options.sessionState;
   if (!sessionState || typeof sessionState.get !== "function" || typeof sessionState.subscribe !== "function") {
-    throw new TypeError("restate control dependency missing: sessionState");
+    throw new TypeError("restate dependency missing: sessionState");
   }
   const documentTarget = requireNode19(options.documentTarget, "documentTarget");
-  const restate = requireFunction50(options.restate, "restate");
+  const stagedTray = requireNode19(options.stagedTray, "stagedTray");
+  const api3 = requireFunction50(options.api, "api");
+  const setToast = requireFunction50(options.setToast, "setToast");
+  const showToastAction = requireFunction50(options.showToastAction, "showToastAction");
+  const focusComposer = requireFunction50(options.focusComposer, "focusComposer");
   const addAppEvent = requireFunction50(options.addAppEvent, "addAppEvent");
   const isModalOpen = requireFunction50(options.isModalOpen, "isModalOpen");
+  const handleAppAuthLoss = requireFunction50(options.handleAppAuthLoss, "handleAppAuthLoss");
+  const iconHtml = typeof options.iconHtml === "string" ? options.iconHtml : "";
+  let inFlight = false;
+  const pill = documentTarget.createElement("div");
+  pill.className = "stagedAttachmentChip pcRestatePill";
+  pill.hidden = true;
+  const label = documentTarget.createElement("span");
+  label.className = "pcRestateLabel";
+  if (iconHtml) {
+    const glyph = documentTarget.createElement("span");
+    glyph.className = "pcRestateGlyph";
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.innerHTML = iconHtml;
+    label.appendChild(glyph);
+  }
+  const textNode = documentTarget.createElement("span");
+  textNode.className = "pcRestateText";
+  label.appendChild(textNode);
+  const removeButton = documentTarget.createElement("button");
+  removeButton.type = "button";
+  removeButton.className = "stagedAttachmentRemove";
+  removeButton.setAttribute("aria-label", "Discard restate block");
+  removeButton.title = "Discard restate block";
+  removeButton.textContent = "\xD7";
+  pill.append(label, removeButton);
+  stagedTray.append(pill);
+  function discard() {
+    const sessionId = sessionState.get("selected");
+    const entry = store.get(sessionId);
+    if (!entry) return;
+    store.clear(sessionId);
+    showToastAction("Restate block discarded", "Undo", () => store.restore(sessionId, entry));
+  }
+  addAppEvent(removeButton, "click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    discard();
+  });
   function sync() {
     const selected = sessionState.get("selected");
+    const entry = selected ? store.get(selected) : null;
     button.disabled = !selected;
-    const label = selected ? "Restate my last request \u2014 results, not activity (Alt+R)" : "Select a session to restate";
-    button.title = label;
-    button.setAttribute("aria-label", selected ? "Restate my last request" : "Select a session to restate");
+    button.classList.toggle("active", Boolean(entry));
+    button.title = entry ? "Restate block staged \u2014 it will be sent with your next message (Alt+R)" : "Quote my last request into the composer (Alt+R)";
+    button.setAttribute(
+      "aria-label",
+      entry ? "Restate block staged for the next message" : "Quote my last request into the composer"
+    );
+    pill.hidden = !entry;
+    if (entry) {
+      textNode.textContent = "Restate last request";
+      pill.title = "Quotes: " + quotePreview(entry.requestText);
+    } else {
+      pill.removeAttribute("title");
+    }
+  }
+  async function stage() {
+    const sessionId = sessionState.get("selected");
+    if (!sessionId || inFlight) return false;
+    inFlight = true;
+    try {
+      const query = "?skip_prefix=" + encodeURIComponent(restateSkipPrefix());
+      const response = await api3(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`);
+      if (sessionState.get("selected") !== sessionId) return false;
+      const message = response && response.message;
+      const requestText = message && typeof message.text === "string" ? message.text : "";
+      if (!requestText.trim()) {
+        setToast("No earlier request in this session to restate.");
+        return false;
+      }
+      store.stage(sessionId, { requestText, ts: message.ts ?? null, messageId: message.message_id ?? null });
+      focusComposer();
+      return true;
+    } catch (error) {
+      if (error && error.status === 401) {
+        handleAppAuthLoss();
+        return false;
+      }
+      setToast(`restate error: ${error && error.message ? error.message : "unknown error"}`);
+      return false;
+    } finally {
+      inFlight = false;
+    }
   }
   addAppEvent(button, "click", (event) => {
     event.preventDefault();
-    void restate();
+    void stage();
   });
   addAppEvent(documentTarget, "keydown", (event) => {
     if (!event || event.defaultPrevented || event.isComposing) return;
@@ -27781,14 +28005,19 @@ function createRestateController(options = {}) {
     if (key !== "r") return;
     if (isModalOpen()) return;
     event.preventDefault();
-    void restate();
+    void stage();
   }, true);
-  const unsubscribe = sessionState.subscribe("selected", sync);
+  const unsubscribeStore = store.subscribe(sync);
+  const unsubscribeSelected = sessionState.subscribe("selected", sync);
   sync();
   return Object.freeze({
+    stage,
     sync,
+    discard,
     dispose() {
-      unsubscribe();
+      unsubscribeStore();
+      unsubscribeSelected();
+      pill.remove();
     }
   });
 }
@@ -27959,43 +28188,6 @@ function normalizeMessagePollKickDelay({ requested = 0, now = Date.now(), visibi
   return Math.max(safeRequested, errorDelay);
 }
 
-// codoxear/static/app_restate_prompt.js
-var RESTATE_MARKER = "\u21BA Restating my last request";
-var RESTATE_SENTINEL = RESTATE_MARKER + " \u2014 answer with results, not activity.";
-var RESTATE_MAX_REQUEST_CHARS = 8e3;
-var RESTATE_INSTRUCTIONS = [
-  "Answer it directly:",
-  "",
-  "- Lead with the conclusion: what is now true, what you produced, or the exact next step.",
-  "- Report results, evidence and decisions \u2014 not your process. No play-by-play of what you tried, read, ran or discarded; keep a failure only when the failure is the answer.",
-  '- Write it so it stands alone. I have read none of your progress reports: no shorthand labels ("approach B", "the second option"), no back-references ("as above", "same as before"), no undefined terms. Say what a thing is and what it does, in words that carry their own meaning.',
-  "- Be concise: short on process, not on meaning. No preamble, no restating my question, no closing summary of what you did.",
-  "",
-  "If you already reached the answer earlier in this thread, state it again here in full rather than pointing back at it."
-].join("\n");
-function normalizeRequestText(value) {
-  if (typeof value !== "string") return "";
-  return value.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
-}
-function quoteLines2(text) {
-  return text.split("\n").map((line) => line.length ? "> " + line : ">").join("\n");
-}
-function elidedRequest(text, maxChars) {
-  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : RESTATE_MAX_REQUEST_CHARS;
-  if (text.length <= limit) return { text, elided: 0 };
-  return { text: text.slice(0, limit).trimEnd(), elided: text.length - limit };
-}
-function buildRestatePrompt(requestText, options = {}) {
-  const normalized = normalizeRequestText(requestText);
-  if (!normalized) throw new TypeError("restate prompt needs a request to quote");
-  const clipped = elidedRequest(normalized, options && options.maxChars);
-  const quoted = clipped.elided ? quoteLines2(clipped.text) + "\n> \u2026[" + clipped.elided + " characters elided]" : quoteLines2(clipped.text);
-  return RESTATE_SENTINEL + "\n\n" + quoted + "\n\n" + RESTATE_INSTRUCTIONS;
-}
-function restateSkipPrefix() {
-  return RESTATE_MARKER;
-}
-
 // codoxear/static/app_message_flow.js
 function requireFunction51(value, name) {
   if (typeof value !== "function") throw new TypeError(`message flow dependency missing: ${name}`);
@@ -28136,8 +28328,9 @@ function createMessageFlowController(options = {}) {
       if (!verdict || typeof verdict !== "object" || verdict.verdict !== "undelivered" || verdict.send_id !== sendId) continue;
       outstandingDeliveries.delete(sendId);
       record.undelivered = true;
-      const { sessionId, localId, text, outgoing, attachmentCount } = record;
+      const { sessionId, localId, text, outgoing, stagedRestate, attachmentCount } = record;
       const recoveredComments = outgoing?.recover();
+      const recoveredRestate = stagedRestate?.recover();
       dropPendingUser(sessionId, localId);
       removePendingUserRow(localId);
       if (!hasPendingForSession(sessionId) && sessionState.get("selected") === sessionId) {
@@ -28146,7 +28339,8 @@ function createMessageFlowController(options = {}) {
       }
       const hasText = Boolean(text.trim());
       const restored = hasText && restoreUndeliveredDraft(sessionId, text);
-      const notice = restored || !hasText && recoveredComments ? "prompt did not reach the backend \u2014 restored to draft" : recoveredComments ? "comments restored \u2014 recall the prompt with \u2191 on an empty composer" : hasText ? "prompt did not reach the backend \u2014 recall it with \u2191 on an empty composer" : "prompt did not reach the backend";
+      const recoveredBlock = recoveredComments || recoveredRestate;
+      const notice = restored || !hasText && recoveredBlock ? "prompt did not reach the backend \u2014 restored to draft" : recoveredBlock ? "staged blocks restored \u2014 recall the prompt with \u2191 on an empty composer" : hasText ? "prompt did not reach the backend \u2014 recall it with \u2191 on an empty composer" : "prompt did not reach the backend";
       setToast(attachmentCount ? `${notice}; reattach the files to retry` : notice);
     }
   }
@@ -28607,58 +28801,13 @@ function createMessageFlowController(options = {}) {
     }
     return false;
   }
-  let restateInFlight = false;
-  async function restate() {
-    const sessionId = sessionState.get("selected");
-    if (!sessionId) {
-      setToast("Select a session to restate.");
-      return false;
-    }
-    if (restateInFlight || sessionState.get("sending")) return false;
-    const sessionInfo = getSessionInfo(sessionId) || null;
-    if (sessionInfo && sessionLaunchFailed5(sessionInfo)) {
-      setToast("failed launch cannot receive messages");
-      return false;
-    }
-    const staged = getStagedAttachments();
-    if (staged.length) {
-      setToast("restate sends text only \u2014 send or remove the staged attachment first");
-      return false;
-    }
-    if (hasPendingUploads()) {
-      const summary = uploadProgressSummary();
-      setToast(summary ? `wait for the attachment upload to finish \u2014 ${summary}` : "wait for the attachment upload to finish");
-      flashPendingUploads();
-      return false;
-    }
-    restateInFlight = true;
-    try {
-      const query = "?skip_prefix=" + encodeURIComponent(restateSkipPrefix());
-      const response = await api3(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`);
-      if (sessionState.get("selected") !== sessionId) return false;
-      const message = response && response.message;
-      const requestText = message && typeof message.text === "string" ? message.text : "";
-      if (!requestText.trim()) {
-        setToast("No earlier request in this session to restate.");
-        return false;
-      }
-      return await sendText(buildRestatePrompt(requestText), { sid: sessionId, composeComments: false });
-    } catch (error) {
-      if (error && error.status === 401) {
-        handleAppAuthLoss();
-        return false;
-      }
-      setToast(`restate error: ${error && error.message ? error.message : "unknown error"}`);
-      return false;
-    } finally {
-      restateInFlight = false;
-    }
-  }
   async function sendText(raw, { sid = null, attachmentsRecovered = false, reentrant = false, composeComments = true } = {}) {
     const sessionId = sid || sessionState.get("selected");
     if (!sessionId || !reentrant && sessionState.get("sending")) return false;
     const outgoing = composeComments ? options.reviewCommentsStore?.prepareOutgoing(sessionId, raw) : null;
-    const text = outgoing?.text ?? raw;
+    const withComments = outgoing?.text ?? raw;
+    const stagedRestate = options.restateStage?.prepareOutgoing(sessionId, withComments) ?? null;
+    const text = stagedRestate?.text ?? withComments;
     if (browserOffline(navigatorValue())) {
       setToast("Offline \u2014 reconnect to send.");
       return false;
@@ -28700,7 +28849,7 @@ function createMessageFlowController(options = {}) {
     const startedAt = now() / 1e3;
     const awaitsVerdict = renderHere && !sessionInfo?.external && !continuesOpenTurn && !isControlSlashCommand;
     const sendId = awaitsVerdict ? nextSendId(now()) : null;
-    const deliveryRecord = { sessionId, localId, text: raw, outgoing, attachmentCount, ts: startedAt, undelivered: false };
+    const deliveryRecord = { sessionId, localId, text: raw, outgoing, stagedRestate, attachmentCount, ts: startedAt, undelivered: false };
     if (sendId) recordOutstandingDelivery(sendId, deliveryRecord);
     if (renderHere && !continuesOpenTurn && !isControlSlashCommand) typingRowRuntime.resetTypingStats();
     if (renderHere && !renewsTranscript && !isControlSlashCommand) {
@@ -28714,6 +28863,7 @@ function createMessageFlowController(options = {}) {
     try {
       const response = await api3(`/api/sessions/${sessionId}/send`, { method: "POST", body: { text, allow_pending_attachment: allowPendingAttachment, ...sendId ? { send_id: sendId } : {} } });
       if (sendId && deliveryRecord.undelivered) return false;
+      stagedRestate?.confirm();
       outgoing?.confirm();
       if (renderHere && renewsTranscript) {
         deleteTailCache(sessionId);
@@ -28840,7 +28990,6 @@ function createMessageFlowController(options = {}) {
     openMessageEventSource,
     pollMessages,
     prepareSessionOpen,
-    restate,
     resetMessagePollBackoff,
     resumeLiveDelivery,
     sendText,
@@ -31260,7 +31409,7 @@ function createShellDOM(options = {}) {
   diagBtn.disabled = true;
   const prevUserBtn = el("button", { id: "prevUserBtn", class: "icon-btn", title: "Previous user message", "aria-label": "Previous user message", "data-hint": "p", type: "button", html: iconSvg2("up") });
   const nextUserBtn = el("button", { id: "nextUserBtn", class: "icon-btn", title: "Next user message", "aria-label": "Next user message", "data-hint": "n", type: "button", html: iconSvg2("down") });
-  const commentaryBtn = el("button", { id: "commentaryBtn", class: "icon-btn active", title: "Commentary: shown \u2014 assistant text mid-turn (Alt+C)", "aria-label": "Commentary: shown. Assistant text mid-turn.", "aria-pressed": "true", "data-hint": "v", type: "button", html: iconSvg2("commentary") });
+  const commentaryBtn = el("button", { id: "commentaryBtn", class: "icon-btn", title: "Commentary: hidden \u2014 click to show mid-turn text (Alt+C)", "aria-label": "Commentary: hidden. Mid-turn assistant text.", "aria-pressed": "false", "data-hint": "v", type: "button", html: `<span class="commentaryGlyph commentaryExpand">${iconSvg2("commentary-expand")}</span><span class="commentaryGlyph commentaryCollapse">${iconSvg2("commentary-collapse")}</span>` });
   commentaryBtn.disabled = true;
   const chatSearchBtn = el("button", { id: "chatSearchBtn", class: "icon-btn", title: "Search conversation", "aria-label": "Search conversation", "data-hint": "/", type: "button", html: iconSvg2("search") });
   const fileBtn = el("button", { id: "fileBtn", class: "icon-btn", title: "View file", "aria-label": "View file", "data-hint": "b", type: "button", html: iconSvg2("file") });
@@ -31274,7 +31423,7 @@ function createShellDOM(options = {}) {
   const chatNavRail = el("div", { class: "chatNavRail", id: "chatNavRail", "aria-label": "Loaded chat navigation" }, [commentaryBtn, chatSearchBtn, chatMessageNavControls]);
   const chatHeader = el("div", { class: "chatHeader", id: "chatHeader" }, [chatTimeChip, chatNavRail]);
   chatWrap.append(chatHeader, chat, chatEmptyState, jumpBtn, chatSearchBar);
-  const restateBtn = el("button", { id: "restateBtn", class: "icon-btn", title: "Restate my last request \u2014 results, not activity (Alt+R)", "aria-label": "Restate my last request", "data-hint": "r", type: "button", html: iconSvg2("restate") });
+  const restateBtn = el("button", { id: "restateBtn", class: "icon-btn", title: "Quote my last request into the composer (Alt+R)", "aria-label": "Quote my last request into the composer", "data-hint": "r", type: "button", html: iconSvg2("restate") });
   restateBtn.disabled = true;
   const topActions = el("div", { class: "actions topActions" }, [restateBtn, fileBtn, diagBtn, unattendedBtn]);
   const topbar = el("div", { class: "topbar" }, [el("div", { class: "pill" }, [toggleSidebarBtn, titleWrap, networkStatus]), topActions]);

@@ -200,7 +200,9 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
       const sessionId = sid || selected;
       if (!sessionId) return false;
       const outgoing = options.reviewCommentsStore?.prepareOutgoing(sessionId, raw);
-      const text = outgoing?.text ?? String(raw || "");
+      const withComments = outgoing?.text ?? String(raw || "");
+      const stagedRestate = options.restateStage?.prepareOutgoing(sessionId, withComments) ?? null;
+      const text = stagedRestate?.text ?? withComments;
       if (!text.trim()) return false;
       if (CodoxearNetwork.browserOffline(typeof navigator === "undefined" ? undefined : navigator)) {
         setToast("Offline — reconnect to queue.");
@@ -229,6 +231,7 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
       syncQueueSubmitState();
       try {
         const res = await api(`/api/sessions/${sessionId}/enqueue`, { method: "POST", body: { text } });
+        stagedRestate?.confirm();
         outgoing?.confirm();
         const qn = res && typeof res.queue_len === "number" ? res.queue_len : null;
         if (res && res.commit_unknown) setToast("send status unknown; queued item needs review");

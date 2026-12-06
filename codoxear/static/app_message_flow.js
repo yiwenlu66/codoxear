@@ -1,7 +1,6 @@
 import * as CodoxearPolling from "./app_polling.js";
 import * as CodoxearNetwork from "./app_network.js";
 import * as CodoxearTranscript from "./app_transcript.js";
-import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
 
 
 // Message data-flow authority. Owns confirmed sends, initial-tail/poll request
@@ -194,8 +193,9 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
         if (!verdict || typeof verdict !== "object" || verdict.verdict !== "undelivered" || verdict.send_id !== sendId) continue;
         outstandingDeliveries.delete(sendId);
         record.undelivered = true;
-        const { sessionId, localId, text, outgoing, attachmentCount } = record;
+        const { sessionId, localId, text, outgoing, stagedRestate, attachmentCount } = record;
         const recoveredComments = outgoing?.recover();
+        const recoveredRestate = stagedRestate?.recover();
         dropPendingUser(sessionId, localId);
         removePendingUserRow(localId);
         if (!hasPendingForSession(sessionId) && sessionState.get("selected") === sessionId) {
@@ -204,9 +204,10 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
         }
         const hasText = Boolean(text.trim());
         const restored = hasText && restoreUndeliveredDraft(sessionId, text);
-        const notice = restored || (!hasText && recoveredComments)
+        const recoveredBlock = recoveredComments || recoveredRestate;
+        const notice = restored || (!hasText && recoveredBlock)
           ? "prompt did not reach the backend — restored to draft"
-          : recoveredComments ? "comments restored — recall the prompt with ↑ on an empty composer"
+          : recoveredBlock ? "staged blocks restored — recall the prompt with ↑ on an empty composer"
           : hasText ? "prompt did not reach the backend — recall it with ↑ on an empty composer"
           : "prompt did not reach the backend";
         setToast(attachmentCount ? `${notice}; reattach the files to retry` : notice);
@@ -728,71 +729,18 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
       return false;
     }
 
-    let restateInFlight = false;
-
-    // Restate: ask the agent to answer its last request again, as results.
-    // The quoted request comes from the transcript log (the browser's rendered
-    // rows may be a detached window, a pruned row, or nothing at all), and the
-    // composed message goes out through the ordinary confirmed send so it gets
-    // the optimistic echo, the journal, and the undelivered verdict.
-    async function restate() {
-      const sessionId = sessionState.get("selected");
-      if (!sessionId) {
-        setToast("Select a session to restate.");
-        return false;
-      }
-      if (restateInFlight || sessionState.get("sending")) return false;
-      const sessionInfo = getSessionInfo(sessionId) || null;
-      if (sessionInfo && sessionLaunchFailed(sessionInfo)) {
-        setToast("failed launch cannot receive messages");
-        return false;
-      }
-      // Restate is text-only: silently consuming staged files would send them
-      // with a message the user did not write.
-      const staged = getStagedAttachments();
-      if (staged.length) {
-        setToast("restate sends text only \u2014 send or remove the staged attachment first");
-        return false;
-      }
-      if (hasPendingUploads()) {
-        const summary = uploadProgressSummary();
-        setToast(summary ? `wait for the attachment upload to finish \u2014 ${summary}` : "wait for the attachment upload to finish");
-        flashPendingUploads();
-        return false;
-      }
-      restateInFlight = true;
-      try {
-        const query = "?skip_prefix=" + encodeURIComponent(CodoxearRestatePrompt.restateSkipPrefix());
-        const response = await api(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`);
-        if (sessionState.get("selected") !== sessionId) return false;
-        const message = response && response.message;
-        const requestText = message && typeof message.text === "string" ? message.text : "";
-        if (!requestText.trim()) {
-          setToast("No earlier request in this session to restate.");
-          return false;
-        }
-        return await sendText(CodoxearRestatePrompt.buildRestatePrompt(requestText), { sid: sessionId, composeComments: false });
-      } catch (error) {
-        if (error && error.status === 401) {
-          handleAppAuthLoss();
-          return false;
-        }
-        setToast(`restate error: ${error && error.message ? error.message : "unknown error"}`);
-        return false;
-      } finally {
-        restateInFlight = false;
-      }
-    }
-
     async function sendText(raw, { sid = null, attachmentsRecovered = false, reentrant = false, composeComments = true } = {}) {
       const sessionId = sid || sessionState.get("selected");
       // A recovered send re-enters while the original attempt still owns the
       // in-flight flag it will clear in its own `finally`.
       if (!sessionId || (!reentrant && sessionState.get("sending"))) return false;
-      // A restate composes a complete message of its own; a review-comment block
-      // is a subject for the composer's draft, not for this send.
+      // Two staged blocks can frame one send. Review comments are the subject of
+      // the composer's draft; a staged restate is the frame around both, so it
+      // is composed last and its `---` rule sits above the comment block.
       const outgoing = composeComments ? options.reviewCommentsStore?.prepareOutgoing(sessionId, raw) : null;
-      const text = outgoing?.text ?? raw;
+      const withComments = outgoing?.text ?? raw;
+      const stagedRestate = options.restateStage?.prepareOutgoing(sessionId, withComments) ?? null;
+      const text = stagedRestate?.text ?? withComments;
       if (CodoxearNetwork.browserOffline(navigatorValue())) {
         setToast("Offline — reconnect to send.");
         return false;
@@ -842,7 +790,7 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
       // send into a busy turn, or a control command, has no new turn to miss.
       const awaitsVerdict = renderHere && !sessionInfo?.external && !continuesOpenTurn && !isControlSlashCommand;
       const sendId = awaitsVerdict ? nextSendId(now()) : null;
-      const deliveryRecord = { sessionId, localId, text: raw, outgoing, attachmentCount, ts: startedAt, undelivered: false };
+      const deliveryRecord = { sessionId, localId, text: raw, outgoing, stagedRestate, attachmentCount, ts: startedAt, undelivered: false };
       if (sendId) recordOutstandingDelivery(sendId, deliveryRecord);
       if (renderHere && !continuesOpenTurn && !isControlSlashCommand) typingRowRuntime.resetTypingStats();
       if (renderHere && !renewsTranscript && !isControlSlashCommand) {
@@ -862,6 +810,7 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
         // A matching verdict can win the race with the HTTP response. In
         // that case reconciliation already retracted the echo; don't clear.
         if (sendId && deliveryRecord.undelivered) return false;
+        stagedRestate?.confirm();
         outgoing?.confirm();
         if (renderHere && renewsTranscript) {
           deleteTailCache(sessionId);
@@ -1001,7 +950,6 @@ import * as CodoxearRestatePrompt from "./app_restate_prompt.js";
       openMessageEventSource,
       pollMessages,
       prepareSessionOpen,
-      restate,
       resetMessagePollBackoff,
       resumeLiveDelivery,
       sendText,

@@ -58,6 +58,22 @@ function buildRestatePrompt(requestText, options = {}) {
   return RESTATE_SENTINEL + "\n\n" + quoted + "\n\n" + RESTATE_INSTRUCTIONS;
 }
 
+// Staged use: the block becomes the subject of the message the reader is
+// composing, so the same rule review comments use separates them — the block
+// first, an `---` rule, then the typed instruction. A slash command always
+// wins, because it is harness input rather than a prompt.
+function composeRestateMessage(block, typed) {
+  const text = String(typed ?? "");
+  if (text.trimStart().startsWith("/")) return text;
+  if (!block) return text;
+  const instruction = text.trim();
+  if (!instruction) return block;
+  // A blank line before the rule is load-bearing: `---` directly under a text
+  // line is a setext heading, so the block's last line would render as an <h2>
+  // and no rule would appear at all.
+  return `${block}\n\n---\n\n${instruction}`;
+}
+
 function isRestateText(value) {
   if (typeof value !== "string") return false;
   return value.trimStart().startsWith(RESTATE_MARKER);
@@ -75,6 +91,7 @@ export {
   RESTATE_MAX_REQUEST_CHARS,
   RESTATE_INSTRUCTIONS,
   buildRestatePrompt,
+  composeRestateMessage,
   isRestateText,
   restateSkipPrefix,
 };

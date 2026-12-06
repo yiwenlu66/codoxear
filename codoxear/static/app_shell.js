@@ -83,8 +83,10 @@ function requireFunction(value, name) {
     const prevUserBtn = el("button", { id: "prevUserBtn", class: "icon-btn", title: "Previous user message", "aria-label": "Previous user message", "data-hint": "p", type: "button", html: iconSvg("up") });
     const nextUserBtn = el("button", { id: "nextUserBtn", class: "icon-btn", title: "Next user message", "aria-label": "Next user message", "data-hint": "n", type: "button", html: iconSvg("down") });
     // The commentary switch is a reading filter, so it lives in the reading
-    // cluster (search + message navigation), not in Settings.
-    const commentaryBtn = el("button", { id: "commentaryBtn", class: "icon-btn active", title: "Commentary: shown \u2014 assistant text mid-turn (Alt+C)", "aria-label": "Commentary: shown. Assistant text mid-turn.", "aria-pressed": "true", "data-hint": "v", type: "button", html: iconSvg("commentary") });
+    // cluster (search + message navigation), not in Settings. Both glyphs are
+    // in the button; CSS shows the one matching the mode the controller owns, so
+    // the default (hidden) is already correct before the controller runs.
+    const commentaryBtn = el("button", { id: "commentaryBtn", class: "icon-btn", title: "Commentary: hidden \u2014 click to show mid-turn text (Alt+C)", "aria-label": "Commentary: hidden. Mid-turn assistant text.", "aria-pressed": "false", "data-hint": "v", type: "button", html: `<span class="commentaryGlyph commentaryExpand">${iconSvg("commentary-expand")}</span><span class="commentaryGlyph commentaryCollapse">${iconSvg("commentary-collapse")}</span>` });
     commentaryBtn.disabled = true;
     const chatSearchBtn = el("button", { id: "chatSearchBtn", class: "icon-btn", title: "Search conversation", "aria-label": "Search conversation", "data-hint": "/", type: "button", html: iconSvg("search") });
     const fileBtn = el("button", { id: "fileBtn", class: "icon-btn", title: "View file", "aria-label": "View file", "data-hint": "b", type: "button", html: iconSvg("file") });
@@ -98,10 +100,10 @@ function requireFunction(value, name) {
     const chatNavRail = el("div", { class: "chatNavRail", id: "chatNavRail", "aria-label": "Loaded chat navigation" }, [commentaryBtn, chatSearchBtn, chatMessageNavControls]);
     const chatHeader = el("div", { class: "chatHeader", id: "chatHeader" }, [chatTimeChip, chatNavRail]);
     chatWrap.append(chatHeader, chat, chatEmptyState, jumpBtn, chatSearchBar);
-    // Restate acts on the conversation as a whole, so it sits with the other
-    // session-scoped actions rather than in the composer's control row (which
-    // is the scarcest space on a phone and holds "add to what I'm sending").
-    const restateBtn = el("button", { id: "restateBtn", class: "icon-btn", title: "Restate my last request \u2014 results, not activity (Alt+R)", "aria-label": "Restate my last request", "data-hint": "r", type: "button", html: iconSvg("restate") });
+    // Restate stages a block into the composer rather than sending, and the
+    // composer's control stack is already full at two rows, so the action stays
+    // in the session-scoped row and hands its result down to the composer chip.
+    const restateBtn = el("button", { id: "restateBtn", class: "icon-btn", title: "Quote my last request into the composer (Alt+R)", "aria-label": "Quote my last request into the composer", "data-hint": "r", type: "button", html: iconSvg("restate") });
     restateBtn.disabled = true;
     const topActions = el("div", { class: "actions topActions" }, [restateBtn, fileBtn, diagBtn, unattendedBtn]);
     const topbar = el("div", { class: "topbar" }, [el("div", { class: "pill" }, [toggleSidebarBtn, titleWrap, networkStatus]), topActions]);

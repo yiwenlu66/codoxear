@@ -1490,6 +1490,14 @@
          copy, and position restore all read them); only their box is dropped,
          and one controller is the sole writer of that attribute. */
       :root[data-commentary="hidden"] .msg-row[data-commentary-hidden="1"] { display: none; }
+      /* The control advertises the action it performs, chosen from the same
+         mode attribute. With no attribute (a page that has not run the
+         controller yet) the default is hidden, so the expand glyph shows — the
+         default never depends on JavaScript having run. */
+      .commentaryGlyph { display: none; align-items: center; }
+      #commentaryBtn .commentaryExpand { display: inline-flex; }
+      :root[data-commentary="shown"] #commentaryBtn .commentaryExpand { display: none; }
+      :root[data-commentary="shown"] #commentaryBtn .commentaryCollapse { display: inline-flex; }
       /* A collapsed commentary run. Dashed because it is chrome — the same
          language as the restore row — never agent prose. */
       .commentary-stub {

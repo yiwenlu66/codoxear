@@ -32,7 +32,7 @@
       confirmApp, chooseApp, dataTransferHasFiles, document, el,
       extractFilesFromClipboardData, extractFilesFromDropData, fmtBytes, handleAppAuthLoss,
       imgInput, isLikelyHeic, looksLikeImage, navigator, networkStatus,
-      resizeComposer, resolveAppUrl, restoreUndeliveredDraft, reviewCommentsStore,
+      resizeComposer, resolveAppUrl, restoreUndeliveredDraft, reviewCommentsStore, restateStage,
       safeAttachmentStem, sessionHasOrphanQueueRecovery, sessionHasUnknownSend, sessionIsOrphanRecovery, sessionLaunchFailed, setTimeout, setToast,
       textarea, window, wiring
     } = options;
@@ -137,6 +137,7 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
   hasPendingForSession: (sessionId) => transcriptEventRuntime.hasPendingForSession(sessionId),
   restoreUndeliveredDraft,
   reviewCommentsStore,
+  restateStage,
   visibilityState: () => document.visibilityState,
   navigatorValue: () => (typeof navigator === "undefined" ? undefined : navigator),
   // A live stream opening is transport evidence the request layer cannot see.

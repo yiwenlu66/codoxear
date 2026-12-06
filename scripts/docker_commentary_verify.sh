@@ -253,40 +253,59 @@ browser click '.session' > "$artifacts/click-session.txt" 2>&1 || fail "session 
 browser wait '#chatInner .msg-row' > "$artifacts/wait-session.txt" 2>&1 || fail "transcript never rendered"
 browser wait 1200 > "$artifacts/wait-session-settle.txt" 2>&1 || true
 
-browser eval '(() => {
-  const rows = () => Array.from(document.querySelectorAll("#chatInner .msg-row"));
-  const byClass = (name) => rows().filter((row) => row.dataset.messageClass === name);
-  const visible = (row) => getComputedStyle(row).display !== "none";
-  return {
-    total: rows().length,
-    commentary: byClass("commentary").length,
-    finals: byClass("final_response").length,
-    commentaryVisible: byClass("commentary").filter(visible).length,
-    stubs: document.querySelectorAll("#chatInner .commentary-stub").length,
-    mode: document.documentElement.dataset.commentary || "",
-    pressed: document.querySelector("#commentaryBtn").getAttribute("aria-pressed"),
-    displayLabel: getComputedStyle(document.querySelector("#commentaryBtn")).display,
-  };
-})()' --json > "$artifacts/report-shown.json" 2>&1 || fail "shown-state eval failed"
-
-browser press "Alt+c" > "$artifacts/press-alt-c.txt" 2>&1 || fail "Alt+C failed"
-browser wait 600 > "$artifacts/wait-hidden.txt" 2>&1 || true
+# 1. Default: hidden. The filter starts in the state that solves a long thread.
 browser eval '(() => {
   const rows = () => Array.from(document.querySelectorAll("#chatInner .msg-row"));
   const byClass = (name) => rows().filter((row) => row.dataset.messageClass === name);
   const visible = (row) => getComputedStyle(row).display !== "none";
   const stubs = Array.from(document.querySelectorAll("#chatInner .commentary-stub"));
   return {
-    commentaryTotal: byClass("commentary").length,
+    total: rows().length,
+    userRows: document.querySelectorAll("#chatInner .msg-row.user").length,
+    commentary: byClass("commentary").length,
+    finals: byClass("final_response").length,
     commentaryVisible: byClass("commentary").filter(visible).length,
     finalsVisible: byClass("final_response").filter(visible).length,
     stubs: stubs.length,
-    stubText: stubs.map((stub) => stub.textContent.replace(/\\s+/g, " ").trim()),
+    stubText: stubs.map((stub) => stub.textContent.replace(/\s+/g, " ").trim()),
     mode: document.documentElement.dataset.commentary || "",
     pressed: document.querySelector("#commentaryBtn").getAttribute("aria-pressed"),
+    glyphExpand: getComputedStyle(document.querySelector("#commentaryBtn .commentaryExpand")).display,
+    glyphCollapse: getComputedStyle(document.querySelector("#commentaryBtn .commentaryCollapse")).display,
+  };
+})()' --json > "$artifacts/report-default.json" 2>&1 || fail "default-state eval failed"
+
+# 2. Alt+C shows every row.
+browser press "Alt+c" > "$artifacts/press-alt-c.txt" 2>&1 || fail "Alt+C failed"
+browser wait 600 > "$artifacts/wait-shown.txt" 2>&1 || true
+browser eval '(() => {
+  const rows = () => Array.from(document.querySelectorAll("#chatInner .msg-row"));
+  const byClass = (name) => rows().filter((row) => row.dataset.messageClass === name);
+  const visible = (row) => getComputedStyle(row).display !== "none";
+  return {
+    commentaryVisible: byClass("commentary").filter(visible).length,
+    stubs: document.querySelectorAll("#chatInner .commentary-stub").length,
+    mode: document.documentElement.dataset.commentary || "",
+    pressed: document.querySelector("#commentaryBtn").getAttribute("aria-pressed"),
+    glyphExpand: getComputedStyle(document.querySelector("#commentaryBtn .commentaryExpand")).display,
+    glyphCollapse: getComputedStyle(document.querySelector("#commentaryBtn .commentaryCollapse")).display,
+  };
+})()' --json > "$artifacts/report-shown.json" 2>&1 || fail "shown-state eval failed"
+
+# 3. Alt+C hides again.
+browser press "Alt+c" > "$artifacts/press-alt-c-2.txt" 2>&1 || fail "Alt+C restore failed"
+browser wait 400 > "$artifacts/wait-hidden.txt" 2>&1 || true
+browser eval '(() => {
+  const rows = Array.from(document.querySelectorAll("#chatInner .msg-row"));
+  const visible = (row) => getComputedStyle(row).display !== "none";
+  return {
+    commentaryVisible: rows.filter((row) => row.dataset.messageClass === "commentary" && visible(row)).length,
+    stubs: document.querySelectorAll("#chatInner .commentary-stub").length,
+    mode: document.documentElement.dataset.commentary || "",
   };
 })()' --json > "$artifacts/report-hidden.json" 2>&1 || fail "hidden-state eval failed"
 
+# 4. A stub expands its own run and stays as the way back.
 browser click '#chatInner .commentary-stub >> nth=0' > "$artifacts/click-stub.txt" 2>&1 || fail "stub click failed"
 browser wait 400 > "$artifacts/wait-expand.txt" 2>&1 || true
 browser eval '(() => {
@@ -298,24 +317,45 @@ browser eval '(() => {
   };
 })()' --json > "$artifacts/report-expanded.json" 2>&1 || fail "expand eval failed"
 
-browser press "Alt+c" > "$artifacts/press-alt-c-2.txt" 2>&1 || fail "Alt+C restore failed"
-browser wait 400 > "$artifacts/wait-restore.txt" 2>&1 || true
-
-# Restate: the button path, with a draft present to prove the draft survives.
+# 5. Restate stages a composer chip; nothing is sent and the draft survives.
 browser fill '#msg' "and keep the docker verifier in the loop" > "$artifacts/fill-draft.txt" 2>&1 || fail "composer fill failed"
 browser click '#restateBtn' > "$artifacts/click-restate.txt" 2>&1 || fail "restate button missing"
-browser wait 2500 > "$artifacts/wait-restate.txt" 2>&1 || true
+browser wait '.pcRestatePill:not([hidden])' > "$artifacts/wait-restate.txt" 2>&1 || fail "the restate chip never appeared"
+browser wait 300 > "$artifacts/wait-restate-settle.txt" 2>&1 || true
+browser eval '(() => {
+  const pill = document.querySelector(".pcRestatePill");
+  const rows = Array.from(document.querySelectorAll("#chatInner .msg-row.user"));
+  return {
+    userRows: rows.length,
+    staged: Boolean(pill) && !pill.hidden,
+    chipText: pill ? pill.textContent.replace(/\s+/g, " ").trim() : "",
+    chipTitle: pill ? pill.title : "",
+    draft: document.querySelector("#msg").value,
+    armed: document.querySelector("#restateBtn").classList.contains("active"),
+  };
+})()' --json > "$artifacts/report-staged.json" 2>&1 || fail "staged-state eval failed"
+browser screenshot --full "$artifacts/staged-chip.png" > "$artifacts/screenshot-staged.txt" 2>&1 || true
+
+# 6. Send: the message is the restate block, a rule, then the typed draft.
+browser click '#sendBtn' > "$artifacts/click-send.txt" 2>&1 || fail "send click failed"
+browser wait 2500 > "$artifacts/wait-sent.txt" 2>&1 || true
 browser eval '(() => {
   const rows = Array.from(document.querySelectorAll("#chatInner .msg-row.user"));
   const texts = rows.map((row) => String(row.copyText || row.innerText || ""));
-  const found = texts.find((value) => value.indexOf("Restating my last request") >= 0) || "";
+  const found = texts.filter((value) => value.indexOf("Restating my last request") >= 0);
+  const pill = document.querySelector(".pcRestatePill");
   return {
     userRows: rows.length,
-    hasRestate: Boolean(found),
-    restateText: found.slice(0, 700),
-    draft: document.querySelector("#msg").value,
+    restateRows: found.length,
+    sentText: (found[0] || "").slice(0, 900),
+    hasRuleAndDraft: (found[0] || "").includes("\n\n---\n\nand keep the docker verifier in the loop"),
+    tail: (found[0] || "").slice(-140),
+    ruleRendered: Boolean(document.querySelector("#chatInner .msg-row.user hr")),
+    headingInRow: Boolean(document.querySelector("#chatInner .msg-row.user h1, #chatInner .msg-row.user h2")),
+    chipHiddenAfterSend: Boolean(pill) && pill.hidden,
+    draftAfterSend: document.querySelector("#msg").value,
   };
-})()' --json > "$artifacts/report-restate.json" 2>&1 || fail "restate eval failed"
+})()' --json > "$artifacts/report-sent.json" 2>&1 || fail "sent-state eval failed"
 
 browser screenshot --full "$artifacts/commentary-verify.png" > "$artifacts/screenshot.txt" 2>&1 || true
 browser errors --json > "$artifacts/browser-errors.json" 2>&1 || true
@@ -346,44 +386,64 @@ check(
     f"last-user should return the newest human request, got {last_user!r}",
 )
 
+default = browser_payload("report-default.json")
+check(default["commentary"] == 3, f"fixture should project 3 commentary rows, got {default['commentary']}")
+check(default["finals"] == 2, f"fixture should project 2 final answers, got {default['finals']}")
+check(default["commentaryVisible"] == 0, f"commentary is hidden by default, {default['commentaryVisible']} visible")
+check(default["finalsVisible"] == 2, "final answers are never hidden")
+check(default["stubs"] == 2, f"one stub per turn by default, got {default['stubs']}")
+check(all("commentary" in text for text in default["stubText"]), f"stub text should name the count: {default['stubText']}")
+check(all("Result" not in text for text in default["stubText"]), "stub text must not quote the final answer")
+check(default["mode"] == "hidden", f"mode attribute should be hidden, got {default['mode']!r}")
+check(default["pressed"] == "false", "the rail control reports unpressed while commentary is hidden")
+check(default["glyphExpand"] != "none", "the hidden state advertises the expand action")
+check(default["glyphCollapse"] == "none", "the collapse glyph is not shown while hidden")
+
 shown = browser_payload("report-shown.json")
-check(shown["commentary"] == 3, f"fixture should project 3 commentary rows, got {shown['commentary']}")
-check(shown["finals"] == 2, f"fixture should project 2 final answers, got {shown['finals']}")
-check(shown["commentaryVisible"] == 3, "commentary is visible by default")
+check(shown["commentaryVisible"] == 3, f"Alt+C shows every commentary row, {shown['commentaryVisible']} visible")
 check(shown["stubs"] == 0, "no stubs exist while commentary is shown")
 check(shown["mode"] == "shown", f"mode attribute should be shown, got {shown['mode']!r}")
 check(shown["pressed"] == "true", "the rail control reports pressed while commentary is shown")
-check(shown["displayLabel"] != "none", "the rail control is visible in the chat header")
+check(shown["glyphCollapse"] != "none", "the shown state advertises the collapse action")
+check(shown["glyphExpand"] == "none", "the expand glyph is not shown while visible")
 
 hidden = browser_payload("report-hidden.json")
-check(hidden["commentaryTotal"] == 3, "all commentary rows remain in the DOM while hidden")
-check(hidden["commentaryVisible"] == 0, f"every commentary row should be collapsed, {hidden['commentaryVisible']} visible")
-check(hidden["finalsVisible"] == 2, "final answers are never hidden")
+check(hidden["commentaryVisible"] == 0, f"every commentary row collapses again, {hidden['commentaryVisible']} visible")
 check(hidden["stubs"] == 2, f"one stub per turn, got {hidden['stubs']}")
-check(all("commentary" in text for text in hidden["stubText"]), f"stub text should name the count: {hidden['stubText']}")
-check(all("Result" not in text for text in hidden["stubText"]), "stub text must not quote the final answer")
 check(hidden["mode"] == "hidden", f"mode attribute should be hidden, got {hidden['mode']!r}")
-check(hidden["pressed"] == "false", "the rail control reports unpressed while commentary is hidden")
 
 expanded = browser_payload("report-expanded.json")
 check(expanded["commentaryVisible"] >= 2, f"clicking a stub reveals its run, {expanded['commentaryVisible']} visible")
 check(expanded["stubs"] == 2, "the stub stays as the run's control while expanded")
 
-restate = browser_payload("report-restate.json")
-check(restate["hasRestate"] is True, "the restate message appears in the transcript")
-check(restate["restateText"].startswith("\u21ba Restating my last request"), restate["restateText"][:120])
-check("> and does that hold for the pi log path too?" in restate["restateText"], "the restate quotes the last request verbatim")
-check("Answer it directly:" in restate["restateText"], "the restate carries the instruction block")
-check("Write it so it stands alone" in restate["restateText"], "the standing-alone rule is in the sent message")
-check(restate["draft"] == "and keep the docker verifier in the loop", f"the draft survives the restate, got {restate['draft']!r}")
+staged = browser_payload("report-staged.json")
+check(staged["staged"] is True, "the restate chip appears above the composer")
+check("Restate last request" in staged["chipText"], f"the chip names the action: {staged['chipText']!r}")
+check("and does that hold" in staged["chipTitle"], f"the chip previews the quote: {staged['chipTitle']!r}")
+check(staged["draft"] == "and keep the docker verifier in the loop", f"staging leaves the draft alone, got {staged['draft']!r}")
+check(staged["armed"] is True, "the restate button shows the staged state")
+check(staged["userRows"] == default["userRows"], f"staging sends nothing, got {staged['userRows']} user rows (was {default['userRows']})")
 
+sent = browser_payload("report-sent.json")
+check(sent["restateRows"] == 1, f"exactly one restate message is sent, got {sent['restateRows']}")
+check(sent["sentText"].startswith("\u21ba Restating my last request"), sent["sentText"][:120])
+check("> and does that hold for the pi log path too?" in sent["sentText"], "the message quotes the last request verbatim")
+check("Answer it directly:" in sent["sentText"], "the message carries the instruction block")
+check("Write it so it stands alone" in sent["sentText"], "the standing-alone rule is in the sent message")
+check(sent["hasRuleAndDraft"] is True, f"the typed draft follows the rule: {sent['tail']!r}")
+check(sent["ruleRendered"] is True, "the separating `---` renders as a horizontal rule")
+check(sent["headingInRow"] is False, "the rule must not be parsed as a setext heading")
+check(sent["chipHiddenAfterSend"] is True, "the chip is consumed by the send")
+check(sent["draftAfterSend"] == "", "the composer is cleared after sending")
 print(json.dumps({
     "commit": sys.argv[0],
     "session_id": None,
+    "default": default,
     "shown": shown,
     "hidden": hidden,
     "expanded": expanded,
-    "restate": {k: v for k, v in restate.items() if k != "restateText"},
+    "staged": {k: v for k, v in staged.items() if k != "chipTitle"},
+    "sent": {k: v for k, v in sent.items() if k != "sentText"},
     "ok": True,
 }, indent=2))
 PY

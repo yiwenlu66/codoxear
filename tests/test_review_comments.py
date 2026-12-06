@@ -116,12 +116,11 @@ assert.equal(composeOutgoing('   \n', drafts), block);
 // A send with a composer draft leads with the quoted material and its
 // question, then a horizontal rule, then the instruction.
 const sent = composeOutgoing('  Please also cap the delay.\n\n', drafts);
-assert.equal(sent, `${block}\n---\n\nPlease also cap the delay.`);
-// The rule stands alone between a blank line on each side, after the whole block.
-const rule = sent.indexOf('\n---\n\n');
-assert.equal(rule, block.length);
+// The rule is preceded by a blank line: `---` directly under a text line is a
+// setext heading, which would bold the last comment instead of drawing a rule.
+assert.equal(sent, `${block}\n\n---\n\nPlease also cap the delay.`);
+assert.equal(sent.indexOf('\n\n---\n\n'), block.length);
 assert.equal(sent.slice(0, block.length), block);
-assert.equal(sent.slice(block.length - 1, block.length + 1), '\n\n');
 // Without drafts the typed text is untouched, and a slash command never gains a block.
 assert.equal(composeOutgoing('just text\n', []), 'just text\n');
 assert.equal(composeOutgoing('/reload', drafts), '/reload');
@@ -193,14 +192,14 @@ const initial = store.add({sessionId: 'demo', quote: 'Full jitter', comment: 'Wh
 const block = 'comments/questions on previous responses:\n\n> Full jitter\n\ncomment: Why?\n';
 assert.equal(composeOutgoing('', [initial]), block);
 assert.equal(composeOutgoing('  \n', [initial]), block);
-assert.equal(composeOutgoing('hi\n  ', [initial]), `${block}\n---\n\nhi`);
+assert.equal(composeOutgoing('hi\n  ', [initial]), `${block}\n\n---\n\nhi`);
 assert.equal(composeOutgoing('  /reload', [initial]), '  /reload');
 assert.equal(composeOutgoing('just text\n', []), 'just text\n');
 const slash = store.prepareOutgoing('demo', '/reload');
 slash.confirm();
 assert.equal(store.get('demo').length, 1);
 const success = store.prepareOutgoing('demo', 'hi');
-assert.equal(success.text, `${block}\n---\n\nhi`);
+assert.equal(success.text, `${block}\n\n---\n\nhi`);
 assert.equal(store.get('demo').length, 1);
 const newItem = store.add({sessionId: 'demo', quote: 'newer note'});
 success.confirm();

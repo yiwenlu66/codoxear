@@ -33,6 +33,14 @@ out.long = (() => {
   return prompt.buildRestatePrompt(text);
 })();
 out.customMax = prompt.buildRestatePrompt("abcdefghij", { maxChars: 4 });
+out.compose = {
+  withDraft: prompt.composeRestateMessage(prompt.buildRestatePrompt("the request"), "do it faster"),
+  blockOnly: prompt.composeRestateMessage(prompt.buildRestatePrompt("the request"), "   "),
+  noBlock: prompt.composeRestateMessage("", "just my text"),
+  slash: prompt.composeRestateMessage(prompt.buildRestatePrompt("the request"), "/model opus"),
+  slashAfterSpace: prompt.composeRestateMessage(prompt.buildRestatePrompt("the request"), "   /effort high"),
+  multilineDraft: prompt.composeRestateMessage("BLOCK", "line one\nline two"),
+};
 out.detection = {
   built: prompt.isRestateText(prompt.buildRestatePrompt("hello")),
   plain: prompt.isRestateText("hello"),
@@ -134,3 +142,27 @@ def test_restate_text_is_detected_by_its_marker() -> None:
 
 def test_skip_prefix_is_the_stable_opening_words() -> None:
     assert _run()["constants"]["skipPrefix"] == "\u21ba Restating my last request"
+
+
+def test_a_staged_block_is_separated_from_the_draft_by_a_rule() -> None:
+    compose = _run()["compose"]
+    text = compose["withDraft"]
+    assert text.startswith("↺ Restating my last request")
+    # A blank line before the rule keeps it a rule: `---` under text is a heading.
+    assert "\n\n---\n\ndo it faster" in text
+    assert text.endswith("do it faster")
+    # The draft is trimmed at the boundary, never inside the block.
+    assert compose["multilineDraft"] == "BLOCK\n\n---\n\nline one\nline two"
+
+
+def test_a_staged_block_alone_is_the_whole_message() -> None:
+    compose = _run()["compose"]
+    assert compose["blockOnly"].startswith("↺ Restating my last request")
+    assert "---" not in compose["blockOnly"]
+    assert compose["noBlock"] == "just my text"
+
+
+def test_a_slash_command_never_carries_the_block() -> None:
+    compose = _run()["compose"]
+    assert compose["slash"] == "/model opus"
+    assert compose["slashAfterSpace"] == "   /effort high"

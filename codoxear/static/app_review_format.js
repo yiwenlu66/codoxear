@@ -113,7 +113,10 @@ function composeOutgoing(typed, drafts) {
   if (!block) return text;
   const instruction = text.trim();
   if (!instruction) return block;
-  return `${block}\n---\n\n${instruction}`;
+  // A blank line before the rule is load-bearing: `---` directly under a text
+  // line is a setext heading, so the last comment would render as an <h2> and
+  // no rule would appear at all.
+  return `${block}\n\n---\n\n${instruction}`;
 }
 
 export { composeOutgoing, formatReviewComments, groupReviewComments, formatReviewLocation };
