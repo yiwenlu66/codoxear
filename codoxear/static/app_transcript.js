@@ -759,8 +759,15 @@
         return false;
       }
       const pending = Boolean(ev.pending);
+      if (pending) {
+        // Sending is the reader asking to be at the log's end: a pending echo
+        // releases a placement hold and re-arms following, exactly as the
+        // composer's "scroll to bottom on send" contract promises.
+        scrollRuntime.enableAutoScroll();
+      }
+      const atTail = scrollRuntime.snapshot().renderedAtLiveTail;
       const stick = pending || scrollRuntime.shouldStickToBottom();
-      if (!pending && !scrollRuntime.snapshot().renderedAtLiveTail) {
+      if (!pending && !atTail) {
         markEventSeen(ev);
         scrollRuntime.syncJumpButton();
         return false;
@@ -768,7 +775,7 @@
       const ts = typeof ev.ts === "number" && Number.isFinite(ev.ts) ? ev.ts : ev.pending ? Date.now() / 1000 : null;
       const { row } = safeMakeRow(ev, { ts, pending });
       root.insertBefore(row, typingRowRuntime.anchor());
-      domRuntime.trimRenderedRows({ fromTop: stick });
+      domRuntime.trimRenderedRows({ fromTop: stick, claimLiveTail: stick && atTail });
       domRuntime.rebuildDecorations({ preserveScroll: false });
       if (!ev.pending) markFirstPaint();
       markEventSeen(ev);
@@ -929,11 +936,16 @@
       afterDecorate();
     }
 
-    function trimRenderedRows({ fromTop, maxRows = defaultWindowRows } = {}) {
+    function trimRenderedRows({ fromTop, maxRows = defaultWindowRows, claimLiveTail = Boolean(fromTop) } = {}) {
       const targets = trimRenderedRowTargets(getRenderedRows(), fromTop, maxRows, defaultWindowRows);
       if (!targets.length) return 0;
       for (const row of targets) row.remove();
-      scrollRuntime.setRenderedAtLiveTail(Boolean(fromTop));
+      // Trimming is how a window stops reaching the log's end, so the caller
+      // states whether this trim leaves one. A pending prompt spliced onto a
+      // detached window trims from the top while the window's end is still the
+      // middle of the log, and claiming the tail there would make every later
+      // live row render after an old message.
+      scrollRuntime.setRenderedAtLiveTail(Boolean(claimLiveTail));
       return targets.length;
     }
 
@@ -995,6 +1007,14 @@
     // the tail).
     let readerOwnsScroll = false;
     let touchY = null;
+    // A deliberate placement (a navigation seek, a restored reading position)
+    // owns the viewport until the reader takes it back. Automatic bottom writes
+    // express *policy* ("keep the log's end in view"), and policy must never
+    // overwrite a placement: the writer that produced the reported "previous
+    // message lands at the bottom of the window" jump lived outside the
+    // transcript entirely (a composer resize driven by a session-list poll), so
+    // this cannot be enforced by asking each caller to consult a predicate.
+    let viewportHeld = false;
     const liveTailListeners = new Set();
 
     function notifyLiveTail() {
@@ -1077,6 +1097,8 @@
 
     function enableAutoScroll() {
       readerOwnsScroll = false;
+      // Following the log's end is the opposite of holding a placement.
+      viewportHeld = false;
       return setAutoScroll(true);
     }
 
@@ -1112,7 +1134,29 @@
     // itself, an upward scroll event is attributable to the reader.
     function noteUserScroll() {
       readerOwnsScroll = true;
+      viewportHeld = false;
       return snapshot();
+    }
+
+    // Take the viewport away from automatic policy until the reader gestures,
+    // another placement starts, the tail is attached explicitly, or the
+    // session's transcript is reset. A hold belongs to the position, not to the
+    // row that was placed, so it survives a late layout change re-placing the
+    // same row.
+    function holdViewport() {
+      viewportHeld = true;
+      readerOwnsScroll = false;
+      autoScroll = false;
+      return snapshot();
+    }
+
+    function releaseViewport() {
+      viewportHeld = false;
+      return snapshot();
+    }
+
+    function isViewportHeld() {
+      return viewportHeld;
     }
 
     function setScrollTop(nextTop) {
@@ -1124,7 +1168,11 @@
       return snapshot();
     }
 
-    function scrollToBottom() {
+    // `reason` names who is asking. The default is automatic policy, which a
+    // held placement refuses; explicit operations (installing the tail, the
+    // reader's own jump, a reset) pass their reason and are allowed through.
+    function scrollToBottom({ reason = "automatic" } = {}) {
+      if (reason === "automatic" && viewportHeld) return snapshot();
       const target = maxScrollTop();
       readerOwnsScroll = false;
       // Never re-write the position the viewport already holds. The composer's
@@ -1148,15 +1196,18 @@
       return scheduledBottomToken;
     }
 
-    function scheduleScrollToBottom({ double = false, syncJump = false } = {}) {
+    function scheduleScrollToBottom({ double = false, syncJump = false, reason = "automatic" } = {}) {
       const token = scheduledBottomToken;
       requestAnimationFrameFn(() => {
         if (token !== scheduledBottomToken) return;
-        scrollToBottom();
+        // The decision to write was taken when the caller asked; the write
+        // happens 1–2 frames later. A placement that landed in between must win,
+        // so the hold is re-checked here, at write time.
+        scrollToBottom({ reason });
         if (double) {
           requestAnimationFrameFn(() => {
             if (token !== scheduledBottomToken) return;
-            scrollToBottom();
+            scrollToBottom({ reason });
             notifyLiveTail();
           });
         }
@@ -1172,12 +1223,17 @@
     function preserveScrollFrom(position) {
       const top = position && Number.isFinite(Number(position.top)) ? Number(position.top) : 0;
       const height = position && Number.isFinite(Number(position.height)) ? Number(position.height) : 0;
-      chat.scrollTop = top + ((Number(chat.scrollHeight) || 0) - height);
+      const target = top + ((Number(chat.scrollHeight) || 0) - height);
+      // One writer for the position: a bare `chat.scrollTop =` write skips
+      // `writeSeq`/`lastScrollTop`, so its own scroll event reads as a foreign
+      // scroll and tears down a placement that is holding the viewport.
+      setScrollTop(target);
       return snapshot();
     }
 
     function reset({ scrollTop = 0 } = {}) {
       autoScroll = true;
+      viewportHeld = false;
       renderedAtLiveTail = true;
       setScrollTop(scrollTop);
       syncVisibleTimeIndicator();
@@ -1267,12 +1323,15 @@
       handleTouchMove,
       handleTouchStart,
       handleWheel,
+      holdViewport,
       isNearBottom,
+      isViewportHeld,
       markDetachedWindow,
       markLiveTail,
       maybeAutoLoadOlder,
       noteUserScroll,
       preserveScrollFrom,
+      releaseViewport,
       reset,
       scheduleScrollToBottom,
       scrollToBottom,

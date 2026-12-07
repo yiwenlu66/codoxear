@@ -47,6 +47,7 @@ const deps = {
   renderedMessageRows: () => allRows,
   loadedUserJumpTarget: (items, direction) => direction > 0 && items.length > 1 ? { target: items[1], reason: 'target' } : { target: null, reason: direction < 0 ? 'first' : 'last' },
   loadedCopyJumpTarget: () => ({ target: null, reason: 'last' }), getScrollTop: () => 0,
+  placeNavigatedRow: (item) => { events.push(`place:${item.dataset.messageId}`); if (typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'start', behavior: 'auto' }); events.push(`pulse:${item.dataset.messageId}`); return true; },
   pulseNavigatedRow: (item) => events.push(`pulse:${item.dataset.messageId}`), setToast: (text) => events.push(`toast:${text}`),
   openChatSearch: () => events.push('open-search'), handleAppAuthLoss() {}, isTextEntryElement: () => false,
   modalIsolationTargets: [], isModalTargetOpen: () => false,

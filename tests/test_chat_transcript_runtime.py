@@ -2849,3 +2849,60 @@ class TestChatTranscriptRuntime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_pending_echo_takes_the_viewport_and_never_claims_the_tail(self) -> None:
+        """A send is the reader asking to be at the log's end, so a pending echo
+        releases a placement hold. It must not also claim that a *detached*
+        window reaches the log's end: that claim is what made every later live
+        row render after an old message."""
+        transcript_source = APP_TRANSCRIPT_JS.read_text(encoding="utf-8")
+        js = textwrap.dedent(
+            f"""
+            const vm = require("vm");
+            const ctx = {{ window: {{}} }};
+            vm.createContext(ctx);
+            vm.runInContext({json.dumps(transcript_source)}, ctx);
+            const calls = [];
+            const trims = [];
+            const rows = [];
+            const root = {{
+              querySelectorAll: () => rows,
+              insertBefore: (node) => rows.push(node),
+            }};
+            function makeRuntime(renderedAtLiveTail) {{
+              return ctx.window.CodoxearTranscript.createTranscriptRenderRuntime({{
+                root, bottomSentinel: {{}}, document: {{ createDocumentFragment: () => ({{ appendChild: (row) => rows.push(row) }}) }},
+                safeMakeRow: (ev) => ({{ row: {{ dataset: {{}} }} }}), normalizeEvents: (events) => events,
+                consumePendingUserIfMatches: () => false, isDuplicateEvent: () => false,
+                isAdjacentAssistantDuplicateEvent: () => false, markEventSeen: () => {{}}, markFirstPaint: () => {{}},
+                restorePendingRows: () => {{}}, resetRecentEvents: () => {{}}, setOlderState: () => {{}},
+                firstVisibleMessageRow: () => null, getScrollTop: () => 0, getSelectedSessionId: () => "sid",
+                domRuntime: {{
+                  clear: () => {{}}, rebuildDecorations: () => {{}},
+                  trimRenderedRows: (options) => {{ trims.push(options); }},
+                }},
+                scrollRuntime: {{
+                  shouldStickToBottom: () => false,
+                  snapshot: () => ({{ renderedAtLiveTail }}),
+                  syncJumpButton: () => {{}},
+                  scheduleScrollToBottom: () => calls.push("schedule"),
+                  markLiveTail: () => {{}}, disableAutoScroll: () => calls.push("disable"),
+                  enableAutoScroll: () => calls.push("enable"),
+                  setRenderedAtLiveTail: () => {{}}, setScrollTop: () => {{}},
+                }},
+                typingRowRuntime: {{ anchor: () => ({{}}) }},
+              }});
+            }}
+            const detached = makeRuntime(false);
+            detached.appendEvent({{ role: "user", text: "hello", pending: true, localId: 1 }});
+            const live = makeRuntime(true);
+            live.appendEvent({{ role: "user", text: "hello", pending: true, localId: 2 }});
+            process.stdout.write(JSON.stringify({{ calls, trims }}));
+            """
+        )
+        out = _run_node(js)
+        self.assertEqual(out["calls"], ["enable", "schedule", "enable", "schedule"])
+        self.assertEqual(out["trims"][0]["fromTop"], True)
+        self.assertEqual(out["trims"][0]["claimLiveTail"], False)
+        self.assertEqual(out["trims"][1]["claimLiveTail"], True)

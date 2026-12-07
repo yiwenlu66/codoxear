@@ -179,14 +179,16 @@ import * as CodoxearTranscript from "./app_transcript.js";
     }
 
 
-async function loadTranscriptWindowAtCursor(cursor) {
+async function loadTranscriptWindowAtCursor(cursor, { before = 30, after = 30 } = {}) {
   const cleanCursor = String(cursor || "").trim();
   if (!sessionState.get("selected") || !cleanCursor) return null;
   const sid = sessionState.get("selected");
   const gen = currentGeneration();
   invalidateOlderLoad();
+  const beforeLimit = Math.max(0, Math.floor(Number(before) || 0));
+  const afterLimit = Math.max(0, Math.floor(Number(after) || 0));
   try {
-    const data = await api(`/api/sessions/${sid}/messages/window?cursor=${encodeURIComponent(cleanCursor)}&before=30&after=30`);
+    const data = await api(`/api/sessions/${sid}/messages/window?cursor=${encodeURIComponent(cleanCursor)}&before=${beforeLimit}&after=${afterLimit}`);
     if (sessionState.get("selected") !== sid || currentGeneration() !== gen) return null;
     const events = Array.isArray(data.events) ? data.events : [];
     const nextCursor = usableOlderHistoryCursor(data);

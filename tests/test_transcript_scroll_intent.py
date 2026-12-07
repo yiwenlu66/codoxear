@@ -190,6 +190,75 @@ def _harness() -> str:
           out.writes = {{ idleWrites, afterGrowth: chat.writes.slice(), top: chat.scrollTop }};
         }}
 
+        // 8. A placement takes the viewport: while it holds, automatic policy
+        //    cannot write. That is the reported bug — a prev-message placement
+        //    followed by a poll-driven bottom write (the composer's auto-grow)
+        //    put the reader back at the bottom of the rendered window.
+        {{
+          const chat = makeChat({{ top: 900, height: 1000, client: 100 }});
+          const h = makeRuntime(chat);
+          h.runtime.scrollToBottom({{ reason: "attach" }});
+          const before = chat.writes.length;
+          h.runtime.cancelScheduledBottomWrites();
+          h.runtime.holdViewport();
+          h.runtime.setScrollTop(300);
+          const heldSnap = h.runtime.snapshot();
+          const held = h.runtime.isViewportHeld();
+          const writesAfterHold = chat.writes.length - before;
+          h.runtime.scrollToBottom();
+          out.held = {{
+            held, heldAutoScroll: heldSnap.autoScroll, writesAfterHold,
+            top: chat.scrollTop,
+            writesAfterAutomatic: chat.writes.length - before,
+          }};
+        }}
+
+        // 9. The same write, already queued for the next frame: the hold must be
+        //    re-checked when the frame runs, not only when it was scheduled.
+        {{
+          const chat = makeChat({{ top: 900, height: 1000, client: 100 }});
+          const h = makeRuntime(chat);
+          h.runtime.scheduleScrollToBottom();
+          h.runtime.holdViewport();
+          h.runtime.setScrollTop(200);
+          const beforeFlush = chat.writes.length;
+          while (h.rafs.length) h.rafs.shift()();
+          out.queued = {{ top: chat.scrollTop, writesOnFlush: chat.writes.length - beforeFlush }};
+        }}
+
+        // 10. Explicit operations still reach the tail while a placement holds,
+        //     and the reader's own gesture hands the viewport back.
+        {{
+          const chat = makeChat({{ top: 900, height: 1000, client: 100 }});
+          const h = makeRuntime(chat);
+          h.runtime.holdViewport();
+          h.runtime.setScrollTop(100);
+          h.runtime.scrollToBottom({{ reason: "attach" }});
+          const afterAttach = chat.scrollTop;
+          h.runtime.holdViewport();
+          h.runtime.setScrollTop(100);
+          h.runtime.noteUserScroll();
+          h.runtime.scrollToBottom();
+          out.released = {{
+            afterAttach, heldAfterAttach: h.runtime.isViewportHeld(),
+            afterGesture: chat.scrollTop, heldAfterGesture: h.runtime.isViewportHeld(),
+          }};
+        }}
+
+        // 11. One writer for the position: a preserved scroll offset must not
+        //     look like a foreign scroll to the placement that owns it.
+        {{
+          const chat = makeChat({{ top: 400, height: 1000, client: 100 }});
+          const h = makeRuntime(chat);
+          h.runtime.holdViewport();
+          const before = h.runtime.unownedScrollSeq();
+          h.runtime.preserveScrollFrom({{ top: 400, height: 1000 }});
+          chat.platformResize(1400, 100);
+          h.runtime.preserveScrollFrom({{ top: 400, height: 1000 }});
+          h.runtime.handleScroll();
+          out.preserved = {{ top: chat.scrollTop, unownedDelta: h.runtime.unownedScrollSeq() - before }};
+        }}
+
         process.stdout.write(JSON.stringify(out));
         """
     )
@@ -246,3 +315,42 @@ class TestTranscriptScrollIntent:
         assert out["writes"]["idleWrites"] == 0
         assert out["writes"]["afterGrowth"] == [1300]
         assert out["writes"]["top"] == 1300
+
+
+class TestViewportPlacementHold:
+    """A placement owns the viewport; automatic bottom writes cannot take it."""
+
+    def test_placement_holds_the_viewport_against_automatic_bottom_writes(self) -> None:
+        out = _run_node(_harness())["held"]
+
+        # The hold is published, and it clears the follow intent.
+        assert out["held"] is True
+        assert out["heldAutoScroll"] is False
+        # The placement's own write lands ...
+        assert out["writesAfterHold"] == 1
+        assert out["top"] == 300
+        # ... and the automatic write a session-list poll triggers is refused, so
+        # the reader stays on the row they navigated to.
+        assert out["writesAfterAutomatic"] == 1
+
+    def test_a_queued_bottom_write_is_rechecked_when_the_frame_runs(self) -> None:
+        out = _run_node(_harness())["queued"]
+
+        assert out["writesOnFlush"] == 0
+        assert out["top"] == 200
+
+    def test_explicit_attach_reaches_the_tail_and_a_gesture_hands_it_back(self) -> None:
+        out = _run_node(_harness())["released"]
+
+        assert out["afterAttach"] == 900
+        assert out["heldAfterAttach"] is False
+        assert out["afterGesture"] == 900
+        assert out["heldAfterGesture"] is False
+
+    def test_preserved_scroll_offset_uses_the_single_writer(self) -> None:
+        out = _run_node(_harness())["preserved"]
+
+        # The compensating write followed the content growth, and its own scroll
+        # event is attributable to this module rather than foreign.
+        assert out["top"] == 800
+        assert out["unownedDelta"] == 0

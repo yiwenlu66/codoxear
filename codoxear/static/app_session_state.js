@@ -45,13 +45,41 @@ function createSessionState(options = {}) {
     for (const callback of [...subscribers[field]]) deliver(callback, field);
   }
 
+  function sameSubagentDetailEntry(a, b) {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+      if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+      if (!Object.is(a[key], b[key])) return false;
+    }
+    return true;
+  }
+
+  // A session-list poll rebuilds the subagent detail list from scratch on every
+  // tick, so reference inequality would notify its subscribers (which re-project
+  // the transcript's activity rows and, while following the tail, re-pin the
+  // scroll) although nothing about the snapshot changed. A repeated poll is not
+  // an event: only a content change may notify.
+  function sameRuntimeValue(field, a, b) {
+    if (Object.is(a, b)) return true;
+    if (field !== "subagentDetails") return false;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index += 1) {
+      if (!sameSubagentDetailEntry(a[index], b[index])) return false;
+    }
+    return true;
+  }
+
   function get(field) {
     return values[requireField(field)];
   }
 
   function set(field, value) {
     requireField(field);
-    if (Object.is(values[field], value)) return false;
+    if (sameRuntimeValue(field, values[field], value)) return false;
     values[field] = value;
     notify(field);
     return true;
@@ -64,7 +92,7 @@ function createSessionState(options = {}) {
 
     const fields = Object.keys(patch);
     fields.forEach(requireField);
-    const changed = fields.filter((field) => !Object.is(values[field], patch[field]));
+    const changed = fields.filter((field) => !sameRuntimeValue(field, values[field], patch[field]));
     changed.forEach((field) => {
       values[field] = patch[field];
     });

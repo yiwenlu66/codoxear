@@ -36,6 +36,11 @@
     const loadedUserJumpTarget = requireFunction(options.loadedUserJumpTarget, "loadedUserJumpTarget");
     const loadedCopyJumpTarget = requireFunction(options.loadedCopyJumpTarget, "loadedCopyJumpTarget");
     const getScrollTop = requireFunction(options.getScrollTop, "getScrollTop");
+    // The placement owner. Plain `scrollIntoView` is not a placement: it leaves
+    // "follow the tail" armed and cancels no queued bottom write, so the next
+    // automatic bottom write moved the reader off the message they just
+    // navigated to. The transcript's placement primitive does both.
+    const placeNavigatedRow = requireFunction(options.placeNavigatedRow, "placeNavigatedRow");
     const pulseNavigatedRow = requireFunction(options.pulseNavigatedRow, "pulseNavigatedRow");
     const setToast = requireFunction(options.setToast, "setToast");
     const openChatSearch = requireFunction(options.openChatSearch, "openChatSearch");
@@ -196,9 +201,7 @@
 
     function scrollToRow(row) {
       if (!row) return false;
-      row.scrollIntoView({ block: "start", behavior: "auto" });
-      pulseNavigatedRow(row);
-      return true;
+      return placeNavigatedRow(row);
     }
 
     function boundaryAnchorRow(direction) {
@@ -280,7 +283,12 @@
         }
       }
       if (!cursor) return false;
-      const loaded = await loadTranscriptWindowAtCursor(cursor);
+      // A row can only be placed at the top when at least one viewport of
+      // content sits below it, and a rendered range is shorter than its row
+      // count (collapsed commentary rows have no height). Ask for a wide forward
+      // side so the target has room under it instead of clamping to the range's
+      // bottom.
+      const loaded = await loadTranscriptWindowAtCursor(cursor, { after: 60 });
       if (!loaded) return false;
       const target = rowForMatch(match);
       return target ? scrollToRow(target) : false;

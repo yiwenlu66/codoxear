@@ -243,3 +243,31 @@ def test_session_state_inventory_has_no_selected_session_alias() -> None:
         """
     )
     assert result == {"name": "TypeError", "message": "unknown session state field: selectedSession"}
+
+
+def test_repeated_poll_snapshot_does_not_renotify_subagent_details() -> None:
+    """A session-list poll rebuilds the detail list every tick. Reference
+    inequality would notify the transcript's activity projection on every poll,
+    which re-pins the scroll while the reader is following the tail; only a
+    content change may notify."""
+    result = evaluate(
+        """
+        const state = createSessionState({ consoleError: () => {} });
+        let notifications = 0;
+        state.subscribe("subagentDetails", () => { notifications += 1; });
+        const first = state.applyRuntime({ subagentDetails: [{ role: "reviewer", tools: 2, tokens: 900 }] });
+        const second = state.applyRuntime({ subagentDetails: [{ role: "reviewer", tools: 2, tokens: 900 }] });
+        const third = state.applyRuntime({ subagentDetails: [{ role: "reviewer", tools: 3, tokens: 900 }] });
+        const fourth = state.set("subagentDetails", [{ role: "reviewer", tools: 3, tokens: 900 }]);
+        process.stdout.write(JSON.stringify({
+          first, second, third, fourth, notifications,
+          kept: state.get("subagentDetails")[0].tools,
+        }));
+        """
+    )
+    assert result["first"] == ["subagentDetails"]
+    assert result["second"] == []
+    assert result["third"] == ["subagentDetails"]
+    assert result["fourth"] is False
+    assert result["notifications"] == 2
+    assert result["kept"] == 3

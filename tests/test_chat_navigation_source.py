@@ -37,6 +37,7 @@ def eval_navigation() -> dict:
           loadedUserJumpTarget: (_rows, direction) => direction < 0 ? {{ target: null, reason: "first" }} : {{ target: userRows[0] }},
           loadedCopyJumpTarget: (_rows, direction) => direction < 0 ? {{ target: null, reason: "first" }} : {{ target: copyRows[0] }},
           getScrollTop: () => 100, prefersReducedMotion: () => false,
+          placeNavigatedRow: (row) => {{ calls.push(["place", row.id]); row.scrollIntoView({{ block: "start", behavior: "auto" }}); calls.push(["pulse", row.id]); return true; }},
           pulseNavigatedRow: (row) => calls.push(["pulse", row.id]), setToast: (text) => calls.push(["toast", text]),
           openChatSearch: () => calls.push(["search"]), isTextEntryElement: (target) => target === "input",
           modalIsolationTargets: [{{ open: false }}], isModalTargetOpen: (target) => target.open,

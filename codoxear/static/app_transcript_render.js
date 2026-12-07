@@ -277,6 +277,22 @@ const navigationPulseController = codoxearNavigationPulse.createNavigationPulseC
   setTimeout,
 }));
 
+// One owner for "put this row at the top of the transcript". A placement is not
+// a scroll request: it cancels any bottom write already queued for this frame
+// and takes the viewport away from automatic policy until the reader moves it.
+// Without the hold, the next session-list poll's composer resize (or any other
+// automatic bottom write) lands on top of the placement — measured as a jump
+// from the placed message back to the bottom of the rendered window.
+function placeNavigatedRow(row) {
+  if (!row) return false;
+  transcriptScrollRuntime.cancelScheduledBottomWrites();
+  transcriptScrollRuntime.holdViewport();
+  if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "start", behavior: "auto" });
+  navigationPulseController.pulseNavigatedRow(row);
+  transcriptScrollRuntime.syncJumpButton();
+  return true;
+}
+
 const hintModeController = (function instantiateHintModeController() {
   return CodoxearHintMode.createHintModeController(wiring.createHintModeOptions({
     documentTarget: document,
@@ -398,6 +414,7 @@ const chatNavigationController = (function instantiateChatNavigationController()
     loadedUserJumpTarget,
     loadedCopyJumpTarget,
     getScrollTop: () => chat.scrollTop,
+    placeNavigatedRow: (row) => placeNavigatedRow(row),
     pulseNavigatedRow: (row) => navigationPulseController.pulseNavigatedRow(row),
     setToast,
     openChatSearch,

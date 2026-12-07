@@ -235,7 +235,14 @@
     }
 
     function setStagedAttachments(list) {
-      stagedAttachments = normalizedStagedAttachments(list);
+      const next = normalizedStagedAttachments(list);
+      // A session-list poll re-syncs this list on every tick. Re-rendering the
+      // tray and re-measuring the composer on an unchanged list is a layout side
+      // effect with no cause — and the composer measurement schedules a scroll
+      // write, so it is also a way for an idle poll to move the transcript.
+      const signature = JSON.stringify(next);
+      if (signature === JSON.stringify(stagedAttachments)) return;
+      stagedAttachments = next;
       renderStagedAttachments();
       resizeComposer();
       projectSelectedAttachmentIndicator();

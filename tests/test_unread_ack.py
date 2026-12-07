@@ -226,6 +226,7 @@ def test_transcript_position_suppresses_live_tail_during_async_anchor_restore() 
           {{ dataset: {{ messageId: "m-old", historyCursor: "cur-old" }}, getBoundingClientRect: () => ({{ top: 120, bottom: 200 }}) }},
         ];
         let resolveLoad = null;
+        let held = false;
         const restoreEvents = [];
 
         const scrollRuntime = {{
@@ -238,6 +239,7 @@ def test_transcript_position_suppresses_live_tail_during_async_anchor_restore() 
           enableAutoScroll: () => {{ autoScroll = true; }},
           disableAutoScroll: () => {{ autoScroll = false; }},
           cancelScheduledBottomWrites: () => {{ cancelledBottom += 1; return cancelledBottom; }},
+          holdViewport: () => {{ held = true; }},
           writeSeq: () => 0,
           unownedScrollSeq: () => 0,
         }};

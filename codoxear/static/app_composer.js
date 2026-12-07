@@ -62,6 +62,25 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       return fromVar > 0 ? fromVar : window.innerHeight;
     };
     const onAutoGrow = typeof options.onAutoGrow === "function" ? options.onAutoGrow : () => {};
+    // What the last published grow measured. Consumers keep the tail in view
+    // after a real resize; firing on an unchanged geometry turned every
+    // session-list poll (which re-syncs the attachment tray and re-measures the
+    // composer) into a scroll write.
+    let lastGrowSignature = "";
+    // A cheap order-sensitive digest of the draft, so a programmatic replace
+    // with text of the same length still publishes a grow. Building the full
+    // string would copy the whole draft on every keystroke.
+    function draftTextKey(value) {
+      const text = String(value || "");
+      let hash = text.length;
+      for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) | 0;
+      return hash;
+    }
+    function publishGrow(signature) {
+      if (signature === lastGrowSignature) return;
+      lastGrowSignature = signature;
+      onAutoGrow();
+    }
     const requestFrame = typeof options.requestFrame === "function" ? options.requestFrame : (callback) => requestAnimationFrame(callback);
     const getComputedStyleFn = typeof options.getComputedStyle === "function" ? options.getComputedStyle : (node) => getComputedStyle(node);
     const activeElement = typeof options.activeElement === "function" ? options.activeElement : () => document.activeElement;
@@ -786,12 +805,16 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
     function autoGrow() {
       const basePx = parseFloat(getComputedStyleFn(textarea).minHeight || "0") || 32;
       const stagedCount = getStagedAttachments().length;
+      // The content that decides the height is part of the signature: a draft
+      // replaced from the server with text of a different shape must still
+      // publish, even when this viewport happens to measure the same height.
+      const contentKey = `${draftTextKey(textarea.value)}|${stagedCount}`;
       msgPh.style.display = textarea.value || stagedCount ? "none" : "flex";
       if (heightMode !== "normal") {
         // Fixed modes: CSS owns the height; only the multiline class is derived.
         form.classList.toggle("multiline", textarea.value.includes("\n") || textarea.scrollHeight > basePx + 1);
         syncExpandBtn();
-        onAutoGrow();
+        publishGrow(`${heightMode}|${contentKey}|fixed|${form.classList.contains("multiline")}|${msgPh.style.display}`);
         return;
       }
       const maxPx = normalCap();
@@ -805,7 +828,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       normalOverflow = height > maxPx;
       textarea.style.overflowY = normalOverflow ? "auto" : "hidden";
       syncExpandBtn();
-      onAutoGrow();
+      publishGrow(`normal|${contentKey}|${textarea.style.height}|${multiline}|${normalOverflow}|${msgPh.style.display}`);
     }
 
     function persistHeightMode() {

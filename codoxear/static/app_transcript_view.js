@@ -271,7 +271,7 @@
       if (!detached) {
         scrollRuntime.enableAutoScroll();
         scrollRuntime.markLiveTail();
-        scrollRuntime.scheduleScrollToBottom({ double: true });
+        scrollRuntime.scheduleScrollToBottom({ double: true, reason: "attach" });
       }
       enter(detached ? VIEW_STATES.BROWSING : VIEW_STATES.LIVE);
       const nextCursor = detached ? null : normalizeLiveCursor(liveCursor);
@@ -336,7 +336,7 @@
       if (!scrollRuntime.snapshot().renderedAtLiveTail) return false;
       scrollRuntime.enableAutoScroll();
       scrollRuntime.markLiveTail();
-      scrollRuntime.scheduleScrollToBottom({ syncJump: true });
+      scrollRuntime.scheduleScrollToBottom({ syncJump: true, reason: "attach" });
       enter(VIEW_STATES.LIVE);
       flushQueuedLiveEvents();
       return true;

@@ -500,3 +500,29 @@ def test_invalid_stored_values_fall_back_to_normal() -> None:
     assert result["missing"]["mode"] == "normal"
     # A tall record without a usable height still restores tall at the CSS default.
     assert result["badHeight"]["mode"] == "tall" and result["badHeight"]["tallVar"] is None
+
+
+def test_auto_grow_publishes_only_when_the_composer_geometry_changes() -> None:
+    """The attachment tray re-syncs on every session-list poll and re-measures
+    the composer. Publishing a grow for an unchanged composer made each poll a
+    scroll write; only a real geometry change may publish."""
+    result = run_scenario(
+        """
+        const h = harness();
+        const before = h.hookCalls.autoGrow;
+        h.controller.autoGrow();
+        h.controller.autoGrow();
+        const unchanged = h.hookCalls.autoGrow - before;
+        h.textarea.value = "a longer draft that grows the box";
+        h.controller.autoGrow();
+        const afterEdit = h.hookCalls.autoGrow - before;
+        h.controller.autoGrow();
+        const afterRepeat = h.hookCalls.autoGrow - before;
+        process.stdout.write(JSON.stringify({ unchanged, afterEdit, afterRepeat }));
+        """
+    )
+    # Construction already published the initial geometry, so repeating an
+    # unchanged measurement publishes nothing; a real edit publishes once.
+    assert result["unchanged"] == 0
+    assert result["afterEdit"] == 1
+    assert result["afterRepeat"] == 1

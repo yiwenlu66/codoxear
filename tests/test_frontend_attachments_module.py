@@ -248,6 +248,25 @@ def test_send_cleanup_clears_selected_attachment_projection() -> None:
     }
 
 
+def test_repeating_the_same_staged_list_does_not_resize_the_composer() -> None:
+    """A session-list poll re-syncs the staged list every tick. Re-rendering the
+    tray and re-measuring the composer on an unchanged list is a layout side
+    effect with no cause, and the composer measurement schedules a scroll write."""
+    result = run_attachments(
+        """
+        pollCalls.length = 0;
+        const list = [{ id: "att-1", display_name: "report.txt", size: 5 }];
+        controller.setStagedAttachments(list);
+        controller.setStagedAttachments([{ display_name: "report.txt", size: 5, id: "att-1" }]);
+        const unchanged = pollCalls.slice();
+        controller.setStagedAttachments([{ id: "att-1", display_name: "report.txt", size: 6 }]);
+        process.stdout.write(JSON.stringify({ unchanged, afterChange: pollCalls.slice() }));
+        """
+    )
+    assert result["unchanged"] == ["resize"]
+    assert result["afterChange"] == ["resize", "resize"]
+
+
 def test_pending_chip_shows_synchronously_and_swaps_to_staged_with_thumbnail() -> None:
     result = run_attachments(
         """

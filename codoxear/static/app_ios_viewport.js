@@ -103,7 +103,12 @@ const global = window;
     }
 
     function handleComposerFocus() {
-      const wasNear = transcriptScrollRuntime.isNearBottom();
+      // Tapping the composer is not a reading gesture. While a placement holds
+      // the viewport (a navigation seek, a restored reading position) the
+      // transcript must stay where the reader put it; the send path attaches the
+      // tail explicitly when the reader actually asks to be at the end.
+      const viewportHeld = typeof transcriptScrollRuntime.isViewportHeld === "function" && transcriptScrollRuntime.isViewportHeld();
+      const wasNear = !viewportHeld && transcriptScrollRuntime.isNearBottom();
       if (wasNear) {
         transcriptScrollRuntime.enableAutoScroll();
         transcriptScrollRuntime.syncJumpButton();

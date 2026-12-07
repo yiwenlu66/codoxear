@@ -57,6 +57,7 @@
     positionRequireFunction(scrollRuntime.enableAutoScroll, "scrollRuntime.enableAutoScroll");
     positionRequireFunction(scrollRuntime.disableAutoScroll, "scrollRuntime.disableAutoScroll");
     positionRequireFunction(scrollRuntime.cancelScheduledBottomWrites, "scrollRuntime.cancelScheduledBottomWrites");
+    positionRequireFunction(scrollRuntime.holdViewport, "scrollRuntime.holdViewport");
     positionRequireFunction(scrollRuntime.writeSeq, "scrollRuntime.writeSeq");
     positionRequireFunction(scrollRuntime.unownedScrollSeq, "scrollRuntime.unownedScrollSeq");
 
@@ -181,7 +182,7 @@
     function writeTail() {
       scrollRuntime.enableAutoScroll();
       scrollRuntime.markLiveTail();
-      scrollRuntime.scrollToBottom();
+      scrollRuntime.scrollToBottom({ reason: "attach" });
       scrollRuntime.syncJumpButton();
     }
 
@@ -227,6 +228,10 @@
       // after this placement and throw the reader to the tail.
       scrollRuntime.cancelScheduledBottomWrites();
       scrollRuntime.disableAutoScroll();
+      // A restored reading position is a placement like any navigation seek:
+      // automatic policy must not move the viewport while the reader is reading
+      // history, whichever surface asks for the bottom.
+      scrollRuntime.holdViewport();
       if (!detached) scrollRuntime.markLiveTail();
       if (!placeAtRow(row, position.offset)) return false;
       scrollRuntime.syncJumpButton();
