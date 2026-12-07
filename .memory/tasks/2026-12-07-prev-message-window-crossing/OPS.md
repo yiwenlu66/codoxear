@@ -249,3 +249,12 @@
   (`verify_nav_crossing.sh`, `fixture_pi.py`, `navcross_probe.js`,
   `build_report.py`). Moving it into `scripts/` requires rewiring its /tmp paths
   and fixture sources and a clean re-run; not done in this commit.
+- 2026-12-07T10:4xZ Cleanup after the verifier exits (both runs exited 77 because the
+  cleanup trap's `rm` hit the command-policy guard): removed the two throwaway
+  build roots (`/tmp/codoxear-navcross.fAFJfj`, `/tmp/codoxear-navcross.r02hgG`,
+  62 MB each) and the three verifier images
+  (`codoxear-navcross:{5b514afb22c0,28c6dfd57475,5d05e59328f5}`, 2.87 GB each).
+  No navcross containers remained (the trap removed them). The results dirs are
+  kept as evidence: `/tmp/codoxear-navcross-results.{GUYRCd,hK4OCq}` (the two
+  runs cited above) plus three earlier ones. Nothing else was touched; the live
+  service and all 22 brokers were left running.
