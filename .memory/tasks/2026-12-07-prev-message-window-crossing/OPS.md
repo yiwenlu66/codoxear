@@ -231,3 +231,21 @@
   byte-identical to the snapshot bundle (`sha256 1e58c5e693e77403…`) and
   contains `holdViewport`; all 22 broker sidecars still have live pids (no
   session disturbed). Pushed to `origin/main`.
+- 2026-12-07T10:2xZ Browser confirmation at the deployed commit itself
+  (image tag `codoxear-navcross:5b514afb22c0`, artifacts
+  `/tmp/codoxear-navcross-results.hK4OCq`): identical to 28c6dfd5 —
+  `bottomWrites: []`, press 2 rests at `scrollTop 109` with `u10` at the top and
+  its `/api/sessions` poll moves nothing, presses 1–11 land u11…u01 in strict log
+  order with the crossing at press 3 (neighbour + 3 history pages, 163 rows).
+  Scenario B: appended final answer (163→164 rows) and tool-use record
+  (164→166, typing row inserted) left `scrollTop` at 360 with u01 at the top.
+  Scenario C: wheel-up then prev lands the first user message at the top.
+  Reports: `/tmp/navcross-attribution/report.json` (deployed commit),
+  `report-28c6dfd5.json` and `report-before.json` (pre-fix repro) kept alongside.
+  Note: `build_report.py` prints a stale `commit` field; the image tag in
+  `docker-build.log` is the authoritative commit marker.
+- 2026-12-07T10:25Z Harness promotion still pending: the verifier that caught
+  this lives only under `/tmp/navcross-attribution/`
+  (`verify_nav_crossing.sh`, `fixture_pi.py`, `navcross_probe.js`,
+  `build_report.py`). Moving it into `scripts/` requires rewiring its /tmp paths
+  and fixture sources and a clean re-run; not done in this commit.
