@@ -133,11 +133,11 @@ import * as CodoxearTranscriptPosition from "./app_transcript_position.js";
     const getSendLifecycleController = requireFunction(options.getSendLifecycleController, "getSendLifecycleController");
     const getAttachmentsController = requireFunction(options.getAttachmentsController, "getAttachmentsController");
 function invalidateOlderLoad() {
-  getHistoryController().olderLoadRuntime.invalidate();
+  getHistoryController().invalidateOlderLoad();
 }
 
 function resetChatRenderState() {
-  invalidateOlderLoad();
+  getHistoryController().olderLoadRuntime.invalidate();
   transcriptPositionController.cancel();
   transcriptScrollRuntime.enableAutoScroll();
   sessionState.set("sending", false);
@@ -655,7 +655,12 @@ function beginTranscriptRenewal(sessionId) {
   const change = transcriptSlotRuntime.beginRenewal(sessionId);
   if (!change) return;
   dropPendingUserRows(sessionId, () => true);
-  if (sessionState.get("selected") === sessionId) syncActiveTranscriptSlot(sessionId);
+  if (sessionState.get("selected") === sessionId) {
+    syncActiveTranscriptSlot(sessionId);
+    if (transcriptViewController && typeof transcriptViewController.clearCommittedHorizon === "function") {
+      transcriptViewController.clearCommittedHorizon();
+    }
+  }
 }
 
 function tailCacheMatchesSession(cache, session) {
@@ -847,6 +852,7 @@ transcriptViewController = CodoxearTranscriptView.createTranscriptViewController
   messageRows: CodoxearMessageRows,
   transcript: CodoxearTranscript,
   getSelectedSessionId: () => sessionState.get("selected"),
+  getTranscriptKey: () => activeTranscriptSnapshot().key || "",
   afterReplace: () => syncTypingRowRuntime(),
   getMessageRowDeps: messageRowDeps,
   policyRuntime: {

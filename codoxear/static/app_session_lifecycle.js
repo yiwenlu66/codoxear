@@ -88,6 +88,7 @@
     const renderTranscriptLoadError = get("renderTranscriptLoadError");
     const messageFlow = get("messageFlow");
     const api = get("api");
+    const apiResponseStale = typeof options.apiResponseStale === "function" ? options.apiResponseStale : () => false;
     const initPageLimit = get("initPageLimit");
     const handleAuthLoss = get("handleAuthLoss");
     const refreshSessions = get("refreshSessions");
@@ -103,6 +104,7 @@
       Object.prototype.hasOwnProperty.call(options, "replaceWith") ? options.replaceWith : renderSessionTail,
       "replaceWith",
     );
+    const appendEvents = typeof options.appendEvents === "function" ? options.appendEvents : null;
     const openMessageEventSource = get("openMessageEventSource");
     const isMobile = get("isMobile");
     const closeSidebar = get("closeSidebar");
@@ -203,7 +205,7 @@
 
       const cachedTail = session ? getTailCache(sessionId) : null;
       let displayedCachedTail = false;
-      if (useCache && session && cachedTail && tailCacheMatchesSession(cachedTail, session) && Array.isArray(cachedTail.events) && cachedTail.events.length) {
+      if (useCache && !reloadingSelectedSession && session && cachedTail && tailCacheMatchesSession(cachedTail, session) && Array.isArray(cachedTail.events) && cachedTail.events.length) {
         applyCachedTail(sessionId, cachedTail, session);
         displayedCachedTail = true;
       }
@@ -265,12 +267,16 @@
         // belongs to the discarded log; drop it before rendering the new tail.
         invalidateOlderLoad();
       }
+      const committedLiveCursor =
+        slotChange.current.state === "bound" && !apiResponseStale(data) && typeof data.live_cursor === "string" && data.live_cursor
+          ? data.live_cursor
+          : null;
       if (!reloadingSelectedSession || forceRender || transcriptReplaced) {
         // Fresh selections, explicit latest-tail requests, and transcript
         // replacements replace the DOM. Ordinary same-session reloads
         // preserve the rendered rows and scroll.
         if (slotChange.current.state === "bound" || slotChange.current.state === "failed") {
-          replaceWith(tailEvents);
+          replaceWith(tailEvents, { liveCursor: committedLiveCursor });
           // This is the render the reader will actually see, so this is the one
           // restore for this open. A replacement render is a *different*
           // transcript (Pi /new, resume, a terminal-initiated renewal): the
@@ -281,6 +287,12 @@
         } else {
           renderPendingTranscriptSlot(sessionId);
         }
+      } else if (slotChange.current.state === "bound" && appendEvents) {
+        // Same-session reload preserve path: keep existing rows and scroll,
+        // but still append/dedupe any unseen tail events before advancing the
+        // transport cursor and committing the horizon. Detached views refuse
+        // live appends and keep the committed horizon cleared.
+        appendEvents(tailEvents, { liveCursor: committedLiveCursor });
       }
       // Same-session reloads normally leave the DOM intact: appendEvent
       // (called by subsequent polls/SSE) deduplicates by message_id, so new

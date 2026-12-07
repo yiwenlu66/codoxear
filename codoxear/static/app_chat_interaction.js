@@ -230,6 +230,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       agentBackendDisplayName: options.agentBackendDisplayName,
       agentBackendLogoPath: options.agentBackendLogoPath,
       api: options.api,
+      apiResponseStale: options.apiResponseStale,
       appConfirm: options.appConfirm,
       attachBtn: options.attachBtn,
       b64FromBytes: options.b64FromBytes,
@@ -334,9 +335,17 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
     function isMobile() { return codoxearViewport.isMobile(); }
     function useDesktopSessionActions() { return codoxearViewport.useDesktopSessionActions(); }
     function useTouchFileEditorControls() { return codoxearViewport.useTouchFileEditorControls(); }
+    const sidebarOpenListeners = new Set();
+    function subscribeSidebarOpen(listener) {
+      if (typeof listener !== "function") throw new TypeError("chat interaction dependency missing: listener");
+      sidebarOpenListeners.add(listener);
+      return () => sidebarOpenListeners.delete(listener);
+    }
     function setSidebarOpen(open) {
-      document.body.classList.toggle("sidebar-open", Boolean(open));
-      (open ? storageSetItem : storageRemoveItem)("codexweb.sidebarOpen", open ? "1" : undefined);
+      const next = Boolean(open);
+      document.body.classList.toggle("sidebar-open", next);
+      (next ? storageSetItem : storageRemoveItem)("codexweb.sidebarOpen", next ? "1" : undefined);
+      for (const listener of Array.from(sidebarOpenListeners)) listener(next);
     }
     function setSidebarCollapsed(collapsed) {
       document.body.classList.toggle("sidebar-collapsed", Boolean(collapsed));
@@ -388,7 +397,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       messagePollDelayMs: sendLifecycleController.messagePollDelayMs,
       kickPoll: sendLifecycleController.kickPoll, setPollFastUntilMs: sendLifecycleController.setPollFastUntilMs,
       openMessageEventSource: sendLifecycleController.openMessageEventSource, isMobile, useDesktopSessionActions,
-      useTouchFileEditorControls, setSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend, refreshSessions,
+      useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend, refreshSessions,
       loadOlderMessages: historyController.loadOlderMessages, applySessionRuntimeFromTail: historyController.applySessionRuntimeFromTail,
       renderSessionTail: historyController.renderSessionTail, recoveryDetailsText: historyController.recoveryDetailsText,
       renderPendingTranscriptSlot: historyController.renderPendingTranscriptSlot,

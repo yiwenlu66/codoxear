@@ -65,6 +65,19 @@
     // a stale generation cannot place a row in a transcript that moved on.
     let sequence = 0;
     let settle = null;
+    let restoringAnchor = false;
+    const restoreListeners = new Set();
+
+    function notifyRestore() {
+      const state = snapshot();
+      for (const listener of Array.from(restoreListeners)) listener(state);
+    }
+
+    function subscribeRestore(listener) {
+      positionRequireFunction(listener, "listener");
+      restoreListeners.add(listener);
+      return () => restoreListeners.delete(listener);
+    }
 
     const rowsNow = () => {
       const rows = renderedRows();
@@ -151,6 +164,10 @@
     function cancel() {
       sequence += 1;
       stopSettling();
+      if (restoringAnchor) {
+        restoringAnchor = false;
+        notifyRestore();
+      }
     }
 
     function placeAtRow(row, offset) {
@@ -242,6 +259,13 @@
       // window that contains it — the same rounded window search navigation
       // uses — and place the row there. That window is detached from the live
       // tail, so it keeps its own scroll state and never appends live rows.
+      // Cancel any tail-scroll write queued by the initial render and publish
+      // restoringAnchor synchronously so downstream readers (such as unread
+      // acknowledgment) never treat the temporary tail DOM as a live-tail open.
+      scrollRuntime.cancelScheduledBottomWrites();
+      scrollRuntime.disableAutoScroll();
+      restoringAnchor = true;
+      notifyRestore();
       void Promise.resolve()
         .then(() => resolveAnchorWindow(position.cursor))
         .then((loaded) => {
@@ -253,8 +277,22 @@
         .catch((error) => {
           const consoleError = typeof options.consoleError === "function" ? options.consoleError : null;
           if (consoleError) consoleError("transcript position: anchor window failed", error);
+        })
+        .finally(() => {
+          if (mySequence !== sequence || !restoringAnchor) return;
+          restoringAnchor = false;
+          notifyRestore();
         });
       return true;
+    }
+
+    function snapshot() {
+      return Object.freeze({
+        settling: Boolean(settle),
+        settledSessionId: settle ? settle.sessionId : null,
+        restoringAnchor: Boolean(restoringAnchor),
+        remembered: positions.size,
+      });
     }
 
     return Object.freeze({
@@ -263,11 +301,8 @@
       clear,
       cancel,
       positionFor,
-      snapshot: () => Object.freeze({
-        settling: Boolean(settle),
-        settledSessionId: settle ? settle.sessionId : null,
-        remembered: positions.size,
-      }),
+      subscribeRestore,
+      snapshot,
     });
   }
 

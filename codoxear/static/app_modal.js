@@ -100,6 +100,19 @@
     const el = requireFunction(options.el, "el");
     const iconSvg = requireFunction(options.iconSvg, "iconSvg");
 
+    const visibilityListeners = new Set();
+
+    function isIsolated() {
+      const targets = modalTargets();
+      return Array.isArray(targets) && targets.some(isModalTargetOpen);
+    }
+
+    function subscribeVisibility(listener) {
+      requireFunction(listener, "listener");
+      visibilityListeners.add(listener);
+      return () => visibilityListeners.delete(listener);
+    }
+
     function closeTransientOverlays({ closeSearch: shouldCloseSearch = false } = {}) {
       if (isUnattendedOpen()) closeUnattended();
       if (shouldCloseSearch && isSearchOpen()) closeSearch();
@@ -114,7 +127,9 @@
     }
 
     function afterModalVisibilityChanged() {
-      return syncModalIsolation(app, modalTargets());
+      const active = syncModalIsolation(app, modalTargets());
+      for (const listener of Array.from(visibilityListeners)) listener(active);
+      return active;
     }
 
     function setPickerButtonContent(button, primaryText, secondaryText = "", placeholder = false) {
@@ -131,10 +146,12 @@
       afterModalVisibilityChanged,
       closeTransientOverlays,
       focusModalSurface,
+      isIsolated,
       isModalTargetOpen,
       prepareModalOpen,
       restoreModalFocus,
       setPickerButtonContent,
+      subscribeVisibility,
     });
   }
 

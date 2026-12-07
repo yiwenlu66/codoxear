@@ -74,6 +74,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
     const getSessionInfo = (sessionId) => sessionCatalog.get("sessionIndex").get(sessionId) || null;
     const sessionLaunchFailed = requireFunction(options.sessionLaunchFailed, "sessionLaunchFailed");
     const api = requireFunction(options.api, "api");
+    const apiResponseStale = typeof options.apiResponseStale === "function" ? options.apiResponseStale : () => false;
     const resolveAppUrl = requireFunction(options.resolveAppUrl, "resolveAppUrl");
     const handleAppAuthLoss = requireFunction(options.handleAppAuthLoss, "handleAppAuthLoss");
     const refreshSessions = requireFunction(options.refreshSessions, "refreshSessions");
@@ -508,7 +509,8 @@ import * as CodoxearTranscript from "./app_transcript.js";
       const duplicateLiveWindow = Boolean(nextLiveCursor && nextLiveCursor === active.liveCursor);
       setLiveCursor(nextLiveCursor);
       const events = Array.isArray(data.events) ? data.events : [];
-      appendEvents(events);
+      const committedLiveCursor = !apiResponseStale(data) && nextLiveCursor ? nextLiveCursor : null;
+      appendEvents(events, { liveCursor: committedLiveCursor });
       const turnStart = Boolean(data.turn_start);
       const turnEnd = Boolean(data.turn_end);
       const turnAborted = Boolean(data.turn_aborted);
@@ -570,7 +572,11 @@ import * as CodoxearTranscript from "./app_transcript.js";
             // Full re-render only happens in openSession (initial load).
             applySessionRuntimeFromTail(sessionId, data);
             const tailEvents = Array.isArray(data.events) ? data.events : [];
-            appendEvents(tailEvents);
+            const tailCommittedCursor =
+              slotChange.current.state === "bound" && !apiResponseStale(data) && typeof data.live_cursor === "string" && data.live_cursor
+                ? data.live_cursor
+                : null;
+            appendEvents(tailEvents, { liveCursor: tailCommittedCursor });
             if (reconnectSseAfterSuccess) resumeLiveDelivery();
             return;
           }
@@ -581,10 +587,14 @@ import * as CodoxearTranscript from "./app_transcript.js";
           const boundData = await api(`/api/sessions/${sessionId}/messages/tail?limit=${initPageLimit()}`, { signal: pollRequest.signal });
           if (!isCurrent(sessionId, generation)) return;
           markMessagePollSuccess();
-          updateSessionTranscriptSlot(sessionId, boundData);
+          const boundSlotChange = updateSessionTranscriptSlot(sessionId, boundData);
           applySessionRuntimeFromTail(sessionId, boundData);
           const boundEvents = Array.isArray(boundData.events) ? boundData.events : [];
-          appendEvents(boundEvents);
+          const boundCommittedCursor =
+            boundSlotChange.current.state === "bound" && !apiResponseStale(boundData) && typeof boundData.live_cursor === "string" && boundData.live_cursor
+              ? boundData.live_cursor
+              : null;
+          appendEvents(boundEvents, { liveCursor: boundCommittedCursor });
           if (reconnectSseAfterSuccess) resumeLiveDelivery();
           return;
         }

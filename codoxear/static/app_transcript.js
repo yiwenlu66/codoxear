@@ -995,6 +995,18 @@
     // the tail).
     let readerOwnsScroll = false;
     let touchY = null;
+    const liveTailListeners = new Set();
+
+    function notifyLiveTail() {
+      const atTail = isAtLiveTail();
+      for (const listener of Array.from(liveTailListeners)) listener(atTail);
+    }
+
+    function subscribeLiveTail(listener) {
+      requireFunction(listener, "listener");
+      liveTailListeners.add(listener);
+      return () => liveTailListeners.delete(listener);
+    }
 
     // Remembering where a reader was inside a transcript is a position problem,
     // not a scroll-offset problem: it belongs to the session-view controller
@@ -1054,6 +1066,7 @@
       // only way back.
       jumpButton.style.display = isAtLiveTail() ? "none" : "inline-flex";
       syncVisibleTimeIndicator();
+      notifyLiveTail();
       return snapshot();
     }
 
@@ -1144,9 +1157,11 @@
           requestAnimationFrameFn(() => {
             if (token !== scheduledBottomToken) return;
             scrollToBottom();
+            notifyLiveTail();
           });
         }
         if (syncJump) syncJumpButton();
+        else notifyLiveTail();
       });
     }
 
@@ -1268,6 +1283,7 @@
       shouldAutoScrollOrNearBottom,
       shouldStickToBottom,
       snapshot,
+      subscribeLiveTail,
       syncJumpButton,
       syncVisibleTimeIndicator,
       unownedScrollSeq: () => unownedScrollSeq,

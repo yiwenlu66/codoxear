@@ -154,6 +154,8 @@ import * as CodoxearTranscript from "./app_transcript.js";
     }));
     function invalidateOlderLoad() {
       olderLoadRuntime.invalidate();
+      const view = typeof transcriptView === "function" ? transcriptView() : null;
+      if (view && typeof view.olderLoadFailed === "function") view.olderLoadFailed();
     }
 
     function usableOlderHistoryCursor(data) {
@@ -448,8 +450,18 @@ async function jumpToLatest() {
   const sid = sessionState.get("selected");
   invalidateOlderLoad();
   const view = typeof transcriptView === "function" ? transcriptView() : null;
-  if (view && typeof view.scrollToBottom === "function") view.scrollToBottom({ force: true });
-  else transcriptScrollRuntime.enableAutoScroll();
+  const isRenderedAtLiveTail = () => {
+    if (view && typeof view.state === "function") return Boolean(view.state().renderedAtLiveTail);
+    if (transcriptScrollRuntime && typeof transcriptScrollRuntime.snapshot === "function") {
+      return Boolean(transcriptScrollRuntime.snapshot().renderedAtLiveTail);
+    }
+    return true;
+  };
+  if (view && typeof view.scrollToBottom === "function") {
+    if (isRenderedAtLiveTail()) view.scrollToBottom({ force: true });
+  } else if (isRenderedAtLiveTail()) {
+    transcriptScrollRuntime.enableAutoScroll();
+  }
   try {
     await getSessionLifecycleController().openSession(sid, {
       useCache: false,
@@ -462,7 +474,7 @@ async function jumpToLatest() {
   }
   if (sessionState.get("selected") !== sid) return;
   if (view && typeof view.scrollToBottom === "function") view.scrollToBottom();
-  else transcriptScrollRuntime.scheduleScrollToBottom({ syncJump: true });
+  else if (isRenderedAtLiveTail()) transcriptScrollRuntime.scheduleScrollToBottom({ syncJump: true });
   kickPoll(0);
 }
 

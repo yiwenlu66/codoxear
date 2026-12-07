@@ -29,6 +29,7 @@ import * as CodoxearSessionState from "./app_session_state.js";
 import * as CodoxearSessionTitle from "./app_session_title.js";
 import * as CodoxearTranscriptRender from "./app_transcript_render.js";
 import * as CodoxearUnattended from "./app_unattended.js";
+import * as CodoxearUnreadAck from "./app_unread_ack.js";
 import * as CodoxearUpdate from "./app_update.js";
 import * as CodoxearWiring from "./app_wiring.js";
 
@@ -234,6 +235,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         let sessionLifecycleController = null;
         let quickSessionController = null;
         let sessionRefreshController = null;
+        let unreadAckController = null;
         function resizeComposer() {
           if (composerController) composerController.autoGrow();
         }
@@ -322,6 +324,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (chatInteractionController) chatInteractionController.dispose();
           commentaryViewController.dispose();
           restateController.dispose();
+          if (unreadAckController) unreadAckController.dispose();
           if (topbarController) topbarController.dispose();
           if (sessionSnapshotController) sessionSnapshotController.dispose();
           if (queueController) queueController.dispose();
@@ -850,19 +853,45 @@ import * as CodoxearWiring from "./app_wiring.js";
         ({ attachmentsController, messageFlowController } = chatInteractionController);
         const {
           chatSearchController, chatNavigationController, hintModeController, sidebarController, transcriptSlotRuntime, subscribeTranscriptCommit,
-          transcriptScrollRuntime, transcriptView, markClickLoad, olderLoadRuntime,
+          transcriptScrollRuntime, transcriptPositionController, transcriptView, markClickLoad, olderLoadRuntime,
           saveTranscriptPosition, restoreTranscriptPosition, clearTranscriptPosition,
           resetChatRenderState, clearOlderLoadError,
           clearRenderedTranscriptRange, dropPendingUserRows,
           updateSessionTranscriptSlot, tailCacheMatchesSession, applySessionListTranscriptIdentity,
           updateTypingStatsFromSession, messagePollDelayMs, kickPoll,
           setPollFastUntilMs, openMessageEventSource, isMobile, useDesktopSessionActions,
-          useTouchFileEditorControls, setSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend,
+          useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend,
           refreshSessions, loadOlderMessages, applySessionRuntimeFromTail, renderSessionTail,
           recoveryDetailsText, renderPendingTranscriptSlot,
           renderTranscriptLoading, renderTranscriptLoadError, applyCachedTail, jumpToLatest,
           rememberPendingHashSession, maybeSelectPendingHashSession,
         } = chatInteractionController;
+        unreadAckController = CodoxearUnreadAck.createUnreadAckController(wiring.createUnreadAckOptions({
+          sessionState,
+          sessionCatalog,
+          transcriptView,
+          transcriptScrollRuntime,
+          transcriptPositionController,
+          activeTranscriptSnapshot: () => transcriptSlotRuntime.activeSnapshot(),
+          modalPolicyController,
+          subscribeSidebarOpen,
+          isSidebarCoveringTranscript: () => Boolean(isMobile() && document.body.classList.contains("sidebar-open")),
+          documentTarget: document,
+          windowTarget: window,
+          addAppEvent,
+          browserOffline,
+          isAppDisposed: () => appDisposed,
+          api,
+          refreshSessions,
+          handleAuthLoss: handleAppAuthLoss,
+          scheduleMicrotask: (callback) => {
+            if (typeof queueMicrotask === "function") queueMicrotask(callback);
+            else Promise.resolve().then(callback);
+          },
+          setTimeout,
+          clearTimeout,
+          consoleWarn: (...args) => console.warn(...args),
+        }));
         const commentaryViewController = codoxearCommentaryView.createCommentaryViewController(wiring.createCommentaryViewOptions({
           root: chatInner,
           documentTarget: document,
@@ -1198,6 +1227,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           renderTranscriptLoadError,
           messageFlow: () => messageFlowController,
           api,
+          apiResponseStale,
           initPageLimit: () => INIT_PAGE_LIMIT,
           handleAuthLoss: handleAppAuthLoss,
           refreshSessions,
@@ -1210,6 +1240,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           applySessionRuntimeFromTail,
           renderSessionTail,
           replaceWith: (events, options) => transcriptView().replaceWith(events, options),
+          appendEvents: (events, options) => transcriptView().appendEvents(events, options),
           openMessageEventSource,
           isMobile,
           closeSidebar: () => setSidebarOpen(false),

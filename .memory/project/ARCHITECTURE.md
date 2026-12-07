@@ -168,6 +168,15 @@ wraps without horizontal overflow. Qualified `provider/model` identifiers render
 as `model`, and cumulative usage is labeled `tokens`. The sidebar marker remains
 summary-only; message flow never calls a child-detail renderer directly.
 
+### Transcript read horizons
+
+Transport progress is not rendered progress: `activeTranscriptSnapshot().liveCursor`
+can advance while detached, before queued events flush, or during a non-rendering
+reload. Read acknowledgment must use the transcript view's committed horizon,
+not that transport cursor. Only a successful fresh tail commit can turn a
+detached window back into a live-tail window. User-facing rules are in
+[Unread completed replies](../../docs/unread-replies.md).
+
 ### CSS design system
 
 Two control sizes by role: `--ctl` (44px, primary actions) and

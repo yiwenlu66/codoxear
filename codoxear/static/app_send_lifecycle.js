@@ -28,7 +28,7 @@
     const isFileViewerOpen = requireFunction(options.isFileViewerOpen, "isFileViewerOpen");
     const upgradeCandidateFileRefs = requireFunction(options.upgradeCandidateFileRefs, "upgradeCandidateFileRefs");
     const {
-      ATTACH_UPLOAD_MAX_BYTES, AbortController, EventSource, $, addAppEvent, api, attachBtn, b64FromBytes, chatInner, codoxearAttachments, codoxearMessageFlow, composer,
+      ATTACH_UPLOAD_MAX_BYTES, AbortController, EventSource, $, addAppEvent, api, apiResponseStale, attachBtn, b64FromBytes, chatInner, codoxearAttachments, codoxearMessageFlow, composer,
       confirmApp, chooseApp, dataTransferHasFiles, document, el,
       extractFilesFromClipboardData, extractFilesFromDropData, fmtBytes, handleAppAuthLoss,
       imgInput, isLikelyHeic, looksLikeImage, navigator, networkStatus,
@@ -87,6 +87,7 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
   sessionCatalog,
   sessionLaunchFailed,
   api,
+  apiResponseStale,
   resolveAppUrl,
   handleAppAuthLoss,
   refreshSessions,
@@ -100,7 +101,7 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
   resetChatRenderState,
   setAttachCount: (count) => attachmentsController.setAttachCount(count),
   setLiveCursor: (cursor) => transcriptSlotRuntime.setLiveCursor(cursor),
-  appendEvents: (events) => transcriptView().appendEvents(events),
+  appendEvents: (events, appendOptions) => transcriptView().appendEvents(events, appendOptions),
   appendTailSnapshotEvents,
   sessionState,
   initPageLimit,
