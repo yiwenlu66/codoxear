@@ -120,3 +120,23 @@ window. That is the one decision that changes the design's shape.
   detached window sets `renderedAtLiveTail = true` while the window end is not
   the log's end — the plan's "content fact written by placement state" defect,
   reachable today.
+
+## Shipped (2026-12-07, commit `5b514afb`, deployed)
+The hold is enforced inside the scroll primitive and is re-checked at write
+time; every placement takes the viewport; and the two poll-driven layout side
+effects that could fire a bottom write (staged-attachment sync → composer
+resize; subagent-detail notifications) are gone. Browser evidence at the
+deployed tree: the previously failing press now rests with its target at the
+viewport top and a subsequent session-list poll moves nothing; eleven
+consecutive presses walk the log monotonically across three window-growth
+events.
+
+What this fix does **not** do, and why that is deliberate: the rendered range
+is still sized in events rather than in visible pixels, `has_newer` is still
+unread, and a seek still materializes through prepend-or-detached-install
+rather than one range request. Those are the three items that remove the class
+(feasibility, forward paging, one `seekTo`); the shipped change removes the
+mechanism that produced the report and makes an unaudited caller unable to move
+a placed viewport. Residual hazard to watch: a target whose visible content
+after it is shorter than one viewport still clamps to the bottom of a detached
+range (mitigated by the wider `after: 60`, not eliminated).

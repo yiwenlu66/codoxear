@@ -168,3 +168,66 @@
     `reset`, the three gesture handlers) vs **geometry**
     (`:1193` `isNearBottom()` in `handleScroll`; `app_ios_viewport.js:108`
     `if (wasNear) enableAutoScroll()`).
+- 2026-12-07T09:1xZ REPO MOVED under the analysis: HEAD had advanced from
+  `5d05e593` to `2609c90a` (five unread-reply commits touching
+  `app_transcript_view.js` +148, `app_transcript_position.js` +45,
+  `app_transcript.js` +16, `app_transcript_render.js`, `app_wiring.js`). The
+  fix was re-planned against the new code before editing; the mechanism was
+  unchanged (the new code added a committed-live-horizon projection and a
+  `restoringAnchor` publication to the position controller, both of which use
+  the same "cancel queued write, disable auto-scroll" pattern).
+- 2026-12-07T09:3xZ Implemented on top of `2609c90a` (commit `5b514afb`,
+  "Hold the viewport through a message placement"):
+  - `app_transcript.js`: `viewportHeld` flag; `holdViewport`/`releaseViewport`/
+    `isViewportHeld`; `enableAutoScroll`/`noteUserScroll`/`reset` release it;
+    `scrollToBottom({reason})` and `scheduleScrollToBottom({reason})` refuse
+    automatic writes while held, re-checked inside the rAF; tail installs,
+    jump-to-latest and reset pass `reason:"attach"`; a pending send echo calls
+    `enableAutoScroll()` (sending is the reader asking for the end) and
+    `trimRenderedRows` gained `claimLiveTail` so a pending splice cannot claim a
+    detached window reaches the log end; `preserveScrollFrom` now goes through
+    `setScrollTop`.
+  - `app_transcript_render.js`: one placement primitive `placeNavigatedRow`
+    (cancel queued bottom writes + hold + scrollIntoView + pulse + syncJump),
+    injected into the navigation controller via `app_wiring.js`.
+  - `app_transcript_position.js`: `attachAnchor` holds the viewport;
+    `writeTail` uses `reason:"attach"`.
+  - `app_session_state.js`: `subagentDetails` compared by content (a repeated
+    poll snapshot no longer notifies the activity projection).
+  - `app_attachments.js`: `setStagedAttachments` is a no-op for an unchanged
+    list. `app_composer.js`: `autoGrow` publishes only on a geometry change
+    (draft digest + measured height). `app_ios_viewport.js`:
+    `handleComposerFocus` never treats a held viewport as near-tail.
+  - `app_message_history.js`: `loadTranscriptWindowAtCursor(cursor, {before,
+    after})`; the neighbour path asks for `after: 60` so a target can sit at the
+    top instead of clamping.
+- 2026-12-07T09:4xZ Tests: 8 new behavioural cases (4 in
+  `tests/test_transcript_scroll_intent.py` for hold/queued-write/attach/gesture
+  and `preserveScrollFrom` accounting; 1 in `tests/test_chat_transcript_runtime.py`
+  for the pending echo; 1 each in `tests/test_session_state.py`,
+  `tests/test_frontend_attachments_module.py`, `tests/test_composer_height_mode.py`).
+  Harness fixtures updated for the new required dependency
+  (`tests/test_chat_navigation_source.py`,
+  `tests/test_frontend_chat_navigation_module_source.py`,
+  `tests/test_unread_ack.py`). Full suite: 3361 passed, 8 failed — the same 8
+  fail at `2609c90a` in a clean worktree (`test_form_typography_roles.py` ×6,
+  `test_hint_mode_coverage.py`, `test_pi_prompt_receipt.py`), so no new
+  failures. `scripts/check_wiring.py` and `scripts/check_js_refs.py` pass.
+- 2026-12-07T09:5xZ Browser re-verification (real Chromium, container, browser
+  fixture, 390x844, commit `28c6dfd5` = the same tree minus the pending-echo
+  branch): press 2 — the press that previously failed — now ends at
+  `scrollTop 109` with `u10` at the viewport top (offset −1) and the
+  `/api/sessions` poll 1.4 s later moves nothing (`bottomWrites: []` in the
+  report, previously one write 109→813). All 11 presses place their target at
+  the top in strict log order (u11, u10, u09…u01), including the crossing at
+  press 3 (neighbor + 3 history pages, 163 rows) and polls at presses 2/5/8/11.
+  Appending a final answer and a tool-use record afterwards left `scrollTop` at
+  360 with `u01` still at the top. Wheel-up then prev still lands correctly.
+  Artifacts: `/tmp/codoxear-navcross-results.GUYRCd`, report
+  `/tmp/navcross-attribution/report.json` (the previous run's report is kept as
+  `report-before.json`).
+- 2026-12-07T10:00Z Deployed `5b514afb` via `scripts/deploy.sh`; service active
+  (PID 899069), `/` 200, unauthenticated `/api/sessions` 401, served bundle
+  byte-identical to the snapshot bundle (`sha256 1e58c5e693e77403…`) and
+  contains `holdViewport`; all 22 broker sidecars still have live pids (no
+  session disturbed). Pushed to `origin/main`.
