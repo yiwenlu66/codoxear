@@ -72,6 +72,10 @@ class ExternalSessionRegistry:
         self.last_scan = float("-inf")
         self.drafts: dict[str, dict[str, Any]] = {}
         self.files: dict[str, list[str]] = {}
+        # Assigned by ``registry_for_manager`` so broker and external sessions
+        # share one read-state authority; lazy construction keeps standalone
+        # registry fixtures working.
+        self.unread_registry: Any | None = None
 
     def scan(self, *, force: bool = False) -> None:
         with self.lock:
@@ -122,6 +126,16 @@ class ExternalSessionRegistry:
                     if session.log_path is not None and revision is not None and revision != session.run_settings_log_revision:
                         session.token = _find_latest_token_update(session.log_path)
                         session.run_settings_log_revision = revision
+                    # External rows are user-visible sessions too: they publish
+                    # the same completed-reply unread count from the same
+                    # per-transcript index (this registry owns no meta scanner,
+                    # so the index advances on its own cursor here).
+                    session.unread_count = self._unread_index().advance_session(
+                        agent_backend=session.agent_backend,
+                        thread_id=session.thread_id,
+                        log_path=session.log_path,
+                        session_id=session.session_id,
+                    )
                     found[sid] = session
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
@@ -178,6 +192,16 @@ class ExternalSessionRegistry:
             raise ValueError("stale Pi bridge instance")
         return result
 
+    def _unread_index(self) -> Any:
+        registry = self.unread_registry
+        if registry is None:
+            from .unread_index import UnreadRegistry
+            from .unread_store import UnreadStore
+
+            registry = UnreadRegistry(UnreadStore(self.directory / "session_unread.json"))
+            self.unread_registry = registry
+        return registry
+
     def get(self, sid: str) -> Session | None:
         if not sid.startswith("external-pi-"):
             return None
@@ -225,6 +249,7 @@ class ExternalSessionRegistry:
                              "display_name": session.backend_session_name or raft_agent_name(session.cwd)
                              or Path(session.cwd).name or "Pi",
                              "busy": session.busy, "queue_len": 0, "updated_ts": updated,
+                             "unread_count": max(0, int(session.unread_count)),
                              "model": session.model, "model_provider": session.model_provider,
                              "reasoning_effort": session.reasoning_effort, "token": session.token,
                              "slash_commands": session.slash_commands, "files": list(self.files.get(session.session_id, [])),
@@ -238,4 +263,9 @@ def registry_for_manager(manager: Any) -> ExternalSessionRegistry:
     if registry is None:
         registry = ExternalSessionRegistry()
         manager._external_sessions = registry
+    # One read-state authority: a broker session and an external Pi session over
+    # the same transcript must share the same horizon.
+    shared = getattr(manager, "_unread_index", None)
+    if shared is not None:
+        registry.unread_registry = shared
     return registry

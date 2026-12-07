@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 import urllib.parse
 
-from . import rollout_log as _rollout_log
-from .message_routes import _read_chat_export_events
 from .cwd_suggest import cwd_suggestions
+
+
+def _cursor_unavailable(_token: str, _session: Any) -> int:
+    raise ValueError("cursor_unavailable")
 
 
 JsonResponse = Callable[[Any, int, dict[str, Any]], None]
@@ -41,6 +44,9 @@ class SessionRouteDeps:
     parse_new_session_launch_request: Callable[[dict[str, Any]], Any]
     launch_request_validation_error: type[BaseException]
     session_launch_error: type[BaseException]
+    # Decodes a signed live cursor for the named thread and log path.
+    # Read acknowledgement requires it.
+    decode_live_cursor: Callable[[str, Any], int] = _cursor_unavailable
 
 
 def handle_session_get_route(
@@ -104,47 +110,31 @@ def handle_session_post_route(
     return True
 
 
-def _transcript_events_for_unread(session: Any) -> list[dict[str, Any]]:
-    path = getattr(session, "log_path", None)
-    if path is None or not path.exists():
-        return []
-    return _read_chat_export_events(path, max_bytes=max(1, int(path.stat().st_size)))
-
-
-def _event_id(event: dict[str, Any]) -> str:
-    value = event.get("message_id") or event.get("event_id")
-    return value.strip() if isinstance(value, str) else ""
-
-
 def _handle_unread_get(handler: Any, *, session_id: str, manager: Any, deps: SessionRouteDeps) -> None:
+    """Completed-reply unread count for one session.
+
+    The listing row is the primary surface; this route exists for a single
+    session read and never scans a log (the count is published by the
+    per-transcript index during the listing pass).
+    """
     if not _authorized(handler, deps):
         return
     session = manager.get_session(session_id)
     if session is None:
         deps.json_response(handler, 404, {"error": "unknown session"})
         return
-    events = [event for event in _transcript_events_for_unread(session) if _event_id(event)]
-    store = getattr(manager, "_unread_store", None)
-    watermark = store.watermark(session_id) if store is not None else None
-    ids = [_event_id(event) for event in events]
-    if watermark is None:
-        if ids and store is not None:
-            store.mark_read(session_id, ids[-1])
-        deps.json_response(handler, 200, {"count": 0, "first_unread_event_id": None, "last_unread_event_id": None})
-        return
-    try:
-        start = ids.index(watermark) + 1
-    except ValueError:
-        start = 0
-    unread_ids = ids[start:]
-    deps.json_response(handler, 200, {
-        "count": len(unread_ids),
-        "first_unread_event_id": unread_ids[0] if unread_ids else None,
-        "last_unread_event_id": unread_ids[-1] if unread_ids else None,
-    })
+    deps.json_response(handler, 200, {"count": max(0, int(getattr(session, "unread_count", 0) or 0))})
 
 
 def _handle_read_post(handler: Any, *, session_id: str, manager: Any, deps: SessionRouteDeps) -> None:
+    """Acknowledge the rendered horizon named by the caller's live cursor.
+
+    The cursor is the transcript's own signed ``live_cursor``: it names this
+    transcript and a byte position, so an acknowledgement can never be applied
+    to a replacement transcript (Pi ``/new``, resume of another file). The
+    position is clamped to the last complete record at or before it, then folded
+    into a monotone per-transcript horizon.
+    """
     if not _authorized(handler, deps):
         return
     session = manager.get_session(session_id)
@@ -152,19 +142,33 @@ def _handle_read_post(handler: Any, *, session_id: str, manager: Any, deps: Sess
         deps.json_response(handler, 404, {"error": "unknown session"})
         return
     obj = deps.read_json_body(handler)
-    event_id = str(obj.get("event_id") or "").strip()
-    events = [event for event in _transcript_events_for_unread(session) if _event_id(event)]
-    ids = [_event_id(event) for event in events]
-    if not event_id:
-        event_id = ids[-1] if ids else ""
-    if event_id and event_id not in ids:
-        deps.json_response(handler, 400, {"error": "unknown event_id"})
+    raw = obj.get("live_cursor")
+    token = raw.strip() if isinstance(raw, str) else ""
+    if not token:
+        # A missing token must never mean "read the latest": the reader has to
+        # name the horizon it actually rendered, or newer server-only output
+        # would be marked read by a race.
+        deps.json_response(handler, 400, {"error": "live_cursor required"})
         return
-    if event_id:
-        store = getattr(manager, "_unread_store", None)
-        if store is not None:
-            store.mark_read(session_id, event_id)
-    deps.json_response(handler, 200, {"ok": True, "event_id": event_id})
+    # Both decode and apply must use the same binding even if the mutable
+    # session is rebound by another request in the meantime.
+    transcript = SimpleNamespace(thread_id=session.thread_id, log_path=session.log_path)
+    try:
+        pos = deps.decode_live_cursor(token, transcript)
+    except (ValueError, FileNotFoundError):
+        deps.json_response(handler, 409, {"error": "cursor_invalid"})
+        return
+    registry = getattr(manager, "_unread_index", None)
+    applied = False
+    if registry is not None:
+        applied = registry.acknowledge(
+            agent_backend=session.agent_backend,
+            thread_id=transcript.thread_id,
+            log_path=transcript.log_path,
+            pos=pos,
+            session_id=session_id,
+        )
+    deps.json_response(handler, 200, {"ok": True, "applied": bool(applied)})
 
 
 def _authorized(handler: Any, deps: SessionRouteDeps) -> bool:

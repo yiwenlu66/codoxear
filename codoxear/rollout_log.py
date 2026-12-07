@@ -28,6 +28,7 @@ from .pi_log import pi_message_role
 from .pi_log import pi_user_text
 from .voice_push_state import ClassifiedAssistantMessage
 from .rollout_jsonl import JsonlRecord
+from .rollout_jsonl import _committed_jsonl_boundary
 from .rollout_jsonl import _iter_jsonl_objects_reverse
 from .rollout_jsonl import _iter_jsonl_records_reverse
 from .rollout_jsonl import _parse_jsonl_line
@@ -127,13 +128,13 @@ def _read_chat_page_reverse(
     skip_events: int = 0,
 ) -> tuple[list[dict[str, Any]], int, bool, int, list[JsonlRecord]]:
     size = int(log_path.stat().st_size)
-    end = size if before_byte is None else max(0, min(int(before_byte), size))
+    end = _committed_jsonl_boundary(log_path, size) if before_byte is None else max(0, min(int(before_byte), size))
     page_limit = max(0, int(limit))
     skip = max(0, int(skip_events))
     scan_limit = _TAIL_PAGE_MAX_SCAN_BYTES if before_byte is None else None
     lower_bound = max(0, end - scan_limit) if scan_limit is not None else 0
     if page_limit <= 0 or end <= 0:
-        return [], 0, False, size, []
+        return [], 0, False, end, []
 
     newest_first_records: list[JsonlRecord] = []
     skipped = 0
@@ -180,7 +181,7 @@ def _read_chat_page_reverse(
     next_before = records[0].start if records else (lower_bound if scan_limit is not None else 0)
     if events:
         next_before = min(next_before, events[0].get("_before_byte", next_before))
-    return events, next_before, has_older, size, records
+    return events, next_before, has_older, end, records
 
 
 def _read_chat_tail_page(log_path: Path, *, limit: int) -> tuple[list[dict[str, Any]], int, int, bool]:

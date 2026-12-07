@@ -30,6 +30,11 @@ class Session:
     last_turn_id: str | None = None
     last_chat_ts: float | None = None
     last_chat_history_scanned: bool = False
+    # Completed-reply unread count. Its one writer is the manager's
+    # ``UnreadRegistry`` (``_advance_unread_indexes``), which publishes from the
+    # per-transcript log index on every listing pass; it is copied into the
+    # public row, never recomputed from the count.
+    unread_count: int = 0
     # Identity of the log last replayed for model/provider/effort settings.
     # Session-list polling replays run settings only after the file changes.
     run_settings_log_revision: tuple[int, int, int, int] | None = None

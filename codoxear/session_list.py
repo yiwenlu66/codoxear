@@ -43,11 +43,16 @@ class SessionListCoordinator:
     unattended_default_max_injections: int
     priority_half_life_seconds: float
     priority_bucket_seconds: float
+    # Publishes each bound session's completed-reply unread count from the
+    # per-transcript log index. Runs after the meta scan and before rows are
+    # built, so one listing pass reports the count it just committed.
+    advance_unread: Callable[[], None] = lambda: None
 
     def list_sessions(self) -> list[dict[str, Any]]:
         self.discover_existing_if_stale()
         self.prune_dead_sessions()
         self.update_meta_counters()
+        self.advance_unread()
 
         files_dirty = False
         sidebar_dirty = False

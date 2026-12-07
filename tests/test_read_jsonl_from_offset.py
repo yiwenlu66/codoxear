@@ -95,21 +95,20 @@ def test_read_jsonl_from_offset_recovers_when_skip_lands_inside_utf8(tmp_path):
     assert off2 == len(fragment) + 1 + len(next_line)
 
 
-def test_rollout_record_reader_skips_oversized_unterminated_fragment(tmp_path):
-    fragment = b'{"partial":"' + (b"x" * 70000)
-    next_line = json.dumps({"type": "event", "payload": {"after": 1}}).encode("utf-8") + b"\n"
+def test_rollout_record_reader_waits_for_an_oversized_record_to_complete(tmp_path):
+    prefix = b'{"reply":"' + (b"x" * 70000)
     p = tmp_path / "rollout.jsonl"
-    p.write_bytes(fragment)
+    p.write_bytes(prefix)
 
     records, off = _read_jsonl_records_from_offset(p, 0, max_bytes=1024)
-
     assert records == []
-    assert off == 1024 + 64 * 1024
+    assert off == 0
 
-    p.write_bytes(fragment + b"\n" + next_line)
-    records2, off2 = _read_jsonl_records_from_offset(p, off, max_bytes=4096)
-    assert [record.obj for record in records2] == [{"type": "event", "payload": {"after": 1}}]
-    assert off2 == len(fragment) + 1 + len(next_line)
+    with p.open("ab") as out:
+        out.write(b'"}\n')
+    records, off = _read_jsonl_records_from_offset(p, off, max_bytes=1024)
+    assert [record.obj for record in records] == [{"reply": "x" * 70000}]
+    assert off == p.stat().st_size
 
 
 def test_read_jsonl_from_offset_advances_over_oversized_record(tmp_path):

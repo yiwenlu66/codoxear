@@ -94,6 +94,32 @@ def test_external_bridge_lifecycle_control_and_registry(external_bridge, tmp_pat
     assert not marker.exists() and not socket.exists()
 
 
+def test_external_listing_and_broker_share_transcript_read_horizon(external_bridge, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from codoxear import external_sessions
+    from codoxear.unread_index import UnreadRegistry
+    from codoxear.unread_store import UnreadStore
+
+    monkeypatch.setattr(external_sessions, "external_dir", lambda: tmp_path)
+    shared = UnreadRegistry(UnreadStore(tmp_path / "reads.json"))
+    manager = SimpleNamespace(_unread_index=shared)
+    registry = external_sessions.registry_for_manager(manager)
+    row, = registry.rows()
+    assert row["unread_count"] == 0
+    path = Path(row["log_path"])
+    assistant = {"type": "message", "timestamp": time.time(), "message": {
+        "role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "external answer"}],
+    }}
+    with path.open("a") as out:
+        out.write(json.dumps(assistant) + "\n")
+    registry.scan(force=True)
+    assert registry.rows()[0]["unread_count"] == 1
+    assert shared.acknowledge(agent_backend="pi", thread_id=row["thread_id"], log_path=path, pos=path.stat().st_size)
+    registry.scan(force=True)
+    assert registry.rows()[0]["unread_count"] == 0
+
+
 def test_external_commands_are_offered_only_when_pi_can_dispatch_them(external_bridge, tmp_path):
     _, socket, _ = external_bridge
     registry = ExternalSessionRegistry(tmp_path)

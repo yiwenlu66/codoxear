@@ -58,39 +58,48 @@ def _read_jsonl_tail(path: Path, max_bytes: int) -> list[dict[str, Any]]:
     return out
 
 
-def _read_jsonl_records_from_offset(path: Path, offset: int, *, max_bytes: int) -> tuple[list[JsonlRecord], int]:
+def _committed_jsonl_boundary(path: Path, pos: int) -> int:
+    """Last newline end at or before a snapshot position, or 0."""
+    with path.open("rb") as f:
+        end = min(max(0, pos), os.fstat(f.fileno()).st_size)
+        while end:
+            start = max(0, end - 64 * 1024)
+            f.seek(start)
+            newline = f.read(end - start).rfind(b"\n")
+            if newline >= 0:
+                return start + newline + 1
+            end = start
+    return 0
+
+
+def _read_jsonl_records_from_offset(
+    path: Path, offset: int, *, max_bytes: int, before: int | None = None,
+) -> tuple[list[JsonlRecord], int]:
     with path.open("rb") as f:
         f.seek(0, os.SEEK_END)
         size = f.tell()
-        start = max(0, min(int(offset), size))
+        end = size if before is None else min(size, max(0, int(before)))
+        start = max(0, min(int(offset), end))
         f.seek(start)
-        target = max(1, int(max_bytes))
-        chunk_size = max(64 * 1024, min(target, 1024 * 1024))
-        data = f.read(target)
-        if b"\n" not in data:
-            # Bound overflow work for live, unterminated JSONL records while
-            # still allowing complete oversized records with a nearby newline.
-            # Fragments with no newline in this bounded window are skipped.
-            data += f.read(chunk_size)
-
-    if not data:
-        return [], start
-
-    last_nl = data.rfind(b"\n")
+        data = f.read(min(max(1, int(max_bytes)), end - start))
+        last_nl = data.rfind(b"\n")
+        if last_nl < 0 and f.tell() < end:
+            # The byte budget bounds a batch, not an individual record. Never
+            # advance a cursor across part of a large or in-flight JSONL row.
+            rest = f.readline(end - f.tell())
+            if rest.endswith(b"\n"):
+                data += rest
+                last_nl = len(data) - 1
     if last_nl < 0:
-        read_cap = max(1, int(max_bytes)) + max(64 * 1024, min(max(1, int(max_bytes)), 1024 * 1024))
-        if len(data) >= read_cap:
-            return [], start + len(data)
         return [], start
     data = data[: last_nl + 1]
     new_off = start + last_nl + 1
 
     out: list[JsonlRecord] = []
     pos = start
-    for raw_line in data.splitlines(keepends=True):
-        end = pos + len(raw_line)
-        line = raw_line.rstrip(b"\r\n")
-        obj = _parse_jsonl_line(line)
+    for raw_line in data[:-1].split(b"\n"):
+        end = pos + len(raw_line) + 1
+        obj = _parse_jsonl_line(raw_line)
         if obj is not None:
             out.append(JsonlRecord(start=pos, end=end, obj=obj))
         pos = end

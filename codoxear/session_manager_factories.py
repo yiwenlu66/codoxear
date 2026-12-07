@@ -48,6 +48,27 @@ def _registry_sessions(manager: Any) -> dict[str, Any]:
     return session_registry_for_manager(manager).sessions
 
 
+def _advance_unread_for_manager(manager: Any) -> None:
+    """Publish unread counts for every bound broker session.
+
+    Runs from the listing pass: the unread index owns its own incremental
+    cursor and read horizon, so this reads only bytes appended since the last
+    pass and never re-derives the count from transcript content.
+    """
+    registry = getattr(manager, "_unread_index", None)
+    if registry is None:
+        return
+    with _registry_lock(manager):
+        sessions = list(_registry_sessions(manager).values())
+    registry.advance_all(sessions)
+
+
+def _forget_unread_for_manager(manager: Any, session_id: str) -> None:
+    registry = getattr(manager, "_unread_index", None)
+    if registry is not None:
+        registry.forget_session(session_id)
+
+
 def _registry_input_locks(manager: Any) -> dict[str, Any]:
     return session_registry_for_manager(manager).input_locks
 
@@ -629,6 +650,7 @@ def list_coordinator_for_manager(manager: Any, deps: ListFactoryDeps) -> Any:
         discover_existing_if_stale=manager._discover_existing_if_stale,
         prune_dead_sessions=manager._prune_dead_sessions,
         update_meta_counters=manager._update_meta_counters,
+        advance_unread=lambda: _advance_unread_for_manager(manager),
         save_files=manager._save_files,
         save_sidebar_meta=manager._save_sidebar_meta,
         save_recent_cwds=manager._save_recent_cwds,
@@ -871,7 +893,7 @@ def cleanup_coordinator_for_manager(manager: Any, deps: CleanupFactoryDeps) -> A
         save_queues=manager._save_queues,
         save_drafts=manager._save_drafts,
         save_review_comments=manager._save_review_comments,
-        clear_unread=lambda session_id: getattr(manager, "_unread_store", None).clear(session_id) if getattr(manager, "_unread_store", None) is not None else None,
+        clear_unread=lambda session_id: _forget_unread_for_manager(manager, session_id),
         remove_send_journal=remove_send_journal,
     )
 

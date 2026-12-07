@@ -223,6 +223,7 @@ class ServerRouteDepsFactory:
             parse_new_session_launch_request=server._parse_new_session_launch_request,
             launch_request_validation_error=server.LaunchRequestValidationError,
             session_launch_error=server.SessionLaunchError,
+            decode_live_cursor=server._decode_live_cursor,
         )
 
     def snapshot_route_deps(self) -> SnapshotRouteDeps:

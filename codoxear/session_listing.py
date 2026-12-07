@@ -104,6 +104,8 @@ class ActiveSessionRowFacts:
     subagents_running: int = 0
     subagent_details: list[dict[str, Any]] = field(default_factory=list)
     attachments_revision: int = 0
+    # Completed-reply unread count published by the manager's unread registry.
+    unread_count: int = 0
     run_settings_log_revision: tuple[int, int, int, int] | None = None
 
 
@@ -349,6 +351,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "blocked": facts.blocked,
         "snoozed": facts.snoozed,
         "lost": bool(facts.lost),
+        "unread_count": max(0, int(facts.unread_count)),
         "subagents_running": max(0, int(facts.subagents_running)),
         "subagent_details": _public_subagent_details(facts.subagent_details),
     }
@@ -547,6 +550,7 @@ def build_active_session_rows_snapshot(
                     session_name_control=bool(s.session_name_control),
                     backend_session_name=s.backend_session_name,
                     slash_commands=list(s.slash_commands),
+                    unread_count=max(0, int(s.unread_count)),
                     subagents_running=len(matching_subagents),
                     subagent_details=[dict(run) for run in matching_subagents if isinstance(run, Mapping)],
                     run_settings_log_revision=log_revision,

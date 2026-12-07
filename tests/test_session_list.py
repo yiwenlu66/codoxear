@@ -208,3 +208,62 @@ def test_session_list_coordinator_adds_launch_and_orphan_recovery_rows(tmp_path:
     assert by_id["direct-orphan"]["commit_unknown_send"] is True
     assert by_id["queue-orphan"]["orphan_recovery"] is True
     assert by_id["queue-orphan"]["queue_len"] == 1
+
+
+def test_listing_publishes_the_completed_reply_unread_count_before_rows(tmp_path: Path) -> None:
+    """The listing row is the unread count authority.
+
+    The unread index publishes into the session registry, and that publication
+    has to happen after the log scan and before the row snapshot, otherwise one
+    listing pass reports the previous pass's count.
+    """
+    lock = threading.Lock()
+    sessions = {"s1": _session(tmp_path)}
+    store = _store(tmp_path)
+    order: list[str] = []
+    seen: list[bool] = []
+
+    def _advance() -> None:
+        order.append("unread")
+        if not seen:
+            sessions["s1"].unread_count = 2
+            seen.append(True)
+
+    coordinator = SessionListCoordinator(
+        lock=lock,
+        sessions=lambda: sessions,
+        queues=lambda: {},
+        unattended=lambda: {},
+        aliases=lambda: {},
+        hidden_sessions=lambda: set(),
+        commit_unknown_sends=lambda: {},
+        store=store,
+        discover_existing_if_stale=lambda: order.append("discover"),
+        prune_dead_sessions=lambda: order.append("prune"),
+        update_meta_counters=lambda: order.append("meta"),
+        advance_unread=_advance,
+        save_files=lambda: None,
+        save_sidebar_meta=lambda: None,
+        save_recent_cwds=lambda: None,
+        now=lambda: 10.0,
+        runtime_probes=_probes(),
+        include_launch_attempts=lambda: False,
+        read_launch_attempts=lambda: [],
+        launch_attempt_row=lambda record: None,
+        clean_unattended_cooldown_minutes=lambda value: int(value),
+        clean_unattended_remaining_injections=lambda value, *, allow_zero=False: int(value),
+        provider_choice_for_settings=lambda **_kwargs: "provider-choice",
+        resolve_session_cwd=lambda cwd: Path(cwd),
+        unattended_default_idle_minutes=5,
+        unattended_default_max_injections=10,
+        priority_half_life_seconds=100.0,
+        priority_bucket_seconds=10.0,
+    )
+
+    rows = coordinator.list_sessions()
+
+    assert order[:3] == ["discover", "prune", "meta"]
+    assert "unread" in order and order.index("meta") < order.index("unread")
+    assert rows[0]["unread_count"] == 2
+    sessions["s1"].unread_count = 0
+    assert coordinator.list_sessions()[0]["unread_count"] == 0, "zero is reported, not omitted"

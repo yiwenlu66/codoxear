@@ -511,6 +511,16 @@ def _encode_message_cursor(*, kind: str, session: "Session", pos: int) -> str:
     return _encode_message_cursor_impl(kind=kind, session=session, pos=pos, secret=HMAC_SECRET)
 
 
+def _decode_live_cursor(token: str, session: "Session") -> int:
+    """Resolve this transcript's own live cursor to a committed position.
+
+    Used by read acknowledgement: the cursor is signed for one transcript, so a
+    replacement transcript (Pi ``/new``) or another session's cursor cannot
+    acknowledge this one's content.
+    """
+    return _decode_message_cursor_impl(token, kind="live", session=session, secret=HMAC_SECRET)
+
+
 def _decode_message_cursor(token: str, *, kind: str, session: "Session") -> int:
     return _decode_message_cursor_impl(token, kind=kind, session=session, secret=HMAC_SECRET)
 

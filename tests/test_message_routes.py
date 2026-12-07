@@ -542,6 +542,34 @@ def test_messages_live_streams_new_events_after_valid_cursor() -> None:
     assert metrics and metrics[0][0] == "api_messages_poll_ms"
 
 
+def test_tail_cursor_leaves_partial_oversized_reply_for_live_delivery(tmp_path):
+    log_path = tmp_path / "pi.jsonl"
+    user = {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "first"}]}}
+    log_path.write_text(json.dumps(user) + "\n")
+    user_end = log_path.stat().st_size
+    text = "x" * (3 * 1024 * 1024 + 512)
+    row = {"type": "message", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": text}]}}
+    with log_path.open("a") as out:
+        out.write(json.dumps(row))  # A valid JSON object, but not committed JSONL yet.
+    session = _session(str(tmp_path), log_path)
+    session.agent_backend = "pi"
+    manager = _LiveManager(session)
+    deps, responses, _metrics = _deps()
+    handle_messages_tail(_FakeHandler(), session_id="s1", query="", manager=manager, deps=deps)
+    status, tail = responses.pop()
+    assert status == 200
+    assert [event["text"] for event in tail["events"]] == ["first"]
+    assert decode_message_cursor(tail["live_cursor"], kind="live", session=session, secret=_SECRET) == user_end
+
+    with log_path.open("a") as out:
+        out.write("\n")
+    handle_messages_live(_FakeHandler(), session_id="s1", query=f"cursor={tail['live_cursor']}", manager=manager, deps=deps)
+    status, live = responses.pop()
+    assert status == 200
+    assert [event["text"] for event in live["events"]] == [text]
+    assert decode_message_cursor(live["live_cursor"], kind="live", session=session, secret=_SECRET) == log_path.stat().st_size
+
+
 def test_messages_live_pi_preserves_ordered_boundaries_and_invocation_counts() -> None:
     with tempfile.TemporaryDirectory() as td:
         log_path = Path(td) / "pi.jsonl"
