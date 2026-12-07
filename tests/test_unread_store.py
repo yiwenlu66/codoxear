@@ -10,6 +10,7 @@ records.
 """
 
 import json
+import os
 from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -17,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from codoxear.unread_index import UnreadRegistry
 from codoxear.rollout_jsonl import _committed_jsonl_boundary as committed_record_boundary
@@ -446,6 +449,87 @@ class TestReadHorizon(unittest.TestCase):
         self.assertEqual(log.advance(), 1)
 
 
+@pytest.mark.parametrize("backend", ["pi", "codex", "cc"])
+@pytest.mark.parametrize("acknowledged_replay", [False, True])
+def test_rotation_keeps_old_unread_but_does_not_resurrect_read_replay(tmp_path, backend, acknowledged_replay):
+    # Use the real search/discovery authority: the restart has not seen the
+    # old binding, and the archived log may not yet have a stored horizon.
+    thread = "12345678-1234-1234-1234-123456789abc"
+    root = tmp_path / ("projects" if backend == "cc" else "sessions")
+    root.mkdir()
+    if backend == "codex":
+        old, current = (root / f"rollout-2026-01-0{i}T00-00-00-{thread}.jsonl" for i in (1, 2))
+    else:
+        old, current = (root / f"{name}.jsonl" for name in ("old", "current"))
+
+    def rows(turn, ts):
+        if backend == "pi":
+            return [{**_pi_user(turn), "id": turn + "-user", "timestamp": ts},
+                    {**_pi_assistant("identical answer"), "id": turn + "-assistant", "timestamp": ts + 1}]
+        if backend == "cc":
+            return [{**_cc_user(turn), "uuid": turn + "-user", "sessionId": thread, "timestamp": ts},
+                    {**_cc_assistant("identical answer"), "uuid": turn + "-assistant", "sessionId": thread, "timestamp": ts + 1}]
+        return [{"type": "event_msg", "timestamp": ts, "payload": {"type": "user_message", "message": turn}},
+                {**_codex_message("identical answer"), "timestamp": ts + 1},
+                {**_codex_message("identical answer", via="response_item"), "timestamp": ts + 2}]
+
+    def header(ts):
+        return [{"type": "session", "id": thread, "timestamp": ts}] if backend == "pi" else []
+
+    def advance(registry, path):
+        return registry.advance_session(agent_backend=backend, thread_id=thread, log_path=path)
+
+    def ack(registry, path, pos):
+        return registry.acknowledge(agent_backend=backend, thread_id=thread, log_path=path, pos=pos)
+
+    store_path = tmp_path / "read.json"
+    registry = UnreadRegistry(UnreadStore(store_path), epoch_ts=100.0)
+    history = rows("old", 150)
+    _write(header(140) + history, old)
+    os.utime(old, (175, 175))
+    if acknowledged_replay:
+        assert advance(registry, old) == 1
+        assert ack(registry, old, old.stat().st_size)
+    # Codex can replay the response_item without the event_msg copy, so use
+    # that path to exercise cross-generation aliases for one logical reply.
+    replay = ([history[0], history[-1]] if backend == "codex" else history) if acknowledged_replay else []
+    # Native IDs distinguish separate turns even if their clocks coincide.
+    new_ts = 201 if backend == "codex" else 150
+    _write(header(200) + replay + rows("new", new_ts), current)
+    os.utime(current, (205, 205))
+    expected = 1 if acknowledged_replay else 2
+    assert advance(registry, current) == expected
+    registry = UnreadRegistry(UnreadStore(store_path), epoch_ts=100.0)
+    assert advance(registry, old) == expected  # A stale broker row listed first.
+    assert advance(registry, current) == expected
+
+    cursor = current.stat().st_size
+    _write(rows("raced", 206), current)
+    # A delayed ack for the predecessor cannot change the successor; a
+    # current ack covers its earlier conversation, but never its suffix.
+    assert advance(registry, current) == expected + 1
+    assert ack(registry, old, old.stat().st_size) is not acknowledged_replay
+    assert advance(registry, current) == 2
+    assert ack(registry, current, cursor)
+    assert advance(registry, current) == 1
+    assert advance(UnreadRegistry(UnreadStore(store_path), epoch_ts=100.0), current) == 1
+
+
+def test_current_ack_through_rendered_prefix_clears_older_unread_before_indexing(tmp_path):
+    store_path = tmp_path / "read.json"
+    old, current = (tmp_path / f"{name}.jsonl" for name in ("old", "current"))
+    _write([_pi_assistant("first generation pending")], old)
+    registry = UnreadRegistry(UnreadStore(store_path), epoch_ts=100.0)
+    args = {"agent_backend": "pi", "thread_id": "one"}
+    assert registry.advance_session(**args, log_path=old) == 1
+    _write([_pi_assistant("current shown")], current)
+    cursor = current.stat().st_size
+    _write([_pi_user("new request"), _pi_assistant("unseen suffix")], current)
+    assert registry.acknowledge(**args, log_path=current, pos=cursor)
+    assert registry.advance_session(**args, log_path=current) == 1
+    assert UnreadRegistry(UnreadStore(store_path), epoch_ts=100.0).advance_session(**args, log_path=current) == 1
+
+
 class TestCommittedHorizon(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -495,11 +579,11 @@ class TestStoreShape(unittest.TestCase):
             path = Path(td) / "session_unread.json"
             path.write_text(json.dumps({"s1": "m2"}), encoding="utf-8")
             store = UnreadStore(path)
-            self.assertIsNone(store.horizon("s1"), "the dormant event-id shape carries no horizon")
+            self.assertEqual(store.horizons("s1"), (), "the dormant event-id shape carries no horizon")
 
             store.write(transcript_key("pi", "t1"), ReadHorizon(log_path="/tmp/x.jsonl", dev=1, ino=2, read_off=30))
             reloaded = UnreadStore(path)
-            self.assertEqual(reloaded.horizon("pi:t1"), ReadHorizon(log_path="/tmp/x.jsonl", dev=1, ino=2, read_off=30))
+            self.assertEqual(reloaded.horizons("pi:t1"), (ReadHorizon(log_path="/tmp/x.jsonl", dev=1, ino=2, read_off=30),))
 
     def test_unidentified_transcript_has_no_key(self):
         self.assertIsNone(transcript_key("pi", ""))
