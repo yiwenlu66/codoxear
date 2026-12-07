@@ -9,6 +9,7 @@ from .cc_log import cc_assistant_text
 from .cc_log import cc_assistant_tool_use_count
 from .cc_log import cc_message_role
 from .cc_log import cc_user_text
+from .pi_log import pi_assistant_error_text
 from .pi_log import pi_assistant_is_aborted_turn
 from .pi_log import pi_assistant_is_final_turn_end
 from .pi_log import pi_assistant_text
@@ -50,6 +51,10 @@ def _extract_delivery_messages(
                 continue
         if typ == "message":
             if pi_assistant_is_aborted_turn(obj):
+                continue
+            # A failed attempt is an error notice, not a deliverable message: Pi
+            # retries the request, so any text it streamed is superseded.
+            if pi_assistant_error_text(obj):
                 continue
             text = pi_assistant_text(obj) or ""
             if not text.strip():

@@ -70,7 +70,7 @@ class TestPiMessageSource(unittest.TestCase):
         )
         self.assertFalse(pi_message.pi_assistant_is_terminal_no_visible_response(row("stop", role="toolResult")))
 
-    def test_pi_length_visible_text_is_not_final_turn_end(self) -> None:
+    def test_pi_truncated_visible_text_is_not_the_turn_answer(self) -> None:
         def assistant(stop_reason: str, content: list[dict]) -> dict:
             return {
                 "type": "message",
@@ -84,6 +84,8 @@ class TestPiMessageSource(unittest.TestCase):
         visible_stop = assistant("stop", [{"type": "text", "text": "done"}])
         self.assertTrue(pi_message.pi_assistant_is_final_turn_end(visible_stop))
 
+        # Pi answers a truncation with one bounded compact-and-retry in the same
+        # turn, so the truncated text is mid-turn work, never the turn's answer.
         visible_length = assistant("length", [{"type": "text", "text": "partial before compaction"}])
         self.assertFalse(pi_message.pi_assistant_is_final_turn_end(visible_length))
 
@@ -92,6 +94,14 @@ class TestPiMessageSource(unittest.TestCase):
             [{"type": "text", "text": "signed partial", "textSignature": '{"phase":"final_answer"}'}],
         )
         self.assertFalse(pi_message.pi_assistant_is_final_turn_end(signed_length))
+
+        # A commentary-phased message that does end the loop still ends the turn:
+        # the phase says what the provider meant, not whether the turn closed.
+        commentary_phased_stop = assistant(
+            "stop",
+            [{"type": "text", "text": "note, then the wake closed the turn", "textSignature": '{"phase":"commentary"}'}],
+        )
+        self.assertTrue(pi_message.pi_assistant_is_final_turn_end(commentary_phased_stop))
 
         signed_tool_use_final = assistant(
             "toolUse",

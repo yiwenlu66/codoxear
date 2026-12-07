@@ -247,6 +247,62 @@ class TestServerChatFlags(unittest.TestCase):
         self.assertEqual(meta["tool"], 1)
         self.assertEqual(diag["last_tool"], "pi_tool")
 
+    def test_pi_errored_partial_text_is_an_error_not_a_final_answer(self) -> None:
+        # Pi ends the turn on a failed response and retries the request.  Any text
+        # the failed attempt streamed is a partial the retry supersedes, so the
+        # row is an error notice: the unread index and voice delivery already
+        # refuse it as a reply, and the transcript must not present it as the
+        # turn's answer (or hide it as mid-turn commentary).
+        events, _meta, flags, _diag = _extract_chat_events(
+            [
+                {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "explain"}]}},
+                {
+                    "type": "message",
+                    "timestamp": "2026-04-26T01:02:03.000Z",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Your basic understanding holds: capital windows"}],
+                        "stopReason": "error",
+                        "errorMessage": "503 overloaded",
+                    },
+                },
+                {
+                    "type": "message",
+                    "timestamp": "2026-04-26T01:02:09.000Z",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Your basic understanding holds: capital windows are scarce."}],
+                        "stopReason": "stop",
+                    },
+                },
+            ]
+        )
+        self.assertEqual([event["role"] for event in events], ["user", "assistant", "assistant"])
+        self.assertEqual(events[1]["message_class"], "error")
+        self.assertEqual(events[1]["text"], "503 overloaded")
+        self.assertEqual(events[2]["message_class"], "final_response")
+        self.assertTrue(flags["turn_end"])
+
+    def test_pi_truncated_response_is_not_the_turn_final_answer(self) -> None:
+        # Pi answers a truncation with one bounded compact-and-retry in the same
+        # turn, so the truncated text is mid-turn work: it must not close the turn
+        # (a false turn_end would flip the broker idle state mid-turn).
+        events, _meta, flags, _diag = _extract_chat_events(
+            [
+                {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "explain"}]}},
+                {
+                    "type": "message",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "Step one is complete and step two begins"}],
+                        "stopReason": "length",
+                    },
+                },
+            ]
+        )
+        self.assertEqual(events[-1]["message_class"], "commentary")
+        self.assertFalse(flags["turn_end"])
+
     def test_pi_aborted_message_sets_turn_aborted(self) -> None:
         events, _meta, flags, _diag = _extract_chat_events(
             [

@@ -179,6 +179,22 @@ def pi_assistant_is_terminal_no_visible_response(obj: dict[str, Any]) -> bool:
 
 
 def pi_assistant_is_final_turn_end(obj: dict[str, Any]) -> bool:
+    """True when this assistant message is the turn's answer, not mid-turn work.
+
+    The boundary is Pi's own loop boundary, not the provider's per-message role:
+    every stop reason except ``toolUse`` ends the agent loop, while a tool call
+    continues it. ``phase`` is therefore only consulted when ``stopReason`` is
+    absent — it says what the provider meant the message to be (a commentary
+    note vs the answer), and a commentary-phased message that ends the loop still
+    ends the turn.
+
+    ``length`` is the one stop reason that does not end the turn: Pi treats a
+    truncation below the model's output cap as recoverable and answers it with one
+    bounded compact-and-retry in the same turn (``isRecoverableLength`` →
+    ``_runAutoCompaction("overflow", willRetry=True)`` in agent-session), so the
+    truncated text is mid-turn work and the session must stay busy through the
+    retry.
+    """
     if obj.get("type") != "message":
         return False
     message = obj.get("message")

@@ -237,3 +237,39 @@ def test_notification_feed_and_read_state_cover_pi_codex_and_claude_code(tmp_pat
     assert delivery["replayDelivered"] == []
     assert delivery["bellActive"] is True
     assert delivery["bellTitle"] == "Notifications on"
+
+
+def test_errored_pi_partial_is_never_delivered_as_a_reply() -> None:
+    # Pi ends the turn on a failed response and retries the request, so the text a
+    # failed attempt streamed is superseded.  Delivery (voice push, notification
+    # feed) must speak only the retry's completion, never the fragment.
+    records = [
+        {
+            "type": "message",
+            "message": {"role": "user", "content": [{"type": "text", "text": "explain"}]},
+        },
+        {
+            "type": "message",
+            "timestamp": "2026-08-04T12:00:00.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Your basic understanding holds: capital"}],
+                "stopReason": "error",
+                "errorMessage": "503 overloaded",
+            },
+        },
+        {
+            "type": "message",
+            "timestamp": "2026-08-04T12:00:09.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Your basic understanding holds: capital windows are scarce."}],
+                "stopReason": "stop",
+            },
+        },
+    ]
+
+    messages = _extract_delivery_messages(records)
+
+    assert [message.message_class for message in messages] == ["final_response"]
+    assert messages[0].text == "Your basic understanding holds: capital windows are scarce."

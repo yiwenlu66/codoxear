@@ -233,6 +233,21 @@ class PiBackend(AgentBackend):
             from ..rollout_events import _build_interrupted_event
 
             return _build_interrupted_event(row, partial_text=pi_assistant_text(row))
+        # A failed response is an error notice, never an answer and never commentary:
+        # Pi ends the turn on ``stopReason == "error"`` (agent-loop turn_end) and the
+        # retry supersedes whatever text the failed attempt streamed.  The unread index
+        # and voice delivery already refuse these rows as replies, so the transcript
+        # must agree instead of presenting a truncated fragment as the turn's answer.
+        error_text = pi_assistant_error_text(row)
+        if isinstance(error_text, str) and error_text:
+            ts = _event_ts(row)
+            return {
+                "role": "assistant",
+                "text": error_text,
+                "message_class": "error",
+                "message_id": _text_message_id(message_class="error", text=error_text, ts=ts),
+                **({"ts": ts} if ts is not None else {}),
+            }
         assistant_text = pi_assistant_text(row)
         if isinstance(assistant_text, str) and assistant_text:
             ts = _event_ts(row)
@@ -246,16 +261,6 @@ class PiBackend(AgentBackend):
             if ts is not None:
                 event["ts"] = ts
             return event
-        error_text = pi_assistant_error_text(row)
-        if isinstance(error_text, str) and error_text:
-            ts = _event_ts(row)
-            return {
-                "role": "assistant",
-                "text": error_text,
-                "message_class": "error",
-                "message_id": _text_message_id(message_class="error", text=error_text, ts=ts),
-                **({"ts": ts} if ts is not None else {}),
-            }
         if pi_assistant_is_terminal_no_visible_response(row):
             from ..rollout_chat_events import _build_no_response_event
 
