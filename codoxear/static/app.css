@@ -874,6 +874,14 @@
 	        color: var(--state-pending);
 	        border-color: var(--state-amber-border);
 	      }
+	      .session .badge.unread,
+	      .session.active .badge.unread {
+	        color: var(--ink);
+	        background: var(--accent-weak);
+	        border-color: var(--accent);
+	        font-variant-numeric: tabular-nums;
+	        text-align: center;
+	      }
       button.badge {
         font: inherit;
         cursor: pointer;

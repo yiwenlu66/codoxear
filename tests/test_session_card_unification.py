@@ -8,8 +8,10 @@ and metadata while retaining their intentionally distinct interaction DOM.
 import json
 import subprocess
 import textwrap
-from frontend_module_loader import module_path
 from pathlib import Path
+
+from css_tokens import APP_CSS, THEMES_DIR, custom_properties, declarations, parse_stylesheet, resolve, selector_text, top_level_rules
+from frontend_module_loader import module_path
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -86,13 +88,52 @@ HARNESS = textwrap.dedent(
       const content = byClass(card, "sessionContent");
       const title = textByClass(card, "titleText");
       const badges = byClass(card, "sessionBadges").children.map((badge) => badge.attrs.text);
+      const badgeDetails = byClass(card, "sessionBadges").children.map((badge) => ({
+        classes: classes(badge),
+        text: badge.attrs.text,
+        title: badge.attrs.title || null,
+        ariaLabel: badge.attrs["aria-label"] || null,
+      }));
       const metadata = textByClass(card, "metaText");
       card.onclick();
+
+      function unreadBadgeFor(unreadCount, busy) {
+        const w = node("div");
+        const c = ctx.window.CodoxearSessions.createSessionsController({
+          sessionState, sessionsWrap: w, sidebarEmptyHint: node("div"), el, iconSvg: (name) => `<svg>${name}</svg>`,
+          sidebarRenderSignature: () => `${swipeActions}-${unreadCount}-${busy}`, sidebarSessionEntries: (sessions) => sessions.map((session) => ({ type: "session", session })),
+          sessionDisplayName: () => "Unified card", sessionLaunchFailed: () => false, sessionLaunchPending: () => false,
+          redactedLaunchErrorText: () => "", fmtRelativeAge: () => "2m", sidebarEffortCode: () => "hi", sidebarModelText: () => "model-2026",
+          baseName: () => "codoxear", sessionIsFast: () => false, agentBackendLogoPath: () => "/pi.svg", agentBackendDisplayName: () => "Pi",
+          sessionAgentBackend: () => "pi", sessionLaunchIcon: () => "terminal", sessionLaunchLabel: () => "Terminal session",
+          confirmAction: async () => true, api: async () => ({}), clearDeletedSessionClientState: () => {}, refreshSessions: async () => {},
+          setToast: () => {}, openEditSession: () => {}, duplicateSession: async () => {}, selectSession: () => {},
+          setSidebarOpen: () => {}, now: () => 0,
+        });
+        const row = { session_id: "s2", busy, queue_len: 0, cwd: "/work/codoxear", agent_backend: "pi", owned: false };
+        if (unreadCount !== undefined) row.unread_count = unreadCount;
+        c.renderSessions([row], { selectedId: "", swipeActions });
+        const rendered = w.children[0];
+        const dot = byClass(rendered, "stateDot");
+        const unread = byClass(rendered, "unread");
+        return {
+          dotClasses: classes(dot),
+          badge: unread ? { text: unread.attrs.text, title: unread.attrs.title || null, ariaLabel: unread.attrs["aria-label"] || null } : null,
+        };
+      }
+
       return {
         cardClasses: classes(card), cardTopology: topology(card), contentTopology: topology(content),
         hasSwipeActions: Boolean(swipe), hasInlineActions: Boolean(inlineActions),
         swipeX: Object.hasOwn(content.dataset, "swipeX") ? content.dataset.swipeX : null,
-        swipeListeners: Object.keys(content.listeners).sort(), title, badges, metadata, selections, sidebarOpen,
+        swipeListeners: Object.keys(content.listeners).sort(), title, badges, badgeDetails, metadata, selections, sidebarOpen,
+        unreadStates: {
+          zero: unreadBadgeFor(0, false),
+          absent: unreadBadgeFor(undefined, true),
+          negative: unreadBadgeFor(-2, false),
+          pluralBusy: unreadBadgeFor(3, true),
+          singularIdle: unreadBadgeFor(1, false),
+        },
         touchActionLabels: swipe ? swipe.children.slice(0, 2).flatMap((actions) => actions.children.map((button) => button.attrs["aria-label"])) : [],
         desktopActionLabels: inlineActions ? inlineActions.children.map((button) => button.attrs["aria-label"]) : [],
       };
@@ -119,7 +160,37 @@ def test_session_card_content_tree_is_identical_across_reveal_branches() -> None
     desktop = result["desktop"]
 
     assert touch["title"] == desktop["title"] == "Unified card"
-    assert touch["badges"] == desktop["badges"] == ["queue 2", "unread 1"]
+    assert touch["badges"] == desktop["badges"] == ["queue 2", "1"]
+    assert touch["badgeDetails"] == desktop["badgeDetails"] == [
+        {"classes": ["badge", "queue"], "text": "queue 2", "title": None, "ariaLabel": None},
+        {
+            "classes": ["badge", "unread"],
+            "text": "1",
+            "title": "1 unread completed reply",
+            "ariaLabel": "1 unread completed reply",
+        },
+    ]
+    assert touch["unreadStates"] == desktop["unreadStates"] == {
+        "zero": {"dotClasses": ["idle", "stateDot"], "badge": None},
+        "absent": {"dotClasses": ["busy", "stateDot"], "badge": None},
+        "negative": {"dotClasses": ["idle", "stateDot"], "badge": None},
+        "pluralBusy": {
+            "dotClasses": ["busy", "stateDot"],
+            "badge": {
+                "text": "3",
+                "title": "3 unread completed replies",
+                "ariaLabel": "3 unread completed replies",
+            },
+        },
+        "singularIdle": {
+            "dotClasses": ["idle", "stateDot"],
+            "badge": {
+                "text": "1",
+                "title": "1 unread completed reply",
+                "ariaLabel": "1 unread completed reply",
+            },
+        },
+    }
     assert touch["metadata"] == desktop["metadata"] == "2m | model-2026 ·hi | codoxear | main"
 
     assert touch["hasSwipeActions"] is True
@@ -141,3 +212,37 @@ def test_session_card_content_tree_is_identical_across_reveal_branches() -> None
     assert touch["sidebarOpen"] == [False]
     assert desktop["sidebarOpen"] == []
     assert touch["selections"] == desktop["selections"] == ["s1"]
+
+
+def test_unread_badge_uses_tokens_and_survives_active_card_in_all_themes() -> None:
+    rules = top_level_rules(parse_stylesheet(APP_CSS))
+    matched: dict[str, dict[str, str]] = {}
+    for rule in rules:
+        selectors = [part.strip() for part in selector_text(rule).split(",")]
+        for target in (".session .badge.unread", ".session.active .badge.unread"):
+            if target in selectors:
+                matched.setdefault(target, {}).update(declarations(rule))
+
+    for target in (".session .badge.unread", ".session.active .badge.unread"):
+        decls = matched.get(target, {})
+        assert decls.get("color") == "var(--ink)"
+        assert decls.get("background") == "var(--accent-weak)"
+        assert decls.get("border-color") == "var(--accent)"
+
+    base = custom_properties(rules, ":root")
+    palettes = {"paper-light": base}
+    for family in ("paper", "clay", "slate"):
+        theme_rules = parse_stylesheet(THEMES_DIR / f"{family}.css")
+        light = {**base, **custom_properties(theme_rules, f':root[data-theme="{family}"]')}
+        dark = {**light, **custom_properties(theme_rules, f':root[data-theme="{family}"][data-mode="dark"]')}
+        if family != "paper":
+            palettes[f"{family}-light"] = light
+        palettes[f"{family}-dark"] = dark
+
+    for name, tokens in palettes.items():
+        fg = resolve("var(--ink)", tokens)
+        bg = resolve("var(--accent-weak)", tokens)
+        border = resolve("var(--accent)", tokens)
+        assert fg.startswith("#") and bg.startswith("#") and border.startswith("#"), name
+        assert fg != bg, f"{name} unread badge text and fill collide"
+
