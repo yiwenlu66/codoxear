@@ -710,3 +710,67 @@ def test_tmux_out_of_descriptors_without_headroom_names_the_fix() -> None:
     # A server with no headroom is never retried: nothing could change.
     assert [item["cmd"] for item in record["tmux_attempts"]] == ["new-window", "raise-nofile"]
     assert not any("--nofile=" in call[-1] for call in calls if call and call[0].endswith("prlimit"))
+
+
+def test_tmux_launch_answers_the_click_as_soon_as_the_pane_exists() -> None:
+    """The broker settle must not be part of the HTTP response.
+
+    A tmux launch used to block the whole "New session" request on the broker
+    writing its sidecar (~1.5 s). With an early window the response carries the
+    launch id, and the real outcome is recorded by the background settle.
+    """
+    import threading
+
+    records: list[dict] = []
+    request = _request(create_in_tmux=True)
+    early_calls: list[float | None] = []
+    settled = threading.Event()
+
+    def wait_meta(nonce: str, *, timeout_s: float | None = None) -> dict:
+        early_calls.append(timeout_s)
+        if timeout_s is not None:
+            raise TimeoutError(f"tmux launch did not publish broker metadata within {timeout_s:.1f}s")
+        settled.set()
+        return {"broker_pid": 5678}
+
+    result = launch_broker_process(
+        request,
+        recorder=_recorder(records),
+        deps=_deps(wait_for_spawned_broker_meta=wait_meta, early_meta_wait_s=0.35),
+    )
+
+    assert result["pending"] is True
+    assert result["launch_id"] == "launch-test"
+    assert "broker_pid" not in result
+    assert early_calls[0] == 0.35
+    assert any(record.get("stage") == "broker_metadata_pending" for record in records)
+    assert settled.wait(2.0), "the background settle never finished"
+    assert any(record["state"] == "broker_meta_bound" and record.get("broker_pid") == 5678 for record in records)
+
+
+def test_a_background_settle_that_fails_records_the_failure_for_the_provisional_row() -> None:
+    import threading
+
+    records: list[dict] = []
+    request = _request(create_in_tmux=True)
+    failed = threading.Event()
+    calls: list[float | None] = []
+
+    def wait_meta(nonce: str, *, timeout_s: float | None = None) -> dict:
+        calls.append(timeout_s)
+        if timeout_s is not None:
+            raise TimeoutError("not yet")
+        failed.set()
+        raise TimeoutError("broker never published its sidecar")
+
+    result = launch_broker_process(
+        request,
+        recorder=_recorder(records),
+        deps=_deps(wait_for_spawned_broker_meta=wait_meta, early_meta_wait_s=0.35),
+    )
+
+    assert result["pending"] is True
+    assert failed.wait(2.0), "the background settle never finished"
+    assert records[-1]["state"] == "failed"
+    assert records[-1]["stage"] == "broker_metadata"
+    assert "broker never published its sidecar" in records[-1]["error"]

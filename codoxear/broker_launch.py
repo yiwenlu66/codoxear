@@ -9,10 +9,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from codoxear.agent_backend import normalize_agent_backend
 from codoxear.util import default_app_dir as _default_app_dir
@@ -135,15 +137,92 @@ def _ensure_pi_bridge_args(*, args: list[str], marker_path: Path, agent_backend:
     return out
 
 
-@functools.lru_cache(maxsize=None)
-def _pi_supports_approve(agent_bin: str) -> bool:
-    """Whether this Pi build accepts ``--approve``.
+PI_APPROVE_CACHE_FILENAME = "pi-approve-capability.json"
 
-    Pi builds that predate project trust treat ``--approve`` as an unknown option
-    and exit(1) at startup, so the flag may only be passed to a build that lists
-    it in ``--help``. The probe runs once per process; a failed probe withholds
-    the flag (Pi then behaves as it did before) and says so on stderr.
+
+def _pi_approve_cache_dir() -> Path:
+    """Where the verdict lives. A seam so tests never write the live app dir."""
+    return _default_app_dir()
+
+
+def _pi_approve_cache_path() -> Path:
+    return _pi_approve_cache_dir() / PI_APPROVE_CACHE_FILENAME
+
+
+def _agent_bin_identity(agent_bin: str) -> dict[str, Any] | None:
+    """Identify the installed binary a verdict belongs to.
+
+    The capability is a property of the binary, not of the process, so the
+    verdict is reusable until that binary is replaced. Realpath + size +
+    mtime_ns is the identity ccache-style tooling uses for the same question; a
+    replaced binary changes at least one of them.
     """
+    raw = str(agent_bin or "").strip()
+    if not raw:
+        return None
+    try:
+        resolved = shutil.which(raw) or raw
+        target = os.path.realpath(resolved)
+        st = os.stat(target)
+    except OSError:
+        return None
+    return {"bin": target, "size": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+
+
+def _read_pi_approve_capability(identity: Mapping[str, Any]) -> bool | None:
+    try:
+        payload = json.loads(_pi_approve_cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    entry = payload.get("verdicts")
+    if not isinstance(entry, dict):
+        return None
+    record = entry.get(str(identity.get("bin")))
+    if not isinstance(record, dict):
+        return None
+    if record.get("size") != identity.get("size") or record.get("mtime_ns") != identity.get("mtime_ns"):
+        return None
+    supported = record.get("approve")
+    return supported if isinstance(supported, bool) else None
+
+
+def _write_pi_approve_capability(identity: Mapping[str, Any], supported: bool) -> None:
+    """Persist one verdict. A failed write only costs the next probe."""
+    path = _pi_approve_cache_path()
+    verdicts: dict[str, Any] = {}
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(existing, dict) and isinstance(existing.get("verdicts"), dict):
+            verdicts = dict(existing["verdicts"])
+    except (OSError, ValueError):
+        verdicts = {}
+    verdicts[str(identity.get("bin"))] = {
+        "size": identity.get("size"),
+        "mtime_ns": identity.get("mtime_ns"),
+        "approve": bool(supported),
+        "ts": datetime.now(timezone.utc).timestamp(),
+    }
+    tmp_name = ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(path.parent), delete=False) as handle:
+            tmp_name = handle.name
+            json.dump({"version": 1, "verdicts": verdicts}, handle, sort_keys=True)
+        os.replace(tmp_name, path)
+        tmp_name = ""
+    except OSError:
+        pass
+    finally:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def _probe_pi_approve(agent_bin: str) -> bool:
     try:
         result = subprocess.run([agent_bin, "--help"], capture_output=True, text=True, timeout=15, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -151,6 +230,62 @@ def _pi_supports_approve(agent_bin: str) -> bool:
         return False
     return "--approve" in (result.stdout + result.stderr)
 
+
+@functools.lru_cache(maxsize=None)
+def _approve_supported_for_identity(agent_bin: str, size: int, mtime_ns: int) -> bool:
+    identity = {"bin": agent_bin, "size": size, "mtime_ns": mtime_ns}
+    cached = _read_pi_approve_capability(identity)
+    if cached is not None:
+        return cached
+    supported = _probe_pi_approve(agent_bin)
+    _write_pi_approve_capability(identity, supported)
+    return supported
+
+
+def _pi_supports_approve(agent_bin: str) -> bool:
+    """Whether this Pi build accepts ``--approve``.
+
+    Pi builds that predate project trust treat ``--approve`` as an unknown option
+    and exit(1) at startup, so the flag may only be passed to a build that lists
+    it in ``--help``. ``pi --help`` boots the whole Pi module graph (~1 s), and
+    every launch is a fresh broker process, so the verdict is cached by binary
+    identity in the app dir instead of being re-probed per session. A failed
+    probe withholds the flag (Pi then behaves as it did before) and says so on
+    stderr and is not cached. Both caches are keyed by identity, so replacing
+    the binary invalidates the verdict in a long-lived process too.
+    """
+    identity = _agent_bin_identity(agent_bin)
+    if identity is None:
+        return _probe_pi_approve(agent_bin)
+    return _approve_supported_for_identity(
+        str(identity["bin"]),
+        int(identity["size"]),
+        int(identity["mtime_ns"]),
+    )
+
+
+def clear_pi_approve_caches(*, remove_file: bool = True) -> None:
+    """Drop both the in-process and on-disk verdicts (tests, diagnostics)."""
+    _approve_supported_for_identity.cache_clear()
+    if not remove_file:
+        return
+    try:
+        _pi_approve_cache_path().unlink()
+    except OSError:
+        pass
+
+
+def warm_pi_approve_capability(agent_bin: str | None = None) -> bool | None:
+    """Resolve the ``--approve`` verdict once, off any request path.
+
+    Called from the server bootstrap so the first web launch after an upgrade
+    does not pay the probe; returns the verdict, or ``None`` when Pi is absent.
+    """
+    raw = (agent_bin or os.environ.get("CODEX_WEB_PI_BIN") or shutil.which("pi") or "").strip()
+    identity = _agent_bin_identity(raw)
+    if identity is None:
+        return None
+    return _pi_supports_approve(str(identity["bin"]))
 
 def _ensure_pi_approve_args(*, args: list[str], agent_backend: str, agent_bin: str) -> list[str]:
     """Trust project-local Pi resources for this run, so Pi never opens its trust dialog.

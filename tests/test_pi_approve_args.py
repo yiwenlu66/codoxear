@@ -8,7 +8,7 @@ from codoxear import broker as broker_module
 from codoxear.backend_launch import build_backend_args
 from codoxear.backend_launch import build_backend_resume_args
 from codoxear.broker_launch import _ensure_pi_approve_args
-from codoxear.broker_launch import _pi_supports_approve
+from codoxear.broker_launch import clear_pi_approve_caches
 
 
 def _fake_cli(directory: Path, name: str, help_text: str, *, exit_code: int = 0) -> Path:
@@ -25,9 +25,9 @@ def _fake_cli(directory: Path, name: str, help_text: str, *, exit_code: int = 0)
 
 @pytest.fixture(autouse=True)
 def _fresh_probe_cache():
-    _pi_supports_approve.cache_clear()
+    clear_pi_approve_caches()
     yield
-    _pi_supports_approve.cache_clear()
+    clear_pi_approve_caches()
 
 
 def _pi_launch_args(*extra: str) -> list[str]:
@@ -104,3 +104,63 @@ def test_broker_wrapper_applies_to_the_broker_backend_and_binary(monkeypatch) ->
 
         monkeypatch.setattr(broker_module, "AGENT_BACKEND", "cc")
         assert broker_module._ensure_pi_approve_args(args=["--resume", "s"]) == ["--resume", "s"]
+
+
+def test_the_verdict_is_reused_across_processes(tmp_path: Path) -> None:
+    """Every launch is a fresh broker process, so the cache must cross processes.
+
+    ``pi --help`` boots Pi's whole module graph (~1 s) and is the single largest
+    term in "New session" latency; a per-process cache alone would not remove it.
+    """
+    import os
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    pi = _fake_cli(tmp_path, "pi", "--approve")
+    calls = tmp_path / "pi.calls"
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(repo_root)}
+    (tmp_path / "home").mkdir()
+    script = (
+        "from codoxear.broker_launch import _ensure_pi_approve_args;"
+        f"print(_ensure_pi_approve_args(args=[], agent_backend='pi', agent_bin={str(pi)!r}))"
+    )
+
+    first = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(repo_root))
+    second = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(repo_root))
+
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    assert first.stdout.strip() == "['--approve']"
+    assert second.stdout.strip() == "['--approve']"
+    assert calls.read_text(encoding="utf-8").splitlines() == ["--help"]
+    assert (tmp_path / "home" / ".local" / "share" / "codoxear" / "pi-approve-capability.json").exists()
+
+
+def test_a_replaced_binary_is_probed_again(tmp_path: Path) -> None:
+    """The verdict belongs to the binary: upgrading Pi must invalidate it."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    repo_root = Path(__file__).resolve().parent.parent
+    pi = _fake_cli(tmp_path, "pi", "--approve")
+    calls = tmp_path / "pi.calls"
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(repo_root)}
+    (tmp_path / "home").mkdir()
+    script = (
+        "from codoxear.broker_launch import _ensure_pi_approve_args;"
+        f"print(_ensure_pi_approve_args(args=[], agent_backend='pi', agent_bin={str(pi)!r}))"
+    )
+    first = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(repo_root))
+    assert first.stdout.strip() == "['--approve']"
+
+    # A different build, same path: no --approve in its help.
+    pi.write_text(f"#!/bin/sh\necho \"$@\" >> '{calls}'\ncat <<'EOF'\nOptions:\n  --no-session\nEOF\n", encoding="utf-8")
+    pi.chmod(0o755)
+    os.utime(pi, (time.time() + 5, time.time() + 5))
+
+    second = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(repo_root))
+    assert second.stdout.strip() == "[]"
+    assert calls.read_text(encoding="utf-8").splitlines() == ["--help", "--help"]

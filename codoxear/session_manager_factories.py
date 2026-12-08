@@ -293,6 +293,7 @@ class WebLaunchFactoryDeps:
     create_git_worktree: Any
     dotenv_path: Any
     drain_stream: Any
+    early_meta_wait_s: float | None
     environ: Any
     homes: dict[str, Any]
     launch_error: Any
@@ -530,6 +531,7 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
             create_git_worktree=server._create_git_worktree,
             dotenv_path=server._DOTENV,
             drain_stream=server._drain_stream,
+            early_meta_wait_s=server.TMUX_EARLY_META_WAIT_SECONDS,
             environ=server.os.environ,
             homes={'codex': server.CODEX_HOME, 'pi': server.PI_HOME, 'cc': server.CC_HOME},
             launch_error=server.SessionLaunchError,
@@ -1066,6 +1068,7 @@ def web_launch_coordinator_for_manager(manager: Any, deps: WebLaunchFactoryDeps)
         wait_for_spawned_broker_meta=deps.wait_for_spawned_broker_meta,
         tmux_pane_snapshot=deps.tmux_pane_snapshot,
         drain_stream=deps.drain_stream,
+        early_meta_wait_s=deps.early_meta_wait_s,
         launch_error=deps.launch_error,
     )
 

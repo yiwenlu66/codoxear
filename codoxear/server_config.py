@@ -53,6 +53,7 @@ SERVER_CONFIG_EXPORT_NAMES = (
     "COOKIE_PATH",
     "TMUX_SESSION_NAME",
     "TMUX_META_WAIT_SECONDS",
+    "TMUX_EARLY_META_WAIT_SECONDS",
     "TMUX_AVAILABLE_TTL_SECONDS",
     "CODEX_HOME",
     "CODEX_SESSIONS_DIR",
@@ -141,6 +142,7 @@ class ServerConfig:
     COOKIE_PATH: str
     TMUX_SESSION_NAME: str
     TMUX_META_WAIT_SECONDS: float
+    TMUX_EARLY_META_WAIT_SECONDS: float
     TMUX_AVAILABLE_TTL_SECONDS: float
     CODEX_HOME: Path
     CODEX_SESSIONS_DIR: Path
@@ -309,6 +311,7 @@ def build_server_config(
         COOKIE_PATH=cookie_path,
         TMUX_SESSION_NAME=tmux_session_name,
         TMUX_META_WAIT_SECONDS=3.0,
+        TMUX_EARLY_META_WAIT_SECONDS=_env_float(env, "CODEX_WEB_TMUX_EARLY_META_WAIT_SECONDS", "0.35"),
         TMUX_AVAILABLE_TTL_SECONDS=_env_float(env, "CODEX_WEB_TMUX_AVAILABLE_TTL_SECONDS", "30.0"),
         CODEX_HOME=codex_home,
         CODEX_SESSIONS_DIR=codex_home / "sessions",

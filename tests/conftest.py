@@ -52,6 +52,22 @@ _ISOLATED_PATH_SUFFIXES = {
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _isolate_pi_approve_cache():
+    """Keep the Pi ``--approve`` verdict cache out of the live app dir.
+
+    The broker resolves it from ``Path.home()``, and every test that launches a
+    fake Pi would otherwise write the developer's real
+    ``pi-approve-capability.json`` (and could read a verdict cached there).
+    """
+    from codoxear import broker_launch
+
+    broker_launch._pi_approve_cache_dir = lambda: _ISOLATED_DATA_DIR
+    broker_launch.clear_pi_approve_caches()
+    yield
+    broker_launch.clear_pi_approve_caches()
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _init_server_runtime():
     """Initialize server runtime state once for the test session.
 

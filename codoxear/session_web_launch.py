@@ -41,6 +41,9 @@ class SessionWebLaunchCoordinator:
     tmux_pane_snapshot: Callable[..., dict[str, Any]]
     drain_stream: Callable[..., str]
     launch_error: Callable[[dict[str, Any]], BaseException]
+    # How long the HTTP response waits for a tmux broker's sidecar before the
+    # rest of the settle moves to a background thread (``None`` = block).
+    early_meta_wait_s: float | None = None
 
     def spawn_web_session(
         self,
@@ -119,6 +122,7 @@ class SessionWebLaunchCoordinator:
             wait_for_spawned_broker_meta=self.wait_for_spawned_broker_meta,
             tmux_pane_snapshot=self.tmux_pane_snapshot,
             drain_stream=self.drain_stream,
+            early_meta_wait_s=self.early_meta_wait_s,
         )
         try:
             return launch_broker_process(launch_context.request, recorder=launch_context.recorder, deps=process_deps)

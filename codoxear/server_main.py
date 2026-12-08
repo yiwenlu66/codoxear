@@ -47,4 +47,14 @@ def run_main(server: Any) -> None:
     signal.signal(signal.SIGTERM, _sigterm)
     signal.signal(signal.SIGINT, _sigterm)
 
+    # Resolve the Pi ``--approve`` capability off the request path: the probe
+    # boots Pi's whole module graph (~1 s) and every broker process would
+    # otherwise pay it inside the first "New session" of a cold server.
+    try:
+        from .broker_launch import warm_pi_approve_capability
+
+        threading.Thread(target=warm_pi_approve_capability, name="pi-approve-warm", daemon=True).start()
+    except Exception:
+        pass
+
     httpd.serve_forever()

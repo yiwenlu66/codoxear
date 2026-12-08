@@ -49,6 +49,10 @@ class LaunchProcessDeps:
     wait_for_spawned_broker_meta: Callable[..., dict[str, Any]]
     tmux_pane_snapshot: Callable[..., dict[str, Any]]
     drain_stream: Callable[[Any], None]
+    # How long the HTTP response waits for the broker's sidecar before handing
+    # the rest of the settle to a background thread. ``None`` keeps the
+    # historical blocking behavior (the default for direct launches and tests).
+    early_meta_wait_s: float | None = None
     # The descriptor remedy shells out to `prlimit`; resolving it through the
     # same injected surface keeps every subprocess in tests on one seam.
     which: Callable[[str], str | None] = shutil.which
@@ -493,10 +497,78 @@ def _launch_tmux_broker(
             tmux_attempts=attempts,
         ),
     )
+    def pane_holds_a_live_broker_host() -> bool:
+        return tmux_pane_id is not None and not snapshot.get("tmux_inspect_error") and str(snapshot.get("tmux_pane_dead") or "0") != "1"
+
+    def record_meta_bound(meta: dict[str, Any]) -> int | None:
+        broker_pid = meta.get("broker_pid")
+        if not isinstance(broker_pid, int):
+            return None
+        recorder.record(
+            "broker_meta_bound",
+            transport="tmux",
+            tmux_session=request.tmux_session_name,
+            tmux_window=tmux_window,
+            tmux_pane_id=tmux_pane_id,
+            broker_pid=int(broker_pid),
+        )
+        return int(broker_pid)
+
+    def complete_launch_in_background() -> None:
+        """Settle the launch after the response has already gone out.
+
+        The launch record then carries the real outcome (a failure row the
+        user can see, or ``broker_meta_bound`` so a later restart does not
+        resurrect the provisional row), and the client's own poll finds the
+        live session. Nothing here may raise into the server's threads.
+        """
+        try:
+            meta = deps.wait_for_spawned_broker_meta(request.spawn_nonce)
+        except Exception as e:  # noqa: BLE001 - a background settle never propagates
+            try:
+                recorder.failure_record(
+                    "broker_metadata",
+                    e,
+                    **_tmux_launch_fields(
+                        deps.tmux_pane_snapshot(tmux_bin, pane_id=tmux_pane_id, window=tmux_window),
+                        transport="tmux",
+                        tmux_session=request.tmux_session_name,
+                        tmux_window=tmux_window,
+                        tmux_pane_id=tmux_pane_id,
+                        spawn_nonce=request.spawn_nonce,
+                    ),
+                )
+            except Exception:
+                pass
+            return
+        try:
+            if record_meta_bound(meta) is None:
+                recorder.failure_record(
+                    "broker_metadata",
+                    "tmux launch metadata is missing broker_pid",
+                    transport="tmux",
+                    tmux_session=request.tmux_session_name,
+                    tmux_window=tmux_window,
+                    tmux_pane_id=tmux_pane_id,
+                    spawn_nonce=request.spawn_nonce,
+                    metadata=meta,
+                )
+        except Exception:
+            pass
+
     try:
-        meta = deps.wait_for_spawned_broker_meta(request.spawn_nonce)
+        # A tmux launch answers the click as soon as the pane exists: the
+        # broker still has to boot and write its sidecar, and making the HTTP
+        # response wait for that put ~1.5 s of dead time in front of every
+        # "New session". A pane that has not produced its sidecar yet is not a
+        # failure, so the provisional launch row stands and the wait finishes
+        # off the request path.
+        if deps.early_meta_wait_s is None:
+            meta = deps.wait_for_spawned_broker_meta(request.spawn_nonce)
+        else:
+            meta = deps.wait_for_spawned_broker_meta(request.spawn_nonce, timeout_s=deps.early_meta_wait_s)
     except Exception as e:
-        if tmux_pane_id is not None and not snapshot.get("tmux_inspect_error") and str(snapshot.get("tmux_pane_dead") or "0") != "1":
+        if pane_holds_a_live_broker_host():
             recorder.record(
                 "tmux_pane_created",
                 **_tmux_launch_fields(
@@ -508,6 +580,9 @@ def _launch_tmux_broker(
                     tmux_window=tmux_window,
                 ),
             )
+            if deps.early_meta_wait_s is not None:
+                threading.Thread(target=complete_launch_in_background, name="launch-settle", daemon=True).start()
+                return {"launch_id": request.launch_id, "pending": True, "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
             return {"launch_id": request.launch_id, "pending": True, "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
         fail_launch(
             "broker_metadata",
@@ -522,8 +597,8 @@ def _launch_tmux_broker(
             ),
         )
 
-    broker_pid = meta.get("broker_pid")
-    if not isinstance(broker_pid, int):
+    broker_pid = record_meta_bound(meta)
+    if broker_pid is None:
         fail_launch(
             "broker_metadata",
             "tmux launch metadata is missing broker_pid",
@@ -534,15 +609,7 @@ def _launch_tmux_broker(
             spawn_nonce=request.spawn_nonce,
             metadata=meta,
         )
-    recorder.record(
-        "broker_meta_bound",
-        transport="tmux",
-        tmux_session=request.tmux_session_name,
-        tmux_window=tmux_window,
-        tmux_pane_id=tmux_pane_id,
-        broker_pid=int(broker_pid),
-    )
-    return {"broker_pid": int(broker_pid), "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
+    return {"broker_pid": broker_pid, "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
 
 
 def _launch_direct_broker(

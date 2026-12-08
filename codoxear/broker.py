@@ -1206,8 +1206,19 @@ class Broker:
         self._prepare_codex_live_control()
         start_ts = _now()
         prelaunch_rollout_paths: set[Path] = set()
-        if AGENT_BACKEND in ("pi", "cc"):
-            prelaunch_rollout_paths = set(_iter_session_logs(self.sessions_dir, agent_backend=AGENT_BACKEND))
+        if AGENT_BACKEND == "cc":
+            # The set exists so a launch never binds a log that predates it, and
+            # only the Claude Code fallback reads it (``cc_fallback_session_log``;
+            # Pi binds through the declared path or an open file descriptor).
+            # When the argv already names an existing transcript (resume) the
+            # binding is unambiguous, so the walk is skipped as well.
+            declared_prelaunch_log = _session_log_path_from_args(
+                args=self.codex_args,
+                agent_backend=AGENT_BACKEND,
+                sessions_dir=self.sessions_dir,
+            )
+            if not (declared_prelaunch_log is not None and declared_prelaunch_log.exists()):
+                prelaunch_rollout_paths = set(_iter_session_logs(self.sessions_dir, agent_backend=AGENT_BACKEND))
         headless = (OWNER_TAG == "web")
         local_terminal = (not self._emulate_terminal) and sys.stdin.isatty()
 

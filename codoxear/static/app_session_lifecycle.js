@@ -389,21 +389,35 @@
         if (backendSupportsFast(backend) && fast) body.service_tier = "fast";
         if (createInTmux) body.create_in_tmux = true;
         const res = await api("/api/sessions", { method: "POST", body });
-        if (res && res.pending && res.launch_id) {
-          setToast(createInTmux ? "tmux session still starting" : "session still starting");
-          await refreshSessions();
-          return String(res.launch_id);
-        }
         const brokerPid = res && res.broker_pid ? Number(res.broker_pid) : null;
-        if (!brokerPid) {
+        const launchId = res && typeof res.launch_id === "string" && res.launch_id ? res.launch_id : "";
+        if (!brokerPid && !launchId) {
           setToast("start failed");
           return null;
         }
+        // A tmux launch answers as soon as the pane exists: the broker boots
+        // after the response, so the row is resolved here by broker pid or by
+        // the launch id the provisional launch row already carries. Both
+        // answers produce the same "wait for the row, name it, select it" flow.
         const doneLabel = resumeSessionId ? "resumed" : worktreeBranch ? "worktree started" : createInTmux ? "tmux started" : "started";
-        setToast(`${doneLabel} (broker ${brokerPid})`);
+        setToast(brokerPid ? `${doneLabel} (broker ${brokerPid})` : "starting…");
+        const findLaunched = (sessions) => (sessions || []).find((x) => {
+          if (brokerPid) return Number(x.broker_pid || 0) === brokerPid;
+          // The provisional launch row carries the same launch id, so a match
+          // must be a *bound* session: a row with no broker and no
+          // launch_state is the real thing, a row with launch_state is the
+          // ledger's projection of this same launch.
+          return launchId !== "" && String(x.launch_id || "") === launchId && Boolean(x.broker_pid) && !x.launch_state;
+        });
         for (let i = 0; i < 60; i++) {
           const sessions = await refreshSessions();
-          let found = (sessions || []).find((x) => Number(x.broker_pid || 0) === brokerPid);
+          const rows = sessions || [];
+          const failedLaunch = launchId === "" ? null : rows.find((x) => String(x.launch_id || "") === launchId && x.launch_state === "failed");
+          if (failedLaunch) {
+            setToast(String(failedLaunch.launch_error || "start failed"));
+            return null;
+          }
+          let found = findLaunched(rows);
           if (found) {
             if (alias && String(found.alias || "").trim() !== alias) {
               const renameResponse = await api(`/api/sessions/${found.session_id}/rename`, { method: "POST", body: { name: alias } });
@@ -413,12 +427,12 @@
               found = (renamed || []).find((x) => x.session_id === found.session_id) || found;
             }
             void selectLaunchedSession(found.session_id);
-            return brokerPid;
+            return brokerPid || launchId || found.session_id;
           }
           await sleep(250);
         }
         setToast(`${doneLabel} session will appear once the agent writes its session log`);
-        return brokerPid;
+        return brokerPid || launchId || null;
       } catch (e) {
         const errLabel = resumeSessionId ? "resume" : worktreeBranch ? "worktree start" : "start";
         if (typeof errorHandler === "function") errorHandler(e);
