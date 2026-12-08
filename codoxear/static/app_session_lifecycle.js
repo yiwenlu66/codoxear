@@ -183,7 +183,12 @@
         // The session list ships the backend command inventory only on the
         // selected row, so a switch re-reads the catalog once to carry it
         // (the URL changes with the selection, so this is not a cache hit).
-        void refreshSessions().catch((refreshError) => consoleError("refreshSessions after selection failed", refreshError));
+        // Only for a session the catalog already knows: a deep link opened
+        // before the first listing must not have its selection pruned by the
+        // refresh that listing is still filling in.
+        if (getSession(sessionId)) {
+          void refreshSessions().catch((refreshError) => consoleError("refreshSessions after selection failed", refreshError));
+        }
       }
       syncAttachments();
       sessionState.applyRuntime({ running: false, queueLen: 0, token: null, subagentsRunning: 0, subagentDetails: [] });
