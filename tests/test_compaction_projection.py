@@ -149,3 +149,83 @@ def test_codex_pair_split_across_live_and_history_boundaries(tmp_path, summary_b
     window, *_ = read_chat_window_around(path, position_byte=after, before_limit=10, after_limit=10)
     assert len(markers(window)) == 1
     assert markers(window)[0]["message_id"] == first_marker["message_id"]
+
+
+def test_pi_compaction_skips_zero_usage_tooluse_and_error_rows_for_tokens_after():
+    compact = {
+        "type": "compaction",
+        "id": "cmp-1",
+        "timestamp": "2026-12-09T02:00:00.000Z",
+        "tokensBefore": 180000,
+        "summary": "REDACTED",
+    }
+    zero_tool_use = {
+        "type": "message",
+        "id": "m1",
+        "timestamp": "2026-12-09T02:00:01.000Z",
+        "message": {
+            "role": "assistant",
+            "stopReason": "toolUse",
+            "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0},
+            "content": [{"type": "toolCall", "id": "c1", "name": "read", "arguments": {}}],
+        },
+    }
+    error_with_usage = {
+        "type": "message",
+        "id": "m2",
+        "timestamp": "2026-12-09T02:00:02.000Z",
+        "message": {
+            "role": "assistant",
+            "stopReason": "error",
+            "usage": {"input": 100, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 100},
+            "content": [],
+            "errorMessage": "transient error",
+        },
+    }
+    aborted_with_usage = {
+        "type": "message",
+        "id": "m3",
+        "timestamp": "2026-12-09T02:00:03.000Z",
+        "message": {
+            "role": "assistant",
+            "stopReason": "aborted",
+            "usage": {"input": 200, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 200},
+            "content": [],
+        },
+    }
+    positive_usage = {
+        "type": "message",
+        "id": "m4",
+        "timestamp": "2026-12-09T02:00:04.000Z",
+        "message": {
+            "role": "assistant",
+            "stopReason": "stop",
+            "usage": {"input": 1000, "output": 200, "cacheRead": 50000, "cacheWrite": 300, "totalTokens": 0},
+            "content": [{"type": "text", "text": "continued"}],
+        },
+    }
+    later_usage = {
+        "type": "message",
+        "id": "m5",
+        "timestamp": "2026-12-09T02:00:05.000Z",
+        "message": {
+            "role": "assistant",
+            "stopReason": "stop",
+            "usage": {"totalTokens": 99999},
+            "content": [{"type": "text", "text": "next"}],
+        },
+    }
+
+    # Without any valid positive usage row, tokens_after stays omitted.
+    events_pending, *_ = rollout_log._extract_chat_events([compact, zero_tool_use, error_with_usage, aborted_with_usage])
+    pending_marker, = markers(events_pending)
+    assert pending_marker["tokens_before"] == 180000
+    assert "tokens_after" not in pending_marker
+
+    # First valid positive row (including component-sum fallback) populates tokens_after and stops scanning.
+    events, *_ = rollout_log._extract_chat_events(
+        [compact, zero_tool_use, error_with_usage, aborted_with_usage, positive_usage, later_usage]
+    )
+    boundary, = markers(events)
+    assert boundary["tokens_before"] == 180000
+    assert boundary["tokens_after"] == 51500

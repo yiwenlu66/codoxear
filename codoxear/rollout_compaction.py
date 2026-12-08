@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .pi_log import pi_usage_context_tokens
 from .rollout_events import _event_ts, _text_message_id
 
 
@@ -88,9 +89,12 @@ def enrich_compaction_events(rows: list[tuple[dict[str, Any], dict[str, Any] | N
                 event["kept_messages"] = visible - entry_counts[first]
         elif obj.get("type") == "message" and pending_pi is not None:
             message = obj.get("message")
-            if isinstance(message, dict) and message.get("role") == "assistant":
-                usage = message.get("usage")
-                after = nonnegative_int(usage.get("totalTokens")) if isinstance(usage, dict) else None
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "assistant"
+                and message.get("stopReason") not in ("aborted", "error")
+            ):
+                after = pi_usage_context_tokens(message.get("usage"))
                 if after is not None:
                     pending_pi["tokens_after"] = after
                     pending_pi = None

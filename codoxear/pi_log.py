@@ -308,6 +308,20 @@ def pi_pending_tool_ids_before(log_path: Path, before: int) -> set[PiPendingTool
 
 
 
+def pi_usage_context_tokens(usage: Any) -> int | None:
+    if not isinstance(usage, dict):
+        return None
+    total_tokens = usage.get("totalTokens")
+    if isinstance(total_tokens, int) and not isinstance(total_tokens, bool) and total_tokens > 0:
+        return total_tokens
+    total = 0
+    for field in ("input", "output", "cacheRead", "cacheWrite"):
+        val = usage.get(field)
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            total += val
+    return total if total > 0 else None
+
+
 def pi_token_update(obj: dict[str, Any], *, models_path: Path | None = None, settings_path: Path | None = None) -> dict[str, Any] | None:
     if obj.get("type") != "message":
         return None
@@ -317,11 +331,8 @@ def pi_token_update(obj: dict[str, Any], *, models_path: Path | None = None, set
     stop_reason = message.get("stopReason")
     if stop_reason == "aborted" or stop_reason == "error":
         return None
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return None
-    total_tokens = usage.get("totalTokens")
-    if not isinstance(total_tokens, int):
+    total_tokens = pi_usage_context_tokens(message.get("usage"))
+    if total_tokens is None:
         return None
     provider = message.get("provider")
     model = message.get("model")

@@ -1,11 +1,17 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from codoxear.broker_log_watcher import _apply_log_objects_to_state
+from codoxear.broker_turn_state import State
 from codoxear.pi_log import pi_token_update
+from codoxear.pi_log import pi_usage_context_tokens
 from codoxear.rollout_log import _last_chat_role_ts_from_tail
 from codoxear.rollout_log import _single_chat_event
+from codoxear.rollout_tokens import _extract_token_observation
+from codoxear.rollout_tokens import _find_latest_token_observation
 from codoxear.server import _compute_idle_from_log
 from codoxear.server import _extract_chat_events
 
@@ -508,6 +514,132 @@ class TestServerChatFlags(unittest.TestCase):
             token = pi_token_update(obj)
         query.assert_not_called()
         self.assertIsNone(token)
+
+    def test_pi_token_update_ignores_zero_usage_and_accepts_component_sum_and_rejects_bool_or_negative(self) -> None:
+        with TemporaryDirectory() as td:
+            models_path = Path(td) / "models.json"
+            models_path.write_text(
+                '{"providers":{"antigravity-acp":{"models":[{"id":"gemini-3-pro","contextWindow":1000000}]}}}\n',
+                encoding="utf-8",
+            )
+            settings_path = Path(td) / "settings.json"
+            settings_path.write_text('{"compaction":{"reserveTokens":16384}}\n', encoding="utf-8")
+
+            def assistant_row(usage: object, *, stop_reason: str = "toolUse") -> dict:
+                return {
+                    "type": "message",
+                    "timestamp": "2026-12-09T02:00:00.000Z",
+                    "message": {
+                        "role": "assistant",
+                        "provider": "antigravity-acp",
+                        "model": "gemini-3-pro",
+                        "stopReason": stop_reason,
+                        "usage": usage,
+                        "content": [{"type": "toolCall", "id": "c1", "name": "read", "arguments": {}}],
+                    },
+                }
+
+            all_zero = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0}
+            with patch("codoxear.pi_log._query_pi_context_windows") as query:
+                self.assertIsNone(pi_token_update(assistant_row(all_zero), models_path=models_path, settings_path=settings_path))
+            query.assert_not_called()
+
+            component_fallback = {"input": 1200, "output": 300, "cacheRead": 50000, "cacheWrite": 400, "totalTokens": 0}
+            tok = pi_token_update(assistant_row(component_fallback), models_path=models_path, settings_path=settings_path)
+            self.assertIsNotNone(tok)
+            assert tok is not None
+            self.assertEqual(tok["tokens_in_context"], 51900)
+
+            for bad_usage in (
+                {"totalTokens": True},
+                {"totalTokens": False},
+                {"totalTokens": -100},
+                {"totalTokens": 0, "input": True, "output": False, "cacheRead": -50, "cacheWrite": 0},
+                {"input": -10, "output": -20},
+                None,
+                "invalid",
+            ):
+                with self.subTest(bad_usage=bad_usage):
+                    self.assertIsNone(pi_usage_context_tokens(bad_usage))
+                    self.assertIsNone(pi_token_update(assistant_row(bad_usage), models_path=models_path, settings_path=settings_path))
+
+            mixed = {"totalTokens": False, "input": True, "output": -5, "cacheRead": 4200, "cacheWrite": 800}
+            self.assertEqual(pi_usage_context_tokens(mixed), 5000)
+
+    def test_acp_multi_tool_zero_usage_sequence_retains_latest_positive_context(self) -> None:
+        with TemporaryDirectory() as td:
+            td_path = Path(td)
+            models_path = td_path / "models.json"
+            models_path.write_text(
+                '{"providers":{"antigravity-acp":{"models":[{"id":"gemini-3-pro","contextWindow":1000000}]}}}\n',
+                encoding="utf-8",
+            )
+            settings_path = td_path / "settings.json"
+            settings_path.write_text('{"compaction":{"reserveTokens":16384}}\n', encoding="utf-8")
+            log_path = td_path / "session.jsonl"
+
+            usage_seq = [0, 74510, 0, 76746, 0, 77957, 0]
+            expected_tokens = [None, 74510, 74510, 76746, 76746, 77957, 77957]
+            rows = []
+            for idx, total in enumerate(usage_seq):
+                stop_reason = "stop" if idx == 5 else "toolUse"
+                rows.append(
+                    {
+                        "type": "message",
+                        "timestamp": f"2026-12-09T02:00:0{idx}.000Z",
+                        "message": {
+                            "role": "assistant",
+                            "provider": "antigravity-acp",
+                            "model": "gemini-3-pro",
+                            "stopReason": stop_reason,
+                            "usage": {
+                                "input": total,
+                                "output": 0,
+                                "cacheRead": 0,
+                                "cacheWrite": 0,
+                                "totalTokens": total,
+                            },
+                            "content": (
+                                [{"type": "text", "text": "done"}]
+                                if stop_reason == "stop"
+                                else [{"type": "toolCall", "id": f"c{idx}", "name": "read", "arguments": {}}]
+                            ),
+                        },
+                    }
+                )
+
+            with patch("codoxear.pi_log._default_pi_models_path", return_value=models_path), patch(
+                "codoxear.pi_log._default_pi_settings_path", return_value=settings_path
+            ):
+                st = State(
+                    agent_backend="pi",
+                    codex_pid=1234,
+                    pty_master_fd=-1,
+                    cwd=str(td_path),
+                    start_ts=0.0,
+                    codex_home=td_path,
+                    sessions_dir=td_path,
+                )
+                for step, expected in enumerate(expected_tokens):
+                    prefix = rows[: step + 1]
+                    obs = _extract_token_observation(prefix)
+                    log_path.write_text("".join(json.dumps(r) + "\n" for r in prefix), encoding="utf-8")
+                    latest_obs = _find_latest_token_observation(log_path)
+                    _apply_log_objects_to_state(st, [rows[step]], now=lambda: float(step + 1))
+
+                    if expected is None:
+                        self.assertFalse(obs.observed)
+                        self.assertFalse(latest_obs.observed)
+                        self.assertIsNone(st.token)
+                    else:
+                        self.assertTrue(obs.observed)
+                        self.assertTrue(latest_obs.observed)
+                        assert obs.public_token is not None
+                        assert latest_obs.public_token is not None
+                        assert st.token is not None
+                        self.assertEqual(obs.public_token["tokens_in_context"], expected)
+                        self.assertEqual(latest_obs.public_token["tokens_in_context"], expected)
+                        self.assertEqual(st.token["tokens_in_context"], expected)
 
 
 if __name__ == "__main__":
