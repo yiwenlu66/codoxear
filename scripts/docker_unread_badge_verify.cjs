@@ -435,7 +435,7 @@ async function sameSelectedReload(p, observer) {
 async function detachedJump(p, observer) {
   const id = "beta";
   const oldLabel = "Beta historical answer 25.";
-  const previousTail = "Beta history-gated completion.";
+  const previousTail = "Beta post-switch completion.";
   const label = "Beta final delivered while a detached window is open.";
   const prefix = `/api/sessions/${id}`;
   const history = signal();
@@ -710,7 +710,7 @@ async function main(browser) {
     return { hidden, rendered, beforeAck, afterAck };
   });
 
-  await step("restored historical position is not read; Jump to latest is", async () => {
+  await step("a switch acknowledges the restored reading position; later output waits for the bottom", async () => {
     await select(a, "beta");
     await tail(a, "Beta completed answer two.");
     await expectCount(b, "beta", 0);
@@ -728,22 +728,36 @@ async function main(browser) {
     }), Boolean);
     await select(a, "alpha");
     await tail(a, "Hidden alpha completion.");
-    await reply("beta", "Beta history-gated completion.");
+    await reply("beta", "Beta switch-acknowledged completion.");
     await expectCount(b, "beta", 1);
     await expectBadge(a, "beta", 1);
+    const beforeSwitch = readCount("A", "beta");
+    // The switch acknowledges the tail it installed even though the restored
+    // anchor, not the live tail, is what the reader is looking at.
     await select(a, "beta");
     await eventually("anchor restored into viewport", () => inTranscriptViewport(a, anchor), Boolean);
     await a.locator("#jumpBtn").waitFor();
-    assert(!await inTranscriptViewport(a, "Beta history-gated completion."));
-    const retained = await retainCount(b, "beta", 1);
+    assert(!await inTranscriptViewport(a, "Beta switch-acknowledged completion."));
+    await expectCount(b, "beta", 0);
+    await expectBadge(a, "beta", 0);
+    await expectBadge(b, "beta", 0);
+    const switchPosts = readCount("A", "beta") - beforeSwitch;
+    assert(switchPosts >= 1, "the switch must acknowledge the restored session");
+    await shot(a, "switch-acknowledged-anchor.png");
+    // The permit is spent with that tail: output arriving afterwards is unread
+    // again until the reader reaches it.
+    const beforeLater = readCount("A", "beta");
+    await reply("beta", "Beta post-switch completion.");
+    await expectCount(b, "beta", 1);
     await expectBadge(a, "beta", 1);
-    await expectBadge(b, "beta", 1);
-    await shot(a, "restored-old-position.png");
+    const retained = await retainCount(b, "beta", 1, 3000);
+    assert.equal(readCount("A", "beta"), beforeLater, "a spent switch permit must not acknowledge later output");
+    await shot(a, "post-switch-unread.png");
     await a.locator("#jumpBtn").click();
-    const rendered = await tail(a, "Beta history-gated completion.");
+    const rendered = await tail(a, "Beta post-switch completion.");
     await expectCount(b, "beta", 0);
     await Promise.all([expectBadge(a, "beta", 0), expectBadge(b, "beta", 0)]);
-    return { anchor, retained, rendered };
+    return { anchor, switchPosts, retained, rendered };
   });
 
   await step("both image and file viewer occlusions keep live output unread", async () => {
@@ -788,7 +802,7 @@ async function main(browser) {
   });
 
   await select(a, "beta");
-  await tail(a, "Beta history-gated completion.");
+  await tail(a, "Beta post-switch completion.");
   await step("held read request acknowledges rendered horizon, not newer server-only reply", () => race(a, b));
   await step("clicking the selected card renders its fresh tail before read", () => sameSelectedReload(a, b));
   await step("detached Jump retains unread until a fresh tail renders", () => detachedJump(a, b));

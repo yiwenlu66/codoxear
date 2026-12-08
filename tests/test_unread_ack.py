@@ -1873,3 +1873,178 @@ def test_final_reply_cursor_is_scoped_and_ignores_historical_replace_spam() -> N
         {"path": "/api/sessions/alpha/read", "cursor": "a4"},
     ]
 
+
+
+def test_unread_ack_switch_acknowledges_the_tail_it_installed() -> None:
+    """A switch reads the session; later output waits for the live tail again."""
+
+    script = textwrap.dedent(
+        f"""
+        import {{ createSessionState }} from {json.dumps((STATIC / "app_session_state.js").as_uri())};
+        import {{ createSessionCatalog }} from {json.dumps((STATIC / "app_session_catalog.js").as_uri())};
+        import {{ createTranscriptScrollRuntime }} from {json.dumps((STATIC / "app_transcript.js").as_uri())};
+        import {{ createTranscriptViewController }} from {json.dumps((STATIC / "app_transcript_view.js").as_uri())};
+        import {{ createUnreadAckController }} from {json.dumps((STATIC / "app_unread_ack.js").as_uri())};
+
+        const flush = () => new Promise((r) => setTimeout(r, 0));
+        const rafQueue = [];
+        const flushRaf = () => {{ while (rafQueue.length) rafQueue.shift()(); }};
+
+        const sessionState = createSessionState();
+        const sessionCatalog = createSessionCatalog();
+        sessionCatalog.applySnapshot({{
+          latestSessions: [
+            {{ session_id: "s1", thread_id: "t1", log_path: "/tmp/s1.jsonl", unread_count: 2 }},
+            {{ session_id: "s2", thread_id: "t2", log_path: "/tmp/s2.jsonl", unread_count: 0 }},
+            {{ session_id: "s3", thread_id: "t3", log_path: "/tmp/s3.jsonl", unread_count: 0 }},
+          ],
+        }});
+
+        const chat = {{ scrollTop: 0, scrollHeight: 4000, clientHeight: 500 }};
+        const jumpButton = {{ style: {{ display: "none" }} }};
+        const timeChip = {{ style: {{ display: "none" }}, textContent: "" }};
+        const scrollRuntime = createTranscriptScrollRuntime({{
+          chat,
+          jumpButton,
+          timeChip,
+          requestAnimationFrame: (cb) => rafQueue.push(cb),
+          hasSelection: () => Boolean(sessionState.get("selected")),
+          isSearchOpen: () => false,
+          firstVisibleMessageRow: () => null,
+          dayLabel: () => "",
+          time24: () => "",
+          shouldCancelOlderLoad: () => false,
+          cancelOlderLoad: () => {{}},
+          autoLoadOlder: () => {{}},
+          bottomThresholdPx: 80,
+          olderTopTriggerPx: 100,
+          olderCancelPx: 200,
+        }});
+
+        const activeSlot = {{ state: "bound", key: null, threadId: null, logPath: null }};
+        const view = createTranscriptViewController({{
+          root: {{ querySelectorAll: () => [], insertBefore: () => {{}} }},
+          bottomSentinel: {{}},
+          document: {{}},
+          el: () => ({{ appendChild: () => {{}}, dataset: {{}} }}),
+          messageRows: {{
+            safeMakeRow: () => ({{ row: {{}} }}),
+            renderedMessageRows: () => [],
+            loadedUserMessageRows: () => [],
+            loadedCopyMessageRows: () => [],
+            rowSearchText: () => "",
+            clearChatSearchMarks: () => {{}},
+            applyChatSearchMarks: () => {{}},
+            oldestRenderedHistoryCursor: () => null,
+            firstVisibleMessageRow: () => null,
+          }},
+          transcript: {{
+            createTranscriptRenderRuntime: () => ({{
+              appendEvent: () => true,
+              prependOlderEvents: () => true,
+              renderTranscript: () => true,
+              renderDetachedTranscriptWindow: () => {{
+                scrollRuntime.disableAutoScroll();
+                scrollRuntime.setRenderedAtLiveTail(false);
+                return true;
+              }},
+            }}),
+          }},
+          getSelectedSessionId: () => sessionState.get("selected"),
+          getTranscriptKey: () => activeSlot.key,
+          getMessageRowDeps: () => ({{}}),
+          policyRuntime: {{ domRuntime: {{}}, scrollRuntime, setOlderState: () => {{}}, getScrollTop: () => chat.scrollTop }},
+          renderRuntime: {{}},
+        }});
+
+        const posts = [];
+        let refreshes = 0;
+        const ack = createUnreadAckController({{
+          sessionState,
+          sessionCatalog,
+          transcriptView: () => view,
+          transcriptScrollRuntime: scrollRuntime,
+          transcriptPositionController: {{ snapshot: () => ({{ restoringAnchor: false }}), subscribeRestore: () => () => {{}} }},
+          activeTranscriptSnapshot: () => activeSlot,
+          modalPolicyController: {{ isIsolated: () => false, subscribeVisibility: () => () => {{}} }},
+          subscribeSidebarOpen: () => () => {{}},
+          isSidebarCoveringTranscript: () => false,
+          documentTarget: {{ visibilityState: "visible" }},
+          windowTarget: {{}},
+          addAppEvent: () => {{}},
+          browserOffline: () => false,
+          isAppDisposed: () => false,
+          api: async (path, opts) => {{
+            posts.push({{ path, body: opts.body }});
+            return {{ ok: true }};
+          }},
+          refreshSessions: async () => {{ refreshes += 1; }},
+          handleAuthLoss: () => {{}},
+        }});
+
+        // 1. Switching into s1 installs its tail and commits that cursor while
+        //    the viewport is still above the bottom (a restored reading
+        //    position, or any scroll state the switch did not change).
+        Object.assign(activeSlot, {{ key: "t1|/tmp/s1.jsonl", threadId: "t1", logPath: "/tmp/s1.jsonl" }});
+        sessionState.set("selected", "s1");
+        view.replaceWith([{{ role: "assistant", message_class: "final_response", text: "r1" }}], {{ liveCursor: "c1" }});
+        await flush();
+        const afterSwitch = {{ posts: posts.slice(), refreshes, atTail: scrollRuntime.isAtLiveTail() }};
+
+        // 2. Output arriving afterwards must not ride the switch's permit.
+        view.appendEvents([{{ role: "assistant", message_class: "final_response", text: "r2" }}], {{ liveCursor: "c2" }});
+        await flush();
+        const whileScrolledUp = posts.length;
+
+        // 3. Reaching the bottom acknowledges the rendered horizon.
+        flushRaf();
+        await flush();
+        const afterBottom = {{ posts: posts.slice(), refreshes, atTail: scrollRuntime.isAtLiveTail() }};
+
+        // 4. Switching to an already-read session posts nothing.
+        Object.assign(activeSlot, {{ key: "t2|/tmp/s2.jsonl", threadId: "t2", logPath: "/tmp/s2.jsonl" }});
+        sessionState.set("selected", "s2");
+        view.replaceWith([{{ role: "user", text: "hello" }}], {{ liveCursor: "c3" }});
+        await flush();
+        const afterReadSwitch = posts.length;
+
+        // 5. A catalog row that lags the switch keeps the switch's own cursor:
+        //    the acknowledgement that lands later still names the tail the
+        //    switch installed, never a reply that arrived after it.
+        chat.scrollTop = 0;
+        Object.assign(activeSlot, {{ key: "t3|/tmp/s3.jsonl", threadId: "t3", logPath: "/tmp/s3.jsonl" }});
+        sessionState.set("selected", "s3");
+        view.replaceWith([{{ role: "user", text: "opening" }}], {{ liveCursor: "c4" }});
+        view.appendEvents([{{ role: "assistant", message_class: "final_response", text: "later" }}], {{ liveCursor: "c5" }});
+        await flush();
+        const beforeRow = posts.length;
+        sessionCatalog.applySnapshot({{ latestSessions: [
+          {{ session_id: "s1", thread_id: "t1", log_path: "/tmp/s1.jsonl", unread_count: 0 }},
+          {{ session_id: "s2", thread_id: "t2", log_path: "/tmp/s2.jsonl", unread_count: 0 }},
+          {{ session_id: "s3", thread_id: "t3", log_path: "/tmp/s3.jsonl", unread_count: 1 }},
+        ] }});
+        await flush();
+        const afterLateRow = posts.slice(beforeRow);
+
+        ack.dispose();
+        process.stdout.write(JSON.stringify({{ afterSwitch, whileScrolledUp, afterBottom, afterReadSwitch, beforeRow, afterLateRow }}));
+        """
+    )
+    out = _run_esm(script)
+    assert out["afterSwitch"] == {
+        "posts": [{"path": "/api/sessions/s1/read", "body": {"live_cursor": "c1"}}],
+        "refreshes": 1,
+        "atTail": False,
+    }
+    assert out["whileScrolledUp"] == 1
+    assert out["afterBottom"] == {
+        "posts": [
+            {"path": "/api/sessions/s1/read", "body": {"live_cursor": "c1"}},
+            {"path": "/api/sessions/s1/read", "body": {"live_cursor": "c2"}},
+        ],
+        "refreshes": 2,
+        "atTail": True,
+    }
+    assert out["afterReadSwitch"] == 2
+    assert out["beforeRow"] == 2
+    assert out["afterLateRow"] == [{"path": "/api/sessions/s3/read", "body": {"live_cursor": "c4"}}]
