@@ -48,7 +48,7 @@ class SessionListCoordinator:
     # built, so one listing pass reports the count it just committed.
     advance_unread: Callable[[], None] = lambda: None
 
-    def list_sessions(self, *, slash_commands_for: str = "") -> list[dict[str, Any]]:
+    def list_sessions(self, *, slash_commands_for: str | None = None) -> list[dict[str, Any]]:
         self.discover_existing_if_stale()
         self.prune_dead_sessions()
         self.update_meta_counters()
@@ -149,7 +149,8 @@ class SessionListCoordinator:
             self.save_sidebar_meta()
         if recent_cwd_dirty:
             self.save_recent_cwds()
-        self._keep_slash_commands_for(out, slash_commands_for)
+        if slash_commands_for is not None:
+            self._keep_slash_commands_for(out, slash_commands_for)
         sort_session_rows(out)
         return out
 

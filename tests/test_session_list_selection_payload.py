@@ -114,8 +114,11 @@ const controller = ctx.window.CodoxearSessionRefresh.createSessionRefreshControl
     )
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+    # The parameter is always present (empty when nothing is selected): its
+    # presence is what tells the server to trim, while an older client that
+    # omits it still gets the inventory on every row.
     assert json.loads(result.stdout) == [
-        "/api/sessions",
+        "/api/sessions?selected=",
         "/api/sessions?selected=broker-9",
-        "/api/sessions",
+        "/api/sessions?selected=",
     ]

@@ -54,9 +54,9 @@
       // inventory on that row only. Every other row otherwise repeats the same
       // registry, which dominated the listing payload.
       const selectedForListing = String(sessionState.get("selected") || "");
-      const listingPath = selectedForListing
-        ? `/api/sessions?selected=${encodeURIComponent(selectedForListing)}`
-        : "/api/sessions";
+      // Always present, empty included: the parameter's presence is what tells
+      // the server this client reads the inventory from the selected row only.
+      const listingPath = `/api/sessions?selected=${encodeURIComponent(selectedForListing)}`;
       const data = await api(listingPath);
       let latestSessions = sessionCatalog.get("latestSessions");
       if (isDisposed()) return latestSessions;

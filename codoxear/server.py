@@ -1499,7 +1499,7 @@ class SessionManager:
     def _update_meta_counters(self) -> None:
         return self._log_runtime_for_manager().update_meta_counters()
 
-    def list_sessions(self, *, slash_commands_for: str = "") -> list[dict[str, Any]]:
+    def list_sessions(self, *, slash_commands_for: str | None = None) -> list[dict[str, Any]]:
         return self._list_coordinator_for_manager().list_sessions(slash_commands_for=slash_commands_for)
 
     def _attach_notification_texts(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -11,6 +11,8 @@ from codoxear.session_routes import handle_session_post_route
 
 
 class _FakeHandler:
+    path = "/api/sessions"
+
     def __init__(self) -> None:
         self.unauthorized = False
 
@@ -34,13 +36,15 @@ class _FakeManager:
     def __init__(self) -> None:
         self.spawn_args: dict[str, object] | None = None
         self.quick_error: OSError | None = None
+        self.listing_selection: list[object] = []
 
     def allocate_quick_session(self):
         if self.quick_error is not None:
             raise self.quick_error
         return {"slot": 3, "name": "Quick Session 03", "cwd": "/home/u/codoxear-quick/quick-03"}
 
-    def list_sessions(self, *, slash_commands_for=""):
+    def list_sessions(self, *, slash_commands_for=None):
+        self.listing_selection.append(slash_commands_for)
         return [{"id": "s1"}]
 
     def recent_cwds(self):
@@ -150,6 +154,35 @@ def test_handle_session_get_route_lists_sessions_with_etag_and_metric() -> None:
     ]
     assert metrics[0][0] == "api_sessions_ms"
     assert abs(metrics[0][1] - 123.0) < 1e-9
+
+
+def test_the_listing_only_trims_the_command_inventory_for_a_client_that_names_the_selection() -> None:
+    # No parameter: an older client reads the inventory off every row.
+    deps, _responses, _etags, _metrics = _deps()
+    manager = _FakeManager()
+    _FakeHandler.path = "/api/sessions"
+    handle_session_get_route(
+        _FakeHandler(), path="/api/sessions", query="", manager=manager, deps=deps,
+        match_session_route=_match_session_route,
+    )
+    assert manager.listing_selection == [None]
+
+    # The parameter's presence is the opt-in; empty means "nothing selected".
+    deps, _responses, _etags, _metrics = _deps()
+    handler = _FakeHandler()
+    handler.path = "/api/sessions?selected="
+    handle_session_get_route(
+        handler, path="/api/sessions", query="selected=", manager=manager, deps=deps,
+        match_session_route=_match_session_route,
+    )
+    deps, _responses, _etags, _metrics = _deps()
+    handler = _FakeHandler()
+    handler.path = "/api/sessions?selected=broker-9"
+    handle_session_get_route(
+        handler, path="/api/sessions", query="selected=broker-9", manager=manager, deps=deps,
+        match_session_route=_match_session_route,
+    )
+    assert manager.listing_selection == [None, "", "broker-9"]
 
 
 def test_handle_session_get_route_resume_candidates_adds_alias_and_preview() -> None:

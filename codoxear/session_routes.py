@@ -185,9 +185,12 @@ def _handle_sessions_list(handler: Any, *, manager: Any, deps: SessionRouteDeps)
     # The backend command inventory is only meaningful for the session whose
     # composer will use it; the caller names it so every other row stays small.
     query = urllib.parse.urlsplit(str(getattr(handler, "path", "") or "")).query
-    qs = urllib.parse.parse_qs(query)
-    selected = str(qs.get("selected", [""])[0] or "").strip()
-    sessions = manager.list_sessions(slash_commands_for=selected)
+    qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+    # A request without the parameter is an older client, which reads the
+    # inventory off every row; only a client that names the selection can be
+    # given the trimmed payload.
+    selected: str | None = str(qs["selected"][0] or "").strip() if "selected" in qs else None
+    sessions = manager.list_sessions() if selected is None else manager.list_sessions(slash_commands_for=selected)
     if deps.note_listing_generation is not None:
         # Hand the rendered order to the tmux window mirror before the body is
         # written; the call only records a projection and never blocks.
