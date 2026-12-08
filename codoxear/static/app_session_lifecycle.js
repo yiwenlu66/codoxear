@@ -180,6 +180,10 @@
       setSessionHash(sessionId);
       if (!reloadingSelectedSession) {
         resetTranscriptForSession();
+        // The session list ships the backend command inventory only on the
+        // selected row, so a switch re-reads the catalog once to carry it
+        // (the URL changes with the selection, so this is not a cache hit).
+        void refreshSessions().catch((refreshError) => consoleError("refreshSessions after selection failed", refreshError));
       }
       syncAttachments();
       sessionState.applyRuntime({ running: false, queueLen: 0, token: null, subagentsRunning: 0, subagentDetails: [] });

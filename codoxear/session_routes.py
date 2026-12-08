@@ -182,20 +182,26 @@ def _handle_sessions_list(handler: Any, *, manager: Any, deps: SessionRouteDeps)
     if not _authorized(handler, deps):
         return
     t0 = deps.perf_counter()
-    sessions = manager.list_sessions()
+    # The backend command inventory is only meaningful for the session whose
+    # composer will use it; the caller names it so every other row stays small.
+    query = urllib.parse.urlsplit(str(getattr(handler, "path", "") or "")).query
+    qs = urllib.parse.parse_qs(query)
+    selected = str(qs.get("selected", [""])[0] or "").strip()
+    sessions = manager.list_sessions(slash_commands_for=selected)
     if deps.note_listing_generation is not None:
         # Hand the rendered order to the tmux window mirror before the body is
         # written; the call only records a projection and never blocks.
         deps.note_listing_generation(sessions)
     recent_cwds = manager.recent_cwds()
     new_session_defaults = deps.read_new_session_defaults()
+    external = manager.external_sessions().rows() if hasattr(manager, "external_sessions") else []
     dt_ms = (deps.perf_counter() - t0) * 1000.0
     deps.record_metric("api_sessions_ms", dt_ms)
     deps.json_response_with_etag(
         handler,
         {
             "sessions": sessions,
-            "external": manager.external_sessions().rows() if hasattr(manager, "external_sessions") else [],
+            "external": external,
             "recent_cwds": recent_cwds,
             "new_session_defaults": new_session_defaults,
             "tmux_available": deps.tmux_available(),

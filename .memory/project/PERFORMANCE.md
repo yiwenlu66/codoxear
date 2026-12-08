@@ -102,3 +102,83 @@ The tests are local; they do not contact the live deployment.
   enabled push subscriptions, and cold assets legitimately add traffic. They
   are outside this idle floor and should be measured separately rather than
   silently folded into it.
+
+# Session create / rename latency budget (measured 2026-12-08)
+
+Read-only measurements against the live deployment (26 internal Pi sessions, 10
+external Pi bridge instances). They separate the *creation* path from the
+*sidebar poll* path, because both were being felt as "creating a session is
+slow".
+
+## Creation: the POST waits ~1.5-1.8 s, and 1.0 s of that is `pi --help`
+
+`POST /api/sessions` returns only after `wait_for_spawned_broker_meta` sees the
+broker's sidecar, so it pays the whole broker startup. Stage timings recovered
+from `session_launches.jsonl` (start → `tmux_pane_created` → `broker_meta_bound`):
+
+| window | tmux stage p50 | broker startup p50 |
+| --- | ---: | ---: |
+| through 2026-10-13 | 10 ms | 200-260 ms |
+| from 2026-10-14 (`cee62745`, `--approve` probe) | 20-100 ms | 930-1180 ms |
+| 2026-12-01 .. 12-08 | 130-190 ms | 1500-1850 ms (p95 2.5-2.9 s) |
+
+Isolated reproduction (deployed venv, throwaway `HOME`, stub `pi` that sleeps 60 s
+when launched and prints `--approve` in `--help`): the sidecar appears at
+**325 ms** with a 0 s `--help`, and at **1318 ms** with a 1 s `--help`. The probe
+is therefore ~1.0 s of the launch latency and runs *inside every broker process*
+(`functools.lru_cache` is per-process; the broker is a fresh process per
+session). Warm `pi --help` measured 0.97-1.05 s (node baseline 21 ms).
+
+Remaining launch costs: `import codoxear.broker` 44-61 ms, the prelaunch
+`_iter_session_logs` walk (6690 JSONL files under `~/.pi/agent/sessions`) 75 ms,
+tmux `new-window` ~180 ms today, and the 50 ms sidecar-poll granularity.
+
+`TMUX_META_WAIT_SECONDS` is 3.0 s: a launch whose broker startup exceeds it
+returns `pending: true` and the client falls back to "will appear once the agent
+writes its log". With the probe eating 1.0 s, loaded hosts sit at that cliff
+(p95 launches 2.5-2.9 s).
+
+## Rename: the route is instant, the bridge push is the failure point
+
+`POST /api/sessions/<id>/rename` on the unchanged path measured 0.6-1.0 ms
+(alias save + reconcile `unchanged`). A *real* name change then pushes
+synchronously through broker → Pi bridge with `call_bridge(timeout_s=1.5)`;
+`name_handler` catches the exception and replies `{"error": "timed out"}`, which
+the server records as `state: failed` and surfaces as
+"renamed — Pi title not updated". Journal evidence:
+
+```
+Dec 05 04:22:19 session-name: pi:01a2429e-... name='auto-jev-logic-change' failed reason=error detail=timed out
+Dec 05 04:22:34 session-name: pi:broker-3023085 name='dexgem-litellm-gateway' failed reason=error detail=timed out
+Dec 05 04:22:46 session-name: pi:broker-3023085 name='litellm-clearfb' failed reason=error detail=timed out
+```
+
+with `session_launches.jsonl` showing that session starting at 04:22:14 — i.e.
+the timeouts happen while a *new* Pi process is still starting. A bare
+`detail=timed out` (no `TimeoutError:` prefix) identifies the 1.5 s bridge
+timeout inside the broker; the server's own 2.0 s `sock_call` timeout logs
+`detail=TimeoutError: timed out` instead.
+
+Idle bridges are fast: 36 live Pi bridge sockets answered
+`get_session_name`/`state` in 0.1-42 ms. After a failure `_RETRY_DELAYS =
+(15, 60, 300)` s gates the next attempt, so a name typed during Pi's startup can
+stay un-propagated for 15 s or more (the alias is already saved, so the sidebar
+is correct while the backend title is not).
+
+## Sidebar poll: 500 KiB per changed response, 34-83 ms server-side when idle
+
+`GET /api/sessions` returned 503 101 bytes for 26 sessions, of which
+**323 785 bytes are `slash_commands`** — the same ~90-entry Pi command/skill
+inventory repeated on every Pi row. ETag works (unchanged polls are `304`), so
+the 500 KiB is transferred once per change rather than per poll, but every poll
+still serializes it to hash it.
+
+Server-side `api_sessions_ms` from `/api/metrics` (256 samples): p50 413 ms,
+p95 2687 ms, max 6130 ms. Direct sequential measurement while idle: 391 ms first
+call, then 34-83 ms, with only ~8 ms of process CPU per call (the rest is
+subprocess + socket + lock time). Fixed per-poll work: 26 `git rev-parse`
+subprocesses (17 ms total), 26 sidecar reads + log stat/tail reads, the 10
+external bridge `state` round-trips (scan TTL 0.5 s, held under the registry
+lock the listing takes), a bounded unread scan (up to 4×256 KiB per session per
+pass; 18.6 MB of backlog existed), and a 2.5 ms pass over the 3.1 MB launch
+ledger.

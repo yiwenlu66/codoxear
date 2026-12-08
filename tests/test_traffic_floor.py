@@ -64,7 +64,7 @@ class _TrafficManager:
         }
         return {"id": session_id}
 
-    def list_sessions(self) -> list[dict[str, object]]:
+    def list_sessions(self, *, slash_commands_for="") -> list[dict[str, object]]:
         return list(self.sessions.values())
 
     def recent_cwds(self) -> list[str]:

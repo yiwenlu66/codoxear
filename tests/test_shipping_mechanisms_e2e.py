@@ -102,7 +102,7 @@ class _ShippingManager:
         self._queues[session_id] = []
         return {"id": session_id}
 
-    def list_sessions(self) -> list[dict[str, object]]:
+    def list_sessions(self, *, slash_commands_for="") -> list[dict[str, object]]:
         snapshot = build_active_session_rows_snapshot(
             sessions=self._sessions.values(),
             queues=self._queues,

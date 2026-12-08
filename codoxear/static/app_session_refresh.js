@@ -50,7 +50,14 @@
     }
 
     async function refreshSessionsOnce() {
-      const data = await api("/api/sessions");
+      // Name the selected session so the server ships the backend command
+      // inventory on that row only. Every other row otherwise repeats the same
+      // registry, which dominated the listing payload.
+      const selectedForListing = String(sessionState.get("selected") || "");
+      const listingPath = selectedForListing
+        ? `/api/sessions?selected=${encodeURIComponent(selectedForListing)}`
+        : "/api/sessions";
+      const data = await api(listingPath);
       let latestSessions = sessionCatalog.get("latestSessions");
       if (isDisposed()) return latestSessions;
       const notModified = apiResponseNotModified(data);

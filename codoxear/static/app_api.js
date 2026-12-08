@@ -175,7 +175,11 @@ const perfWindow = 200;
     // Completion results are ephemeral keystroke reads, never offline snapshots.
     const authoritative = /\/(?:attachments\/upload-status|file\/complete)(?:\?|$)/.test(rawPath);
     const cacheMode = authoritative ? "no-store" : cache;
-    const cacheableSessionsRequest = method === "GET" && rawPath === "/api/sessions" && cacheMode !== "no-store";
+    // The session-list URL may carry the selected session so only its row
+    // ships the backend command inventory; the ETag channel is keyed by the
+    // whole URL, so the cache check must ignore the query.
+    const sessionsListPath = rawPath.split("?")[0] === "/api/sessions";
+    const cacheableSessionsRequest = method === "GET" && sessionsListPath && cacheMode !== "no-store";
     const requestHeaders = {};
     // Keep a plain header record for existing callers, accepting Headers and tuples too.
     if (headers) {
@@ -248,7 +252,7 @@ const perfWindow = 200;
       if (!stale) reportTransport(API_TRANSPORT_LIVE);
       else if (stale === "offline" || stale === "suspect") reportTransport(API_TRANSPORT_STALE);
       const dt = performance.now() - t0;
-      if (rawPath === "/api/sessions" && method === "GET") codoxearPerfHelpers.pushSample("api_sessions_ms", dt);
+      if (sessionsListPath && method === "GET") codoxearPerfHelpers.pushSample("api_sessions_ms", dt);
       else if (rawPath.includes("/messages") && method === "GET") {
         codoxearPerfHelpers.pushSample(rawPath.includes("init=1") ? "api_messages_init_ms" : "api_messages_poll_ms", dt);
       }

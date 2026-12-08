@@ -741,8 +741,29 @@ def _sidebar_time_priority_from_elapsed_seconds(elapsed_s: float) -> float:
     )
 
 
+# Branch names change on checkout, which is a human-scale event; a listing
+# asks once per session on every poll, and one git subprocess per session per
+# poll is pure process-spawn overhead. A short TTL keeps the sidebar honest
+# while collapsing a burst of polls (and the several callers inside one
+# listing) onto one spawn.
+_GIT_BRANCH_CACHE_TTL_SECONDS = 2.0
+_git_branch_cache: dict[str, tuple[float, str | None]] = {}
+_git_branch_cache_lock = threading.Lock()
+
+
 def _current_git_branch(cwd: Path) -> str | None:
-    return _git_ops.current_git_branch(cwd, run_git_func=_run_git, timeout_s=GIT_DIFF_TIMEOUT_SECONDS)
+    key = str(cwd)
+    now_ts = time.monotonic()
+    with _git_branch_cache_lock:
+        cached = _git_branch_cache.get(key)
+        if cached is not None and (now_ts - cached[0]) < _GIT_BRANCH_CACHE_TTL_SECONDS:
+            return cached[1]
+    branch = _git_ops.current_git_branch(cwd, run_git_func=_run_git, timeout_s=GIT_DIFF_TIMEOUT_SECONDS)
+    with _git_branch_cache_lock:
+        if len(_git_branch_cache) > 256:
+            _git_branch_cache.clear()
+        _git_branch_cache[key] = (now_ts, branch)
+    return branch
 
 
 def _resolve_git_client_file_view(*, session_id: str, raw_path: str) -> tuple[Path, str, ClientFileView]:
@@ -1478,8 +1499,8 @@ class SessionManager:
     def _update_meta_counters(self) -> None:
         return self._log_runtime_for_manager().update_meta_counters()
 
-    def list_sessions(self) -> list[dict[str, Any]]:
-        return self._list_coordinator_for_manager().list_sessions()
+    def list_sessions(self, *, slash_commands_for: str = "") -> list[dict[str, Any]]:
+        return self._list_coordinator_for_manager().list_sessions(slash_commands_for=slash_commands_for)
 
     def _attach_notification_texts(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return self._voice_runtime_for_manager().attach_notification_texts(events)

@@ -40,7 +40,7 @@ class _FakeManager:
             raise self.quick_error
         return {"slot": 3, "name": "Quick Session 03", "cwd": "/home/u/codoxear-quick/quick-03"}
 
-    def list_sessions(self):
+    def list_sessions(self, *, slash_commands_for=""):
         return [{"id": "s1"}]
 
     def recent_cwds(self):

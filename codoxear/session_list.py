@@ -48,7 +48,7 @@ class SessionListCoordinator:
     # built, so one listing pass reports the count it just committed.
     advance_unread: Callable[[], None] = lambda: None
 
-    def list_sessions(self) -> list[dict[str, Any]]:
+    def list_sessions(self, *, slash_commands_for: str = "") -> list[dict[str, Any]]:
         self.discover_existing_if_stale()
         self.prune_dead_sessions()
         self.update_meta_counters()
@@ -149,5 +149,25 @@ class SessionListCoordinator:
             self.save_sidebar_meta()
         if recent_cwd_dirty:
             self.save_recent_cwds()
+        self._keep_slash_commands_for(out, slash_commands_for)
         sort_session_rows(out)
         return out
+
+    @staticmethod
+    def _keep_slash_commands_for(rows: list[dict[str, Any]], session_id: str) -> None:
+        """Ship the backend command inventory only where the composer uses it.
+
+        Every Pi row otherwise repeats the same ~90-entry registry (builtins,
+        extension commands, prompt templates, skills with full descriptions),
+        which was 324 of the 503 KiB a changed session list carried for 26
+        sessions. The slash menu and the send-time control-command check both
+        read the *selected* session's row, so the caller names it and every
+        other row carries an empty list.
+        """
+        wanted = str(session_id or "").strip()
+        for row in rows:
+            if not isinstance(row, dict) or "slash_commands" not in row:
+                continue
+            if wanted and str(row.get("session_id") or "") == wanted:
+                continue
+            row["slash_commands"] = []
