@@ -582,7 +582,6 @@ def _launch_tmux_broker(
             )
             if deps.early_meta_wait_s is not None:
                 threading.Thread(target=complete_launch_in_background, name="launch-settle", daemon=True).start()
-                return {"launch_id": request.launch_id, "pending": True, "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
             return {"launch_id": request.launch_id, "pending": True, "tmux_session": request.tmux_session_name, "tmux_window": tmux_window}
         fail_launch(
             "broker_metadata",
