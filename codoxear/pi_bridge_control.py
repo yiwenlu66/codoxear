@@ -72,13 +72,18 @@ def set_bridge_session_name(
     name: str,
     *,
     expected_pid: int | None = None,
-    timeout_s: float = 1.5,
+    timeout_s: float = 0.5,
 ) -> dict[str, Any]:
     """Write the Pi session display name through the bridge.
 
     Returns ``{"ok": True, "name": <effective>}`` on success. A pid mismatch
     means the socket belongs to a different Pi process than the one this broker
     bound, which must never be renamed.
+
+    The deadline is short on purpose: a rename is a keystroke-scale action and
+    the bridge answers in single-digit milliseconds when Pi's loop is free. A
+    bridge still booting (extension load, model catalog, MCP) is not a failure
+    worth waiting on — the caller retries the projection on a later listing.
     """
     reply = call_bridge(marker_path, {"op": "set_session_name", "name": name}, timeout_s=timeout_s)
     if expected_pid is not None and reply.get("pid") != expected_pid:

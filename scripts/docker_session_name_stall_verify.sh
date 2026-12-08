@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
-# Docker-isolated behavioral repro: a rename issued while the AI agent process is
-# not servicing its event loop fails, even though the rename itself succeeded.
+# Docker-isolated behavior: a rename issued while the AI agent process is not
+# servicing its event loop must stay honest, fast, and self-healing.
 #
-# Hypothesis under test (from the live incident on 2026-11-22):
-#   codoxear's session name is pushed into the running agent over a Unix socket
-#   that the *agent's own event loop* services, synchronously, on the HTTP
-#   request path, with a 1.5 s bridge budget inside a 2.0 s broker budget. When
-#   the agent is busy (its event loop blocked -- which is exactly what happens
-#   while it is booting or working), the write times out; the timeout escapes the
-#   write helper as a generic error; the name projection records a failure; and
-#   the rename API still reports the alias as changed. The user is told the
-#   rename failed while the agent keeps whatever title it had.
+# Mechanism under test (the live incident on 2026-11-22): codoxear pushes the
+# session name into the running agent over a Unix socket that the *agent's own
+# event loop* services, synchronously, on the HTTP request path. When the agent
+# is busy (its loop blocked -- exactly what happens while it boots or works), the
+# write cannot be answered. The old contract called that a failure and blocked
+# the click for the whole bridge budget; the alias was already saved, so the user
+# was told the rename failed while the agent kept its old title, and the retry
+# gate then held the name for 15 s.
+#
+# The current contract: the bridge budget is short (0.5 s), an unanswered write
+# is reported as ``pending`` (never ``failed``), and the projection retries on a
+# short delay until the agent settles it. The name still reaches the agent,
+# because the request bytes were already handed to its socket queue.
 #
 # This script isolates the mechanism by SIGSTOPping the real agent process: the
 # kernel keeps the listening socket accepting, but the process cannot read or
 # reply, exactly as a blocked event loop behaves from the caller's side.
 #
 #   1. healthy agent: a rename propagates normally (baseline)
-#   2. agent frozen: the rename is recorded but reported as failed, and the
-#      request blocks for the bridge timeout
-#   3. agent unfrozen: the name it was told had failed appears anyway, because
-#      the request had already been delivered to the agent's socket queue
+#   2. agent frozen: the response is fast and reports ``pending``; the recorded
+#      projection is retryable, not failed
+#   3. agent unfrozen: the queued write lands, and the projection settles to
+#      ``applied`` on its own retry, with no further rename
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -216,33 +220,37 @@ t="$(curl -sS -o "$artifacts/rename-stalled.json" -w '%{time_total}' \
   --data '{"name":"during-stall"}' \
   "http://127.0.0.1:${port}/api/sessions/${session_id}/rename")"
 echo "STEP 2: rename HTTP latency while agent frozen: ${t}s"
-python3 - "$artifacts/rename-stalled.json" "$t" "$artifacts/step2.json" <<'PY' || fail "expected a reported propagation failure while the agent was frozen"
+python3 - "$artifacts/rename-stalled.json" "$t" "$artifacts/step2.json" <<'PY' || fail "the frozen-agent rename did not stay fast and honest"
 import json, sys
 body = json.load(open(sys.argv[1], encoding="utf-8"))
 lat = float(sys.argv[2])
 prop = body.get("name_propagation") or {}
-# The rename is recorded (alias changed) yet the backend title reports a failure.
+# The rename is recorded (alias changed) and the unanswered backend write is
+# reported as pending -- never as a failure -- without blocking the click.
 assert body.get("ok") is True, body
 assert body.get("alias") == "during-stall", body
-assert prop.get("ok") is not True, prop
-assert prop.get("reason") in ("error", "transport"), prop
-assert lat >= 1.2, lat
+assert prop.get("ok") is True, prop
+assert prop.get("reason") == "pending", prop
+assert lat < 1.2, lat
 json.dump({"latency_s": lat, "alias": body.get("alias"), "propagation": prop}, open(sys.argv[3], "w"), indent=2)
-print("STEP 2: API says the rename succeeded (alias=during-stall) AND reports", prop.get("reason"), prop.get("detail"))
+print("STEP 2: rename answered in", round(lat, 3), "s and reports", prop.get("reason"))
 PY
 
 names_after_stall="$(log_names)"
 [[ "$names_after_stall" != *'"during-stall"'* ]] || fail "agent recorded a title while frozen (impossible)"
 echo "STEP 2 ok: agent still has its old title: ${names_after_stall}"
 
-# The failure is recorded against the session's name projection.
+# The unanswered write is recorded as a retryable projection, not a failure.
 sudo docker exec "$container" sh -c 'cat "$HOME"/.local/share/codoxear/session_names.json' > "$artifacts/session_names-after-stall.json" 2>/dev/null || true
-python3 - "$artifacts/session_names-after-stall.json" <<'PY'
+python3 - "$artifacts/session_names-after-stall.json" <<'PY' || fail "the frozen-agent projection was not recorded as retryable"
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 applied = data.get("applied") or {}
-fails = {k: v for k, v in applied.items() if v.get("state") == "failed"}
-print("STEP 2: recorded projection failures:", json.dumps(fails))
+pending = {k: v for k, v in applied.items() if v.get("state") == "pending"}
+failed = {k: v for k, v in applied.items() if v.get("state") == "failed"}
+assert pending, applied
+assert not failed, failed
+print("STEP 2: recorded retryable projection:", json.dumps(sorted(pending)))
 PY
 
 # --- Step 3: unfreeze — the write was delivered all along --------------------
@@ -257,14 +265,34 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 [[ "$applied" == "1" ]] || fail "name was never applied after the agent resumed"
-echo "STEP 3 ok: the name the API reported as failed appeared with no user action"
+echo "STEP 3 ok: the name the API reported as pending appeared with no user action"
 
-sudo docker exec "$container" sh -c 'cat "$HOME"/.local/share/codoxear/session_names.json' > "$artifacts/session_names-final.json" 2>/dev/null || true
+# --- Step 4: the projection settles on its own retry -------------------------
+# A session-list change is what drives the projection, so polling the list is
+# exactly what a browser does; nothing else is asked of the user.
+settled=0
+for _ in $(seq 1 60); do
+  curl -fsS -b "$cookie" "http://127.0.0.1:${port}/api/sessions" > /dev/null || true
+  sudo docker exec "$container" sh -c 'cat "$HOME"/.local/share/codoxear/session_names.json' > "$artifacts/session_names-final.json" 2>/dev/null || true
+  if python3 - "$artifacts/session_names-final.json" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+applied = data.get("applied") or {}
+rec = next((v for v in applied.values() if v.get("name") == "during-stall"), None)
+raise SystemExit(0 if rec and rec.get("state") == "applied" else 1)
+PY
+  then settled=1; break; fi
+  sleep 0.5
+done
+[[ "$settled" == "1" ]] || fail "the pending projection never settled to applied"
 python3 - "$artifacts/session_names-final.json" <<'PY'
 import json, sys
-rec = next(iter((json.load(open(sys.argv[1], encoding="utf-8")).get("applied") or {}).values()), {})
-print("STEP 3: codoxear still records the rename as failed:",
-      json.dumps({k: rec.get(k) for k in ("state", "name", "reason", "detail")}))
+applied = (json.load(open(sys.argv[1], encoding="utf-8")).get("applied") or {})
+rec = next((v for v in applied.values() if v.get("name") == "during-stall"), {})
+print("STEP 4: projection settled by itself:", json.dumps({k: rec.get(k) for k in ("state", "name")}))
 PY
 
 
@@ -273,5 +301,5 @@ grep 'session-name:' "$artifacts/server.log" > "$artifacts/server-name-lines.txt
 echo "--- server projection failure log ---"
 cat "$artifacts/server-name-lines.txt" 2>/dev/null || true
 
-echo "PASS: reproduced a false rename failure caused by a busy agent process"
+echo "PASS: a busy agent never turns a rename into a failure; the name settles on its own retry"
 echo "artifacts=$artifacts"

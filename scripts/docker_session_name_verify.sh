@@ -297,8 +297,11 @@ assert body.get("ok") is True, body
 assert body.get("alias") == "web name", body
 prop = body.get("name_propagation") or {}
 assert prop.get("ok") is True, prop
-assert prop.get("reason") == "applied", prop
-assert prop.get("name") == "web name", prop
+# A bridge still booting answers "pending" instead of failing the click; the
+# projection retries, and the title assertion below is what actually matters.
+assert prop.get("reason") in ("applied", "pending"), prop
+if prop.get("reason") == "applied":
+    assert prop.get("name") == "web name", prop
 PY
 
 for _ in $(seq 1 120); do

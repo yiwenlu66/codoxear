@@ -38,7 +38,16 @@ from .session_cleaners import clean_alias
 
 # Retry backoff for a transport failure, by attempt count. Bounded so a broker
 # that comes back later still receives the name, without polling it every tick.
-_RETRY_DELAYS = (15.0, 60.0, 300.0)
+# The first rung is short because the common failure is a backend that was
+# still starting when the user typed the name.
+_RETRY_DELAYS = (2.0, 10.0, 60.0, 300.0)
+
+# A ``pending`` projection is not a failure: the backend accepted the intent and
+# will settle it itself (Claude Code writes its title at the next idle) or the
+# bridge was busy. Re-pushing is cheap and idempotent, so it is retried soon --
+# but only up to this many times before the bounded failure backoff takes over.
+_PENDING_RETRY_DELAY = 2.0
+_PENDING_ATTEMPT_CAP = 5
 
 # Where a projected name came from. A ``default`` name was assigned by codoxear
 # because the session had none, so a title the user types in the backend's own
@@ -203,8 +212,15 @@ class SessionNameProjection:
                 # the backend's observed title is codoxear's own echoed default
                 # (not a terminal title), and adopting it would revert the rename.
                 return self._adopt(session_id, backend, key, observed)
-            if record_name == desired and state in ("applied", "adopted", "pending"):
+            if record_name == desired and state in ("applied", "adopted"):
                 return {"ok": True, "backend": backend, "reason": "unchanged", "name": desired}
+            if record_name == desired and state == "pending":
+                # Pending is retryable: until the backend's own title lands, the
+                # projection keeps nudging it, because a pending recorded once
+                # could otherwise pin a name that never reached the backend.
+                if (self.deps.now() - float(record.get("ts") or 0.0)) < _PENDING_RETRY_DELAY:
+                    return {"ok": True, "backend": backend, "reason": "pending", "name": desired}
+                return self._push(session_id, snapshot, key, desired, record)
             if record_name == desired and state == "unsupported":
                 # Only a capability change since the failure re-arms the
                 # projection; otherwise this would retry on every poll.
@@ -266,6 +282,27 @@ class SessionNameProjection:
             return self._record_failure(key, name, previous, {"reason": "transport", "detail": "invalid broker reply"}, backend, origin)
         reason = reply.get("reason") if isinstance(reply.get("reason"), str) else ""
 
+        if reply.get("pending") is True:
+            # Every backend states its own deadline. A pending reply means the
+            # intent was accepted but not yet applied, so the record stays
+            # retryable instead of pinning a name the backend never wrote.
+            # Attempts are counted so a backend that never settles degrades into
+            # the bounded failure backoff instead of a nudge every 2 s forever.
+            attempts = previous.get("attempts") if isinstance(previous.get("attempts"), int) else 0
+            attempts = (int(attempts) + 1) if previous.get("state") == "pending" else 1
+            if attempts > _PENDING_ATTEMPT_CAP:
+                return self._record_failure(
+                    key,
+                    name,
+                    previous,
+                    {"reason": "pending-timeout", "detail": "backend never settled the projected name"},
+                    backend,
+                    origin,
+                )
+            key = identity_key(backend, reply.get("thread_id")) or key
+            self._store(key, _record_with_origin({"state": "pending", "name": name, "attempts": attempts, "ts": self.deps.now(), "control": snapshot["control"]}, origin))
+            return {"ok": True, "backend": backend, "reason": "pending", "name": name}
+
         if reply.get("ok") is True:
             # Record under the transcript the broker actually named. The snapshot
             # thread lags the broker's live one while a transcript rebinds; the
@@ -273,9 +310,6 @@ class SessionNameProjection:
             # and reports it. Keying by that makes the next reconcile, once the
             # snapshot converges, a dictionary hit instead of a redundant push.
             key = identity_key(backend, reply.get("thread_id")) or key
-            if reply.get("pending") is True:
-                self._store(key, _record_with_origin({"state": "pending", "name": name, "attempts": 0, "ts": self.deps.now(), "control": snapshot["control"]}, origin))
-                return {"ok": True, "backend": backend, "reason": "pending", "name": name}
             effective = reply.get("name") if isinstance(reply.get("name"), str) else name
             if not name:
                 # A projected clear: the alias stays empty and the title is gone

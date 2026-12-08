@@ -167,24 +167,51 @@ def test_transport_failure_backs_off_then_recovers() -> None:
     assert h.applied["pi:thread-1"]["state"] == "failed"
 
     # Inside the first backoff window: no call.
-    h.now += 5.0
+    h.now += 1.0
     assert h.projection.reconcile("s1")["reason"] == "retry-later"
     assert len(h.calls) == 1
 
     # After it, the projection retries and lands.
-    h.now += 20.0
+    h.now += 5.0
     assert h.projection.reconcile("s1")["reason"] == "applied"
     assert len(h.calls) == 2
 
 
-def test_pending_write_is_not_retried_until_the_name_changes() -> None:
+def test_pending_write_is_retried_until_the_backend_settles_it() -> None:
+    # A pending projection is an intent the backend has not written yet (Claude
+    # Code at the next idle, or a Pi bridge that was still booting). It must
+    # stay retryable: recording it once and calling the name unchanged would pin
+    # a title the backend never wrote.
     h = Harness(backend="cc")
     h.aliases["s1"] = "Alpha"
     h.replies = [{"ok": True, "backend": "cc", "pending": True}]
     assert h.projection.reconcile("s1")["reason"] == "pending"
     assert h.applied["cc:thread-1"]["state"] == "pending"
-    assert h.projection.reconcile("s1")["reason"] == "unchanged"
+    # Inside the short pending window: no extra call.
+    assert h.projection.reconcile("s1")["reason"] == "pending"
     assert len(h.calls) == 1
+    # After it, the projection nudges the backend again and lands.
+    h.now += 3.0
+    h.replies = [{"ok": True, "backend": "cc", "name": "Alpha"}]
+    assert h.projection.reconcile("s1")["reason"] == "applied"
+    assert len(h.calls) == 2
+
+
+def test_a_backend_that_never_settles_a_pending_name_falls_back_to_the_failure_backoff() -> None:
+    h = Harness(backend="pi")
+    h.aliases["s1"] = "Alpha"
+    pending = {"pending": True, "backend": "pi", "reason": "pending", "thread_id": "thread-1"}
+    reasons = []
+    for _ in range(9):
+        h.replies = [dict(pending)]
+        reasons.append(h.projection.reconcile("s1")["reason"])
+        h.now += 3.0
+    # A backend that never settles degrades into the bounded failure backoff
+    # instead of a nudge every 2 s forever.
+    assert h.applied["pi:thread-1"]["state"] == "failed"
+    assert h.applied["pi:thread-1"]["reason"] == "pending-timeout"
+    assert reasons.count("pending") >= 1
+    assert "retry-later" in reasons
 
 
 def test_clear_the_backend_refuses_marks_the_identity_cleared() -> None:

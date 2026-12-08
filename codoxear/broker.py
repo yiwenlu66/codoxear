@@ -475,7 +475,21 @@ class Broker:
         if not session_control:
             return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
         if AGENT_BACKEND == "pi":
-            reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
+            try:
+                reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
+            except Exception as exc:
+                # A bridge that cannot answer inside its short deadline is not a
+                # broken rename: Pi is still starting up, or its loop is busy.
+                # The alias is already saved, and the server retries the
+                # projection, so report the attempt as unsettled rather than
+                # failed.
+                return {
+                    "pending": True,
+                    "backend": "pi",
+                    "reason": "pending",
+                    "detail": f"{type(exc).__name__}: {exc}",
+                    "thread_id": current_thread,
+                }
             if reply.get("ok") is not True:
                 return {
                     "ok": False,
