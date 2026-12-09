@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Docker-isolated end-to-end verifier for Pi's startup deprecation gate,
-# Codoxear's undelivered-send draft recovery, and the Pi extension's early
-# acceptance receipt (fresh-session scenarios 5-7). The build is a Git archive
+# Codoxear's unconfirmed and editor-proven undelivered delivery states, and the
+# Pi extension's early acceptance receipt (fresh-session scenarios 5-7). The build is a Git archive
 # of the commit argument; the default 8c0db06a is the historical swallow
 # reproducer, so pass HEAD or a release commit to gate current code. All runtime
 # state lives in this script's temporary bind-mounted container HOME, never in
@@ -37,6 +37,7 @@ readonly -a docker=(sudo docker)
 command -v agent-browser >/dev/null || { echo "agent-browser required" >&2; exit 2; }
 mkdir -p "$artifacts"
 printf '%s\n' "$artifacts" > "$artifacts/artifacts-path.txt"
+printf 'Artifacts: %s\nReport: %s/report.json\n' "$artifacts" "$artifacts"
 
 cleanup() {
   "${docker[@]}" logs "$container" > "$artifacts/container.log" 2>&1 || true

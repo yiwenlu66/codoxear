@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Drive scripts/docker_undelivered_send_verify.sh through HTTP and a real browser."""
+"""Verify silent sends remain unconfirmed, editor-proven swallows restore drafts,
+and slow accepted first sends produce no verdict, using Docker and a real browser.
+"""
 import argparse
 import atexit
 import base64
@@ -53,11 +55,12 @@ report: dict = {
     "busy_quiet_seconds": BUSY_QUIET_SECONDS,
     "scenarios": {
         "1_gate_swallows_browser_send": {"pass": False},
-        "2_server_publishes_undelivered_verdict": {"pass": False},
-        "3_browser_restores_composer_and_toasts": {"pass": False},
+        "2_server_publishes_unconfirmed_silence": {"pass": False},
+        "3_browser_marks_unconfirmed_without_restoring": {"pass": False},
         "4_second_send_delivers_without_new_verdict": {"pass": False},
+        "4b_editor_holds_text_restores_draft": {"pass": False},
         "1b_gate_produces_no_acceptance_receipt": {"pass": False},
-        "5_slow_first_reply_of_fresh_session_is_not_undelivered": {"pass": False},
+        "5_slow_first_reply_of_fresh_session_has_no_verdict": {"pass": False},
         "6_working_indicator_suppressed_receipt_alone_prevents_verdict": {"pass": False},
         "7_whitespace_prompt_still_matches_receipt_digest": {"pass": False},
     },
@@ -159,6 +162,14 @@ def pane(target: str) -> str:
     return dx(f"tmux capture-pane -p -t {shlex.quote(target)} -S -80")
 
 
+def stable_tmux_target(row: dict) -> str:
+    name = f"{row.get('tmux_session')}:{row.get('tmux_window')}"
+    target = dx(f"tmux display-message -p -t {shlex.quote(name)} '#{{window_id}}'").strip()
+    if not re.fullmatch(r"@\d+", target):
+        fail(f"cannot resolve tmux window {name}: {target}")
+    return target
+
+
 def docker_jsonl_files() -> list[str]:
     raw = dx("find /home/tester/.pi/agent/sessions -type f -name '*.jsonl' -print 2>/dev/null")
     return [line for line in raw.splitlines() if line.startswith("/")]
@@ -234,7 +245,7 @@ def main() -> None:
     if not row:
         fail("Pi session never appeared in GET /api/sessions")
     sid = row["session_id"]
-    target = f"{row.get('tmux_session')}:{row.get('tmux_window')}"
+    target = stable_tmux_target(row)
     report["evidence"].update(session_id=sid, tmux_target=target, launch_to_listed_seconds=round(time.time() - launch_started, 3))
     dump_json("session-row-before-send.json", row)
 
@@ -283,6 +294,19 @@ def main() -> None:
     if ab_eval('document.querySelector("#msg").value') != mark1:
         fail("browser did not place exact first prompt in composer before submit")
 
+    # Journal IDs are distinct from browser send IDs; capture the actual POST
+    # so the marked journal submission and the verdict are correlated.
+    ab_eval("""(() => {
+        window.udvSendRequests = [];
+        const original = window.fetch;
+        window.fetch = function(input, init) {
+            if (init && init.method === 'POST' && String(input).includes('/send')) {
+                try { window.udvSendRequests.push(JSON.parse(init.body)); } catch (_) {}
+            }
+            return original.apply(this, arguments);
+        };
+        return true;
+    })()""")
     action_state = ab_eval('(() => { const msg = document.querySelector("#msg"); const send = document.querySelector("#sendBtn"); const r = send && send.getBoundingClientRect(); return { composer: msg ? msg.value : null, send_disabled: !send || send.disabled, send_visible: !!r && r.width > 0 && r.height > 0, toast: (document.querySelector("#toast") || {}).textContent || "" }; })()')
     send_started = time.time()
     send_action = "click #sendBtn"
@@ -329,22 +353,26 @@ def main() -> None:
 
     samples = []
     verdict_row = None
-    restored = False
     toast_seen = None
     deadline = time.time() + 60
     while time.time() < deadline:
-        browser_state = ab_eval('(() => { const msg = document.querySelector("#msg"); const toast = document.querySelector("#toast"); return { composer: msg ? msg.value : null, toast: toast ? toast.textContent : null }; })()')
+        browser_state = ab_eval("""(() => {
+            const msg = document.querySelector('#msg');
+            const toast = document.querySelector('#toast');
+            const rows = [...document.querySelectorAll('.msg.user[data-unconfirmed="1"]')];
+            const row = rows.find(el => el.textContent.includes(%s));
+            const note = row && row.querySelector('.pendingNote');
+            return {composer: msg ? msg.value : null, toast: toast ? toast.textContent : null,
+                    marked: !!note, note: note ? note.textContent : null};
+        })()""" % json.dumps(mark1))
         current = session_row(sid)
         verdict = current.get("send_verdict") if current else None
-        sample = {"wall_ts": time.time(), "elapsed_seconds": round(time.time() - send_started, 3), "composer": browser_state.get("composer"), "toast": browser_state.get("toast"), "send_verdict": verdict}
-        samples.append(sample)
+        samples.append({"wall_ts": time.time(), "elapsed_seconds": round(time.time() - send_started, 3), **browser_state, "send_verdict": verdict})
         if isinstance(browser_state.get("toast"), str) and "did not reach the backend" in browser_state["toast"]:
             toast_seen = browser_state["toast"]
-        if isinstance(verdict, dict) and verdict.get("verdict") == "undelivered":
+        if isinstance(verdict, dict) and verdict.get("verdict") == "unconfirmed":
             verdict_row = current
-        if browser_state.get("composer") == mark1:
-            restored = True
-        if verdict_row and restored and toast_seen:
+        if verdict_row and browser_state.get("marked"):
             break
         time.sleep(0.25)
     dump_json("browser-verdict-poll.json", samples)
@@ -358,12 +386,14 @@ def main() -> None:
     verdict_latency = None
     if isinstance(verdict, dict) and isinstance(verdict.get("ts"), (int, float)):
         verdict_latency = round(float(verdict["ts"]) - send_started, 3)
+    draft_status, draft = http("GET", f"/api/sessions/{sid}/draft")
     report["evidence"].update(
         first_send_started_at=send_started,
         first_verdict_latency_seconds=verdict_latency,
         first_send_poll_samples=samples,
         first_verdict=verdict,
-        composer_value_after_restore=ab_eval('document.querySelector("#msg") && document.querySelector("#msg").value'),
+        browser_after_unconfirmed=samples[-1] if samples else None,
+        server_draft={"status": draft_status, "response": draft},
         toast_containing_backend_message=toast_seen,
         pane_after_first_send=pane_after_first[-3000:],
     )
@@ -381,14 +411,14 @@ def main() -> None:
     submit = next((entry for entry in journal if entry.get("type") == "submit" and entry.get("display_text") == mark1), None)
     all_rows_status, all_sessions = http("GET", "/api/sessions")
     verdict_holders = [candidate.get("session_id") for candidate in (all_sessions.get("sessions") if isinstance(all_sessions, dict) else []) if candidate.get("send_verdict")]
-    correlation_direct = bool(submit and isinstance(verdict, dict) and submit.get("id") == verdict.get("send_id"))
-    correlation_fallback = bool(isinstance(verdict, dict) and verdict.get("send_id") and verdict_holders == [sid])
+    browser_posts = [post for post in ab_eval('window.udvSendRequests || []') if post.get("text") == mark1]
+    browser_send_id = browser_posts[0].get("send_id") if len(browser_posts) == 1 else None
+    correlation_direct = bool(submit and browser_send_id and isinstance(verdict, dict) and browser_send_id == verdict.get("send_id"))
     report["evidence"]["send_id_correlation"] = {
         "journal_submit": submit,
         "verdict_send_id": verdict.get("send_id") if isinstance(verdict, dict) else None,
-        "journal_submit_id_matches_verdict": correlation_direct,
-        "fallback_used": not correlation_direct,
-        "fallback_proof": "verdict id is non-empty and this is the only session with a verdict",
+        "journal_text_and_browser_post_correlate_verdict": correlation_direct,
+        "browser_posts": browser_posts,
         "verdict_holders": verdict_holders,
     }
 
@@ -399,24 +429,38 @@ def main() -> None:
         "prompt_absent_from_all_pi_jsonl": not mark1_occurrences,
         "searched_jsonl_files": jsonl_paths,
         "pane_capture": "pane-before-send.txt",
+        "send_to_log_check_seconds": round(time.time() - send_started, 3),
     }
     # The session has never shown backend turn activity, so the extended
     # first-send quiet window (default 15s) must be what fired — a latency near
     # the legacy 3s window would mean the cold-preflight fix is not in effect.
     latency_in_extended_window = isinstance(verdict_latency, (int, float)) and verdict_latency >= 14.0
-    scenario2 = bool(isinstance(verdict, dict) and verdict.get("verdict") == "undelivered" and isinstance(verdict.get("send_id"), str) and verdict.get("send_id") and isinstance(verdict.get("ts"), (int, float)) and (correlation_direct or correlation_fallback) and latency_in_extended_window)
-    report["scenarios"]["2_server_publishes_undelivered_verdict"] = {
+    scenario2 = bool(isinstance(verdict, dict) and verdict.get("verdict") == "unconfirmed" and verdict.get("reason") == "silence" and isinstance(verdict.get("ts"), (int, float)) and correlation_direct and latency_in_extended_window)
+    report["scenarios"]["2_server_publishes_unconfirmed_silence"] = {
         "pass": scenario2,
         "row_send_verdict": verdict,
         "verdict_latency_seconds": verdict_latency,
         "verdict_latency_in_extended_first_send_window": latency_in_extended_window,
-        "send_id_correlation": "journal-id" if correlation_direct else "fallback-only-verdict-holder",
+        "journal_text_and_browser_post_correlate_verdict": correlation_direct,
     }
-    scenario3 = bool(restored and toast_seen and ab_eval('document.querySelector("#msg").value') == mark1)
-    report["scenarios"]["3_browser_restores_composer_and_toasts"] = {
+    survival_started = time.time()
+    survival_samples = []
+    while time.time() - survival_started < 10:
+        poll_status, _ = http("GET", "/api/sessions")
+        state = ab_eval("""(() => { const row = [...document.querySelectorAll('.msg.user[data-unconfirmed="1"]')].find(e => e.textContent.includes(%s)); const note = row && row.querySelector('.pendingNote'); return {marked: !!note, note: note ? note.textContent : null, composer: document.querySelector('#msg').value, toast: (document.querySelector('#toast') || {}).textContent || ''}; })()""" % json.dumps(mark1))
+        survival_samples.append({"elapsed_seconds": round(time.time() - survival_started, 3), "poll_status": poll_status, **state})
+        time.sleep(0.5)
+    dump_json("unconfirmed-survival-poll.json", survival_samples)
+    final_state = samples[-1] if samples else {}
+    draft_clear = draft_status == 200 and isinstance(draft, dict) and mark1 not in draft.get("text", "")
+    scenario3 = bool(final_state.get("composer") == "" and final_state.get("marked") and final_state.get("note") == "not confirmed — ↑ recalls it" and not toast_seen and draft_clear and bool(survival_samples) and all(item["poll_status"] == 200 and item["marked"] and item["note"] == "not confirmed — ↑ recalls it" and item["composer"] == "" and "did not reach the backend" not in item["toast"] for item in survival_samples))
+    report["scenarios"]["3_browser_marks_unconfirmed_without_restoring"] = {
         "pass": scenario3,
-        "composer_value": ab_eval('document.querySelector("#msg").value'),
+        "browser_state": final_state,
         "toast_seen": toast_seen,
+        "server_draft_excludes_prompt": draft_clear,
+        "survival_samples": survival_samples,
+        "observation_seconds": round(time.time() - send_started, 3),
         "screenshots": ["browser-after-first-send.png", "browser-after-verdict.png"],
     }
 
@@ -438,6 +482,7 @@ def main() -> None:
     report["scenarios"]["1b_gate_produces_no_acceptance_receipt"] = {
         "pass": not gate_receipts,
         "receipt_candidates_for_swallowed_prompt": gate_receipts,
+        "send_to_receipt_check_seconds": round(time.time() - send_started, 3),
         "artifact_names": sorted(gate_bridge["bridge"]),
     }
 
@@ -476,6 +521,89 @@ def main() -> None:
         "verdict_after_second_send": verdict2,
         "negative_send_id": send2_id,
         "waited_seconds_after_second_send": round(time.time() - second_started, 3),
+    }
+
+    # Disable Pi's submit binding in a new process: the injected prompt remains
+    # visibly in its editor, direct evidence that no agent turn started.
+    keybindings = "/home/tester/.pi/agent/keybindings.json"
+    dx("printf '%s' '{\"tui.input.submit\":[]}' > " + shlex.quote(keybindings))
+    try:
+        editor_swallow_scenario()
+    finally:
+        dx("rm -f " + shlex.quote(keybindings))
+
+
+def editor_swallow_scenario() -> None:
+    cwd = "/home/tester/proj-editor"
+    dx("mkdir -p " + shlex.quote(cwd) + "; rm -f /home/tester/.pi/agent/tools/legacy-custom-tool.js")
+    status, launch = http("POST", "/api/sessions", {"cwd": cwd, "agent_backend": "pi", "model_provider": "fake", "model": "fake-1", "create_in_tmux": True})
+    if status != 200:
+        fail(f"editor session launch failed: {status} {launch}")
+    row = wait_for(lambda: next((r for r in (http("GET", "/api/sessions")[1] or {}).get("sessions", []) if r.get("cwd") == cwd), None), 90, 0.25, "editor session listed")
+    if not row:
+        fail("editor session not listed")
+    sid = row["session_id"]
+    target = stable_tmux_target(row)
+    broker_pid = row.get("broker_pid")
+    socket_path = f"{BRIDGE_DIR}/broker-{broker_pid}.json.bridge.sock"
+    probe_script = """import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1])
+s.sendall(b'{"op":"input_state"}\\n'); print(s.recv(65536).decode())
+"""
+    def input_state():
+        raw = dx("python3 -c " + shlex.quote(probe_script) + " " + shlex.quote(socket_path))
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return {"error": raw}
+    if not wait_for(lambda: input_state().get("ok") is True, 40, 0.25, "editor bridge ready"):
+        fail(f"editor bridge unavailable: {input_state()}")
+    selector = f'#sessions .session[data-session-id="{sid}"]'
+    if not wait_for(lambda: ab_eval(f'Boolean(document.querySelector({json.dumps(selector)}))'), 30, 0.25, "editor session card"):
+        fail("browser did not render editor session")
+    ab("click", selector)
+    if not wait_for(lambda: ab_eval('!document.querySelector("#msg").disabled'), 25, 0.25, "editor composer enabled"):
+        fail("editor composer did not become enabled")
+    mark = f"UDV-editor-swallowed-{int(time.time() * 1000)}"
+    ab("click", "#msg")
+    ab("press", "Control+a")
+    ab("press", "Delete")
+    ab("type", "#msg", mark)
+    started = time.time()
+    ab("click", "#sendBtn")
+    submit = wait_for(lambda: next((e for e in journal_rows(sid) if e.get("type") == "submit" and e.get("display_text") == mark), None), 10, 0.1, "editor send journal submit")
+    posts = [post for post in ab_eval('window.udvSendRequests || []') if post.get("text") == mark]
+    send_id = posts[0].get("send_id") if len(posts) == 1 else None
+    samples = []
+    toast_seen = None
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        state = ab_eval("""(() => { const m = document.querySelector('#msg'); const t = document.querySelector('#toast'); return {composer: m ? m.value : null, toast: t ? t.textContent : null}; })()""")
+        current = session_row(sid)
+        verdict = current.get("send_verdict") if current else None
+        samples.append({"elapsed_seconds": round(time.time() - started, 3), **state, "send_verdict": verdict})
+        if "did not reach the backend" in (state.get("toast") or ""):
+            toast_seen = state["toast"]
+        if isinstance(verdict, dict) and verdict.get("send_id") == send_id and state.get("composer") == mark and toast_seen:
+            break
+        if isinstance(verdict, dict) and verdict.get("send_id") == send_id and verdict.get("verdict") == "unconfirmed":
+            break
+        time.sleep(0.25)
+    final = samples[-1] if samples else {}
+    verdict = final.get("send_verdict") or {}
+    pane_text = pane(target)
+    bridge = input_state()
+    user_row = pi_user_row(mark)
+    dump_json("editor-verdict-poll.json", samples)
+    dump_json("editor-bridge-input-state.json", bridge)
+    (ART / "editor-pane-after-send.txt").write_text(pane_text)
+    ab("screenshot", "--full", str(ART / "browser-after-editor-verdict.png"))
+    latency = round(verdict["ts"] - started, 3) if isinstance(verdict.get("ts"), (int, float)) else None
+    report["scenarios"]["4b_editor_holds_text_restores_draft"] = {
+        "pass": bool(submit and send_id and verdict.get("send_id") == send_id and verdict.get("verdict") == "undelivered" and verdict.get("reason") == "editor_holds_text" and final.get("composer") == mark and toast_seen and not user_row and mark in pane_text and bridge.get("editorText") == mark),
+        "prompt": mark, "journal_submit": submit, "browser_posts": posts, "row_send_verdict": verdict,
+        "verdict_latency_seconds": latency, "composer_value": final.get("composer"), "toast_seen": toast_seen,
+        "pi_user_row": user_row, "bridge_input_state": bridge, "pane_text": pane_text,
     }
 
 
@@ -885,7 +1013,7 @@ def fresh_send_scenario(*, key: str, cwd: str, prompt_kind: str, suppress_workin
     if not row:
         fail(f"{key}: session never appeared")
     sid5 = row["session_id"]
-    target5 = f"{row.get('tmux_session')}:{row.get('tmux_window')}"
+    target5 = stable_tmux_target(row)
     evidence.update(session_id=sid5, tmux_target=target5)
 
     # Wait until Pi's TUI is up and no gate is present.
@@ -1203,7 +1331,7 @@ def fresh_send_scenario(*, key: str, cwd: str, prompt_kind: str, suppress_workin
 
 FRESH_SCENARIOS = (
     # The product path: Pi renders its working indicator, the rollout is late.
-    dict(key="5_slow_first_reply_of_fresh_session_is_not_undelivered", cwd="/home/tester/proj2", prompt_kind="plain", suppress_working=False),
+    dict(key="5_slow_first_reply_of_fresh_session_has_no_verdict", cwd="/home/tester/proj2", prompt_kind="plain", suppress_working=False),
     # Decisive control: no working indicator at all, so only the receipt can
     # keep the latch from settling inside the rollout-free window.
     dict(key="6_working_indicator_suppressed_receipt_alone_prevents_verdict", cwd="/home/tester/proj3", prompt_kind="plain", suppress_working=True),
