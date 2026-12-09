@@ -84,4 +84,11 @@ def test_sessiond_sweep_settles_send_latch_with_settings_only_growth(tmp_path: P
     assert state.busy is False
     assert state.last_interrupted_idle_ts > 0.0
     assert state.send_latch_id is None
-    assert state.send_verdict == {"send_id": "sessiond-send", "verdict": "undelivered", "ts": settled_at}
+    # sessiond has no backend-side probe, so silence only ever yields the
+    # honest "unconfirmed" claim; a give-back needs positive proof.
+    assert state.send_verdict == {
+        "send_id": "sessiond-send",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": settled_at,
+    }

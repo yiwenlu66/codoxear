@@ -170,6 +170,30 @@ def mark_backend_ready(st: "State", now_ts: float) -> None:
         st.backend_ready_ts = now_ts
 
 
+def latch_quiet_seconds(
+    st: "State",
+    *,
+    busy_quiet_seconds: float,
+    first_send_quiet_seconds: float | None = None,
+) -> float:
+    """How long an armed send latch may stay silent before it is judged.
+
+    A first prompt's cold preflight (provider/auth/model resolution, attachment
+    reads) produces zero turn-activity evidence until it finishes: the bridge
+    receipt, the Working indicator, and the first persisted rows all post-date
+    it. Measured live at 1.8-3.3s, this straddles the normal quiet window, so a
+    process that has never shown backend turn activity waits longer before it
+    judges its first send at all.
+
+    This window is a *judging* delay, never proof of anything: the verdict
+    itself needs positive evidence (see ``undelivered_evidence``).
+    """
+    quiet_seconds = busy_quiet_seconds
+    if st.send_latch_id and not st.backend_turn_activity_seen and first_send_quiet_seconds is not None:
+        quiet_seconds = max(quiet_seconds, first_send_quiet_seconds)
+    return quiet_seconds
+
+
 def _should_clear_busy_state(
     st: "State",
     now_ts: float,
@@ -180,16 +204,11 @@ def _should_clear_busy_state(
 ) -> bool:
     if not st.busy:
         return False
-    quiet_seconds = busy_quiet_seconds
-    if st.send_latch_id and not st.backend_turn_activity_seen and first_send_quiet_seconds is not None:
-        # A first prompt's cold preflight (provider/auth/model resolution,
-        # attachment reads) produces zero turn-activity evidence until it
-        # finishes: the bridge receipt, the Working indicator, and the first
-        # persisted rows all post-date it. Measured live at 1.8-3.3s, this
-        # straddles the normal quiet window and publishes false undelivered
-        # verdicts, so a session that has never shown backend turn activity
-        # waits longer before judging its first send swallowed.
-        quiet_seconds = max(quiet_seconds, first_send_quiet_seconds)
+    quiet_seconds = latch_quiet_seconds(
+        st,
+        busy_quiet_seconds=busy_quiet_seconds,
+        first_send_quiet_seconds=first_send_quiet_seconds,
+    )
     if st.last_pi_error_probe_ts > 0.0:
         if st.pi_retry_status_active:
             return False
@@ -249,16 +268,23 @@ def arm_send_latch(
     text: str,
     prev_busy: bool,
     prev_turn_open: bool,
+    ui_prompt_open: bool = False,
 ) -> None:
     """Associate an idle-origin prompt with the broker's send-latch verdict.
 
     The caller has already validated ``send_id`` at the control boundary. A
     published verdict deliberately survives later sends: the browser matches
-    it by id, and a new undelivered send replaces it only when its own latch
-    settles.
+    it by id, and a new verdict replaces it only when its own latch settles.
+
+    ``ui_prompt_open`` is the bridge's answer at injection time: a blocking
+    ``ctx.ui`` prompt owns the keyboard, so the keys this send injects go to
+    that dialog instead of the agent loop. That is positive proof the
+    submission was not delivered, and it must be captured now because the
+    dialog may be closed by the time the latch is judged.
     """
     st.send_latch_accepted = False
     st.send_latch_text_sha256 = None
+    st.send_latch_editor_probe_done = False
     if (
         isinstance(send_id, str)
         and bool(send_id)
@@ -267,11 +293,15 @@ def arm_send_latch(
         and not text.lstrip().startswith("/")
     ):
         st.send_latch_id = send_id
+        st.send_latch_text = text
+        st.send_latch_ui_prompt_at_send = bool(ui_prompt_open)
         # This digest is consumed only by the Pi receipt path. Preserve inner
         # whitespace; normalize only the outer whitespace Pi's TUI trims.
         st.send_latch_text_sha256 = hashlib.sha256(text.strip(_PI_TUI_TRIM_CHARS).encode("utf-8")).hexdigest()
     else:
         st.send_latch_id = None
+        st.send_latch_text = ""
+        st.send_latch_ui_prompt_at_send = False
 
 
 def apply_pi_prompt_receipt(st: "State", receipt: tuple[str, int] | None) -> None:
@@ -292,7 +322,75 @@ def apply_pi_prompt_receipt(st: "State", receipt: tuple[str, int] | None) -> Non
     st.send_latch_accepted = True
 
 
-def _mark_busy_state_idle(st: "State", now_ts: float) -> None:
+# Verdict reasons that are positive proof the submission never reached the
+# backend's agent loop. Anything else (silence) is not a delivery claim.
+UNDELIVERED_UI_PROMPT = "ui_prompt"
+UNDELIVERED_EDITOR_HOLDS_TEXT = "editor_holds_text"
+_UNVERIFIED_SILENCE = "silence"
+
+
+def _normalize_probe_text(text: str) -> str:
+    return " ".join(text.split())
+
+
+def editor_still_holds_text(editor_text: str, sent_text: str) -> bool:
+    """Whether Pi's input editor still holds exactly the prompt this send injected.
+
+    A real submit clears Pi's editor, so the text still sitting there after the
+    quiet window proves the submission never happened. The comparison ignores
+    whitespace layout only (a paste reflows lines); it requires the editor to
+    hold *this* text and nothing else, because containment would make a short
+    prompt ("ok") match the user's next, longer draft and turn it into a false
+    verdict. Anything the comparison cannot confirm is simply not evidence.
+    """
+    sent = _normalize_probe_text(sent_text)
+    if not sent:
+        return False
+    return _normalize_probe_text(editor_text) == sent
+
+
+def undelivered_evidence(st: "State", *, editor_text: str | None) -> str | None:
+    """Positive proof the armed send was not delivered, or ``None``.
+
+    Silence is never evidence: a backend that is still in cold preflight
+    (provider/auth/model resolution, ``before_agent_start`` hooks) produces the
+    same absence as a backend that never read the prompt, and the preflight
+    latency is unbounded. Only the two facts below distinguish them.
+    """
+    if not st.send_latch_id:
+        return None
+    if st.send_latch_ui_prompt_at_send:
+        return UNDELIVERED_UI_PROMPT
+    if editor_text is not None and editor_still_holds_text(editor_text, st.send_latch_text):
+        return UNDELIVERED_EDITOR_HOLDS_TEXT
+    return None
+
+
+SEND_VERDICT_SCHEMA = 2
+
+# The only two facts that prove a submission never reached the agent loop.
+DELIVERY_PROOF_REASONS = frozenset({UNDELIVERED_UI_PROMPT, UNDELIVERED_EDITOR_HOLDS_TEXT})
+
+
+def send_verdict_for_peer(st: "State", *, peer_schema: int) -> dict[str, Any] | None:
+    """The delivery claim this peer can act on without misreading it.
+
+    Schema 1 peers know only ``undelivered`` and retract the browser's prompt on
+    it, so an unverified judgement must not be published to them at all: silence
+    then reaches the browser as no verdict, which is the old behaviour minus the
+    false retraction. A verified ``undelivered`` is safe for both schemas.
+    """
+    verdict = st.send_verdict if isinstance(st.send_verdict, dict) else None
+    if verdict is None:
+        return None
+    out = dict(verdict)
+    verified = out.get("verdict") == "undelivered" and out.get("reason") in DELIVERY_PROOF_REASONS
+    if not verified and int(peer_schema or 0) < SEND_VERDICT_SCHEMA:
+        return None
+    return out
+
+
+def _mark_busy_state_idle(st: "State", now_ts: float, *, editor_text: str | None = None) -> None:
     interrupted_idle = st.turn_open and st.last_interrupt_request_ts > 0.0
     terminal_error_idle = st.turn_open and st.last_pi_error_probe_ts > 0.0 and not st.pi_retry_status_active
     latch_start_ts = send_latch_window_start_ts(st)
@@ -303,13 +401,20 @@ def _mark_busy_state_idle(st: "State", now_ts: float) -> None:
         and latch_start_ts is not None
         and st.last_turn_activity_ts <= latch_start_ts
     )
-    if latch_settled_idle:
-        if isinstance(st.send_latch_id, str) and st.send_latch_id:
-            st.send_verdict = {
-                "send_id": st.send_latch_id,
-                "verdict": "undelivered",
-                "ts": now_ts,
-            }
+    if latch_settled_idle and isinstance(st.send_latch_id, str) and st.send_latch_id:
+        # One policy, one place: the injection-time dialog fact lives on the
+        # latch and the editor reading is the caller's raw probe output.
+        proof = undelivered_evidence(st, editor_text=editor_text)
+        # The latch settled with zero turn evidence since the send. That is a
+        # statement about what this broker has seen, not about what the backend
+        # did: publish the claim it can support. Only positive proof of
+        # non-delivery may ask the browser to take the prompt back.
+        st.send_verdict = {
+            "send_id": st.send_latch_id,
+            "verdict": "undelivered" if proof else "unconfirmed",
+            "reason": proof or _UNVERIFIED_SILENCE,
+            "ts": now_ts,
+        }
     st.busy = False
     st.turn_open = False
     st.turn_has_completion_candidate = False
@@ -328,8 +433,11 @@ def _mark_busy_state_idle(st: "State", now_ts: float) -> None:
     # One armed latch can publish at most one verdict; any idle transition
     # retires its receipt correlation too.
     st.send_latch_id = None
+    st.send_latch_text = ""
     st.send_latch_text_sha256 = None
     st.send_latch_accepted = False
+    st.send_latch_ui_prompt_at_send = False
+    st.send_latch_editor_probe_done = False
 
 
 def _reopen_turn_on_activity(st: "State") -> None:
@@ -350,8 +458,11 @@ def _close_turn_state(st: "State") -> None:
     st.last_interrupted_idle_ts = 0.0
     st.last_turn_activity_ts = 0.0
     st.send_latch_id = None
+    st.send_latch_text = ""
     st.send_latch_text_sha256 = None
     st.send_latch_accepted = False
+    st.send_latch_ui_prompt_at_send = False
+    st.send_latch_editor_probe_done = False
 
 
 def _apply_rollout_obj_to_state(st: "State", obj: dict[str, Any], now_ts: float) -> None:
@@ -630,7 +741,19 @@ class State:
     send_latch_log_off: int | None = None
     send_latch_activity_ts: float | None = None
     send_latch_id: str | None = None
+    # The committed text this send injected (attachment prefix included). Used
+    # only to compare against Pi's live editor content: text still there after
+    # the quiet window proves the submission never happened.
+    send_latch_text: str = ""
     send_latch_text_sha256: str | None = None
+    # A blocking ``ctx.ui`` prompt owned the keyboard when this send was
+    # injected, so the injected keys went to that dialog instead of the agent
+    # loop. Positive proof of non-delivery, captured at injection time because
+    # the dialog may be closed long before the latch is judged.
+    send_latch_ui_prompt_at_send: bool = False
+    # The editor probe is asked at most once per latch, after the quiet window
+    # has already elapsed, so a slow preflight costs no repeated RPCs.
+    send_latch_editor_probe_done: bool = False
     send_latch_accepted: bool = False
     # First moment the backend was observed able to read input (a bound log, or
     # Pi's live bridge marker written from session_start). 0.0 means "never".

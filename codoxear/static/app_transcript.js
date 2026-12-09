@@ -58,6 +58,11 @@
       pendingElement.style.opacity = "1";
       pendingElement.removeAttribute("data-local-id");
       pendingElement.removeAttribute("data-pending");
+      // The log row is the truth, so any "not confirmed" mark from an earlier
+      // broker judgement is retired with the pending state that carried it.
+      pendingElement.removeAttribute("data-unconfirmed");
+      const staleNote = pendingElement.querySelector(".pendingNote");
+      if (staleNote) staleNote.remove();
 
       const markdownElement = pendingElement.querySelector(".md");
       if (markdownElement && typeof event.text === "string") {
@@ -1424,6 +1429,9 @@
         loose: normalizePendingText(raw),
         t0: Number(t0 || 0),
         text: raw,
+        // Set when the broker judged this send with no delivery evidence: the
+        // echo stays (the text may still be in flight) and says so.
+        unconfirmed: false,
       };
       pendingUsers.push(item);
       return clonePending(item);
@@ -1448,6 +1456,17 @@
       }
       pendingUsers = kept;
       return dropped;
+    }
+
+    function markPendingUnconfirmed(sessionId, localId) {
+      const id = Number(localId);
+      if (!sessionId || !Number.isFinite(id)) return null;
+      for (const item of pendingUsers) {
+        if (!item || item.sessionId !== sessionId || Number(item.id) !== id) continue;
+        item.unconfirmed = true;
+        return clonePending(item);
+      }
+      return null;
     }
 
     function hasPendingForSession(sessionId) {
@@ -1494,6 +1513,7 @@
     return Object.freeze({
       addPendingUser,
       dropPendingUsers,
+      markPendingUnconfirmed,
       hasPendingForSession,
       isAdjacentAssistantDuplicateEvent,
       isDuplicateEvent,

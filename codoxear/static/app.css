@@ -1873,6 +1873,16 @@
       .msg.user .ts {
         color: var(--text-timestamp);
       }
+      /* A pending echo whose send the broker could not confirm. The row is kept
+         (silence is not proof of failure) and names the recall affordance. */
+      .msg.user[data-unconfirmed] .pendingNote {
+        display: block;
+        margin-top: var(--space-3);
+        font-family: var(--font-ui);
+        font-size: var(--font-xs);
+        font-style: italic;
+        color: var(--text-timestamp);
+      }
       .md p {
         margin: 0 0 var(--space-4) 0;
       }

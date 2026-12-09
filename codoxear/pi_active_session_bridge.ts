@@ -16,6 +16,9 @@ type ThinkingLevel =
 
 type ExtensionUI = {
 	notify(message: string, type?: "info" | "warning" | "error"): void;
+	// Present on an interactive TUI. Absent in headless/SDK hosts, where there
+	// is no editor to read.
+	getEditorText?(): string;
 };
 
 type ExtensionContext = {
@@ -102,6 +105,20 @@ type ExtensionAPI = {
 		},
 	): void;
 	on(
+		event: "ui_prompt_start",
+		handler: (
+			event: { type: "ui_prompt_start"; kind?: string; title?: string },
+			ctx: ExtensionContext,
+		) => void,
+	): void;
+	on(
+		event: "ui_prompt_end",
+		handler: (
+			event: { type: "ui_prompt_end"; kind?: string; title?: string },
+			ctx: ExtensionContext,
+		) => void,
+	): void;
+	on(
 		event: "session_shutdown",
 		handler: (
 			event: {
@@ -135,7 +152,7 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 // Bumped when a new control op or capability is added. Codoxear gates every
 // bridge-backed control on both this version and the matching caps feature, so
 // a session running an older bridge simply reports the capability as absent.
-const BRIDGE_VERSION = 5;
+const BRIDGE_VERSION = 6;
 const BRIDGE_FEATURES: readonly string[] = [
 	"effort",
 	"thinking",
@@ -143,6 +160,10 @@ const BRIDGE_FEATURES: readonly string[] = [
 	"send",
 	"interrupt",
 	"state",
+	// `input_state`: the broker asks whether a blocking dialog owns the keyboard
+	// and what the core editor still holds. This is the only positive evidence
+	// that a submitted prompt was swallowed instead of merely slow.
+	"input-state",
 ];
 // One factory invocation is one Pi session runtime, including in SDK hosts.
 // Only immutable constants live outside this closure: a process is not a session.
@@ -156,6 +177,12 @@ function createBridge(pi: ExtensionAPI, source: "global" | "injected"): void {
 	let registeredSessionId: string | undefined;
 	let stopped = false;
 	let unsubscribeBrokerClaim: (() => void) | undefined;
+	// A blocking ctx.ui prompt owns the keyboard. Keys the broker injects while
+	// this is open go to that dialog, never to the agent loop, which is exactly
+	// the state that made a confirmed send silently disappear.
+	let uiPromptOpen = false;
+	let uiPromptKind = "";
+	let uiPromptTitle = "";
 	const brokerManagers = new WeakSet<object>();
 	const brokerClaimChannel = "codoxear:broker-bridge-owner:v1";
 	let processStart: string | undefined;
@@ -533,7 +560,7 @@ function createBridge(pi: ExtensionAPI, source: "global" | "injected"): void {
 			request && typeof request === "object"
 				? (request as { op?: unknown }).op
 				: undefined;
-		if (["state", "interrupt", "send"].includes(String(op)) && !activeCtx)
+		if (["state", "interrupt", "send", "input_state"].includes(String(op)) && !activeCtx)
 			return { ok: false, error: "session not ready", pid: process.pid };
 		const expectedInstance = (request as { instanceId?: unknown }).instanceId;
 		if (expectedInstance && expectedInstance !== instanceId)
@@ -574,6 +601,32 @@ function createBridge(pi: ExtensionAPI, source: "global" | "injected"): void {
 				pid: process.pid,
 				instanceId,
 				delivery: busy ? "steer" : "turn",
+			};
+		}
+		if (op === "input_state") {
+			let editorText: string | null = null;
+			try {
+				if (typeof activeCtx.ui.getEditorText === "function") {
+					const raw = activeCtx.ui.getEditorText();
+					// A reading the broker cannot compare is not a reading: an
+					// oversized editor reports null (no evidence) rather than a
+					// truncated prefix that would still "contain" the prompt.
+					if (typeof raw === "string")
+						editorText = raw.length > 16384 ? null : raw;
+				}
+			} catch {
+				// No live editor: absence of a reading is not evidence of anything.
+			}
+			return {
+				ok: true,
+				pid: process.pid,
+				...(external ? { instanceId } : {}),
+				editorText,
+				uiPrompt: {
+					open: uiPromptOpen,
+					kind: uiPromptKind,
+					title: uiPromptTitle,
+				},
 			};
 		}
 		if (op === "get_session_name") {
@@ -680,6 +733,9 @@ function createBridge(pi: ExtensionAPI, source: "global" | "injected"): void {
 
 	function cleanupBridge() {
 		stopped = true;
+		uiPromptOpen = false;
+		uiPromptKind = "";
+		uiPromptTitle = "";
 		process.removeListener("exit", cleanupBridge);
 		try {
 			unsubscribeBrokerClaim?.();
@@ -803,6 +859,16 @@ function createBridge(pi: ExtensionAPI, source: "global" | "injected"): void {
 		startSessionRuntime(ctx, "agent_start"),
 	);
 	pi.on("agent_end", (_event, ctx) => startSessionRuntime(ctx, "agent_end"));
+	pi.on("ui_prompt_start", (event) => {
+		uiPromptOpen = true;
+		uiPromptKind = typeof event.kind === "string" ? event.kind : "";
+		uiPromptTitle = typeof event.title === "string" ? event.title : "";
+	});
+	pi.on("ui_prompt_end", () => {
+		uiPromptOpen = false;
+		uiPromptKind = "";
+		uiPromptTitle = "";
+	});
 	pi.on("message_start", (event, ctx) => {
 		if (stopped) return;
 		activeCtx = ctx;

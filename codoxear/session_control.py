@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, MutableMapping
 import sys
 
+from .broker_turn_state import SEND_VERDICT_SCHEMA
 from .post_log_recovery import compose_post_log_bound_failure_record
 from .post_log_recovery import log_needs_post_log_bound_recovery
 from .session_model import Session
@@ -94,7 +95,11 @@ class SessionControlCoordinator:
     def get_state(self, session_id: str) -> dict[str, Any]:
         session, sock = self._session_and_sock(session_id)
         try:
-            response = self.sock_call(sock, {"cmd": "state"}, timeout_s=1.5)
+            response = self.sock_call(
+                sock,
+                {"cmd": "state", "verdict_schema": SEND_VERDICT_SCHEMA},
+                timeout_s=1.5,
+            )
         except Exception:
             if self._dead_processes(session):
                 self._drop_dead_session(session_id, session, sock, clear_deleted_state=True, stage="session_control_state_after_log_bind")

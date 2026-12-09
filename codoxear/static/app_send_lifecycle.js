@@ -44,7 +44,7 @@
     const {
       activeTranscriptSnapshot, updateSessionTranscriptSlot, resetChatRenderState,
       getSessionTranscriptSlot, beginTranscriptRenewal,
-      dropPendingUserRows, appendTailSnapshotEvents, initPageLimit, typingRowRuntime,
+      dropPendingUserRows, markPendingUserUnconfirmed, appendTailSnapshotEvents, initPageLimit, typingRowRuntime,
       transcriptSlotRuntime, transcriptEventRuntime, transcriptScrollRuntime, isTranscriptRenewalCommand,
       transcriptView, updateTypingStatsFromSession
     } = transcript;
@@ -135,6 +135,7 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
     if (pendingRow) pendingRow.remove();
     else pendingEl.remove();
   },
+  markPendingUserUnconfirmed: (sessionId, localId) => markPendingUserUnconfirmed(sessionId, localId),
   hasPendingForSession: (sessionId) => transcriptEventRuntime.hasPendingForSession(sessionId),
   restoreUndeliveredDraft,
   reviewCommentsStore,

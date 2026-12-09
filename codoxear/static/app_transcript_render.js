@@ -699,6 +699,31 @@ function appendTailSnapshotEvents(sessionId, events, { session = null, identityD
   });
 }
 
+// A pending echo whose send the broker judged without delivery evidence. The
+// echo is deliberately kept: silence is not proof of failure, and the log row
+// replaces it (consumePendingUserIfMatches) the moment it really lands.
+const UNCONFIRMED_PENDING_NOTE = "not confirmed — ↑ recalls it";
+
+function applyPendingUnconfirmedNote(localId) {
+  const key = String(localId);
+  const bubble = chatInner.querySelector(`.msg.user[data-local-id="${key}"]`);
+  if (!bubble || bubble.getAttribute("data-unconfirmed") === "1") return false;
+  bubble.setAttribute("data-unconfirmed", "1");
+  const note = document.createElement("span");
+  note.className = "pendingNote";
+  note.setAttribute("role", "note");
+  note.textContent = UNCONFIRMED_PENDING_NOTE;
+  bubble.appendChild(note);
+  return true;
+}
+
+function markPendingUserUnconfirmed(sessionId, localId) {
+  const item = transcriptEventRuntime.markPendingUnconfirmed(sessionId, localId);
+  if (!item) return false;
+  if (sessionState.get("selected") === sessionId) applyPendingUnconfirmedNote(localId);
+  return true;
+}
+
 function restorePendingUserRowsForSession(sessionId) {
   if (!sessionId) return;
   const slot = getSessionTranscriptSlot(sessionId);
@@ -707,6 +732,7 @@ function restorePendingUserRowsForSession(sessionId) {
     if (!item || !item.id) continue;
     if (chatInner.querySelector(`.msg.user[data-local-id="${item.id}"]`)) continue;
     appendEvent({ role: "user", text: item.text, pending: true, localId: item.id, ts: item.t0 });
+    if (item.unconfirmed) applyPendingUnconfirmedNote(item.id);
   }
 }
 
@@ -936,7 +962,7 @@ function prependOlderEvents(events, { preserveViewport = false, historyCursor = 
       applySessionListTranscriptIdentity, updateTypingStatsFromSession,
       appendEvent, normalizedTranscriptEvents, renderTranscript, renderDetachedTranscriptWindow,
       saveTranscriptPosition, restoreTranscriptPosition, clearTranscriptPosition,
-      prependOlderEvents, dropPendingUserRows, restorePendingUserRowsForSession,
+      prependOlderEvents, dropPendingUserRows, markPendingUserUnconfirmed, restorePendingUserRowsForSession,
       renderedMessageRows, loadedUserMessageRows, loadedCopyMessageRows, loadedUserJumpTarget,
       loadedCopyJumpTarget, rowSearchText, firstVisibleMessageRow, prefersReducedMotion,
       updateChatNavButtons, closeChatSearch, openChatSearch, clearChatSearchMarks,

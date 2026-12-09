@@ -81,6 +81,8 @@ from codoxear.codex_live_control import update_codex_thread_settings
 from codoxear.broker_control import _handle_broker_control_connection
 from codoxear.broker_terminal import _reply_to_terminal_queries
 from codoxear.backend_session_name import read_last_backend_session_name
+from codoxear.pi_bridge_control import bridge_input_state
+from codoxear.pi_bridge_control import PiInputState
 from codoxear.pi_bridge_control import set_bridge_session_name
 from codoxear.broker_turn_state import INTERRUPT_HINT_TAIL_MAX
 from codoxear.broker_turn_state import State
@@ -93,7 +95,9 @@ from codoxear.broker_turn_state import _should_clear_busy_state as _should_clear
 from codoxear.broker_turn_state import _strip_ansi
 from codoxear.broker_turn_state import _update_busy_from_pty_text
 from codoxear.broker_turn_state import apply_pi_prompt_receipt
+from codoxear.broker_turn_state import latch_quiet_seconds
 from codoxear.broker_turn_state import mark_backend_ready
+from codoxear.broker_turn_state import send_latch_window_start_ts
 from codoxear.cc_live_settings import cc_settings_mtime_ns
 from codoxear.cc_live_settings import changed_cc_settings_reasoning_effort
 from codoxear.util import default_app_dir as _default_app_dir
@@ -997,8 +1001,71 @@ class Broker:
             except OSError:
                 break
 
+    def _probe_pi_input_state(self) -> PiInputState | None:
+        """Ask the live Pi bridge about its dialog/editor state, or ``None``.
+
+        Never raises and never blocks a judgement: a probe that cannot answer is
+        "no evidence", which is the fail-closed direction.
+        """
+        if AGENT_BACKEND != "pi":
+            return None
+        with self._lock:
+            st = self.state
+            pid = st.codex_pid if st else 0
+        if not pid:
+            return None
+        try:
+            return bridge_input_state(self.pi_active_session_marker_path, expected_pid=pid, timeout_s=0.4)
+        except Exception:
+            return None
+
+    def _probe_editor_before_judging(self, now_ts: float) -> str | None:
+        """Read Pi's editor once, just before a silent latch would be judged.
+
+        The probe is deferred until the quiet window has already elapsed, so a
+        slow backend preflight costs exactly one probe instead of one per sweep
+        tick. ``None`` (no probe, or a probe that could not answer) carries no
+        evidence either way.
+        """
+        if AGENT_BACKEND != "pi":
+            return None
+        with self._lock:
+            st = self.state
+            if not st or not st.send_latch_id or st.send_latch_accepted:
+                return None
+            # A dialog seen at injection is already proof; nothing to ask.
+            if st.send_latch_ui_prompt_at_send or st.send_latch_editor_probe_done:
+                return None
+            window_start_ts = send_latch_window_start_ts(st)
+            if window_start_ts is None:
+                return None
+            quiet_seconds = latch_quiet_seconds(
+                st,
+                busy_quiet_seconds=BUSY_QUIET_SECONDS,
+                first_send_quiet_seconds=FIRST_SEND_QUIET_SECONDS,
+            )
+            if (now_ts - window_start_ts) < quiet_seconds:
+                return None
+            st.send_latch_editor_probe_done = True
+            send_id = st.send_latch_id
+        probed = self._probe_pi_input_state()
+        if probed is None:
+            detail = "unavailable"
+        elif probed.ui_prompt_open:
+            detail = "ui-prompt"
+        elif not probed.editor_text:
+            detail = "empty"
+        else:
+            detail = "text-present"
+        print(f"send-latch: editor probe {detail} (send_id={send_id})", file=sys.stderr, flush=True)
+        return probed.editor_text if probed is not None else None
+
     def _mark_idle_if_quiet(self) -> None:
         now_ts = _now()
+        # The editor read is the only positive non-delivery evidence a silent
+        # latch can still acquire, and it must happen before the state lock.
+        editor_text = self._probe_editor_before_judging(now_ts)
+        published: dict[str, Any] | None = None
         with self._lock:
             st = self.state
             if st and AGENT_BACKEND == "pi" and st.send_latch_id and not st.send_latch_accepted:
@@ -1007,7 +1074,23 @@ class Broker:
                     self.pi_active_session_marker_path, process_pid=st.codex_pid,
                 ))
             if st and _should_clear_busy_state(st, now_ts):
-                _mark_busy_state_idle(st, now_ts)
+                previous_verdict = st.send_verdict
+                _mark_busy_state_idle(st, now_ts, editor_text=editor_text)
+                if st.send_verdict is not previous_verdict and isinstance(st.send_verdict, dict):
+                    published = dict(st.send_verdict)
+        if published is not None:
+            # The audit trail for "how often does the broker judge silence?".
+            # `unconfirmed` is the honest claim silence supports; only
+            # `undelivered` (positive proof) reaches the browser's give-back.
+            print(
+                "send-verdict: {verdict} reason={reason} send_id={send_id}".format(
+                    verdict=published.get("verdict"),
+                    reason=published.get("reason"),
+                    send_id=published.get("send_id"),
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
         self._apply_pending_session_name()
 
     def _log_watcher(self) -> None:
@@ -1146,6 +1229,7 @@ class Broker:
                 else None
             ),
             set_session_name=self._set_session_name,
+            probe_input_state=self._probe_pi_input_state,
         )
 
     def _session_id_from_rollout_path(self, log_path: Path) -> str | None:

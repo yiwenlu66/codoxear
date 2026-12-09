@@ -22,6 +22,8 @@ from codoxear.broker_turn_state import _update_busy_from_pty_text
 from codoxear.broker_turn_state import mark_backend_ready
 from codoxear.broker_turn_state import apply_pi_prompt_receipt
 from codoxear.broker_turn_state import _mark_explicit_interrupt_request
+from codoxear.broker_turn_state import undelivered_evidence
+from codoxear.pi_bridge_control import PiInputState
 
 
 def _state() -> State:
@@ -42,6 +44,7 @@ def _run_handler(
     *,
     inject: Callable[..., None] | None = None,
     now: Callable[[], float] = lambda: 10.0,
+    probe_input_state: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     captured: dict[str, Any] = {}
 
@@ -64,21 +67,31 @@ def _run_handler(
             now=now,
             teardown_managed_process_group=lambda: None,
             update_codex_settings=None,
+            probe_input_state=probe_input_state,
         )
     return captured
 
 
-def _settle_latch(state: State, *, now_ts: float) -> None:
+def _settle_latch(state: State, *, now_ts: float, editor_text: str | None = None) -> None:
     assert _should_clear_busy_state(
         state,
         now_ts,
         busy_quiet_seconds=BUSY_QUIET_SECONDS,
         busy_interrupt_grace_seconds=BUSY_QUIET_SECONDS,
     )
-    _mark_busy_state_idle(state, now_ts)
+    _mark_busy_state_idle(state, now_ts, editor_text=editor_text)
 
 
-def test_idle_plain_prompt_without_turn_rows_publishes_undelivered_verdict() -> None:
+def _probe(*, ui_prompt_open: bool = False, editor_text: str | None = None) -> Any:
+    return PiInputState(ui_prompt_open=ui_prompt_open, editor_text=editor_text)
+
+
+def _unconfirmed(send_id: str, ts: float) -> dict[str, Any]:
+    return {"send_id": send_id, "verdict": "unconfirmed", "reason": "silence", "ts": ts}
+
+
+def test_silent_latch_publishes_unconfirmed_never_undelivered() -> None:
+    """Silence is what a slow preflight looks like, so it may not retract a prompt."""
     state = _state()
 
     result = _run_handler(state, "send", {"text": "recover this prompt", "send_id": "send-1"})
@@ -88,8 +101,92 @@ def test_idle_plain_prompt_without_turn_rows_publishes_undelivered_verdict() -> 
     _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS)
 
     assert state.send_latch_id is None
-    assert state.send_verdict == {"send_id": "send-1", "verdict": "undelivered", "ts": 10.5 + BUSY_QUIET_SECONDS}
+    assert state.send_verdict == {
+        "send_id": "send-1",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": 10.5 + BUSY_QUIET_SECONDS,
+    }
     assert isinstance(state.send_verdict["ts"], float)
+
+
+def test_ui_prompt_at_injection_is_proof_so_the_verdict_is_undelivered() -> None:
+    """A blocking dialog owned the keyboard: those keys never reached the loop."""
+    state = _state()
+
+    _run_handler(
+        state,
+        "send",
+        {"text": "eaten by a dialog", "send_id": "send-dialog"},
+        probe_input_state=lambda: _probe(ui_prompt_open=True, editor_text=""),
+    )
+
+    assert state.send_latch_id == "send-dialog"
+    assert state.send_latch_ui_prompt_at_send is True
+    _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS)
+
+    assert state.send_verdict == {
+        "send_id": "send-dialog",
+        "verdict": "undelivered",
+        "reason": "ui_prompt",
+        "ts": 10.5 + BUSY_QUIET_SECONDS,
+    }
+
+
+def test_editor_still_holding_the_prompt_is_proof_so_the_verdict_is_undelivered() -> None:
+    state = _state()
+    _run_handler(state, "send", {"text": "  never submitted\n text ", "send_id": "send-editor"})
+
+    assert undelivered_evidence(state, editor_text="never submitted text") == "editor_holds_text"
+    _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS, editor_text="never submitted text")
+
+    assert state.send_verdict == {
+        "send_id": "send-editor",
+        "verdict": "undelivered",
+        "reason": "editor_holds_text",
+        "ts": 10.5 + BUSY_QUIET_SECONDS,
+    }
+
+
+def test_empty_editor_is_consumption_not_proof_so_the_verdict_stays_unconfirmed() -> None:
+    state = _state()
+    _run_handler(state, "send", {"text": "slow but accepted", "send_id": "send-slow"})
+
+    assert undelivered_evidence(state, editor_text="") is None
+    _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS, editor_text="")
+
+    assert state.send_verdict["verdict"] == "unconfirmed"
+
+
+def test_editor_holding_different_text_is_not_proof() -> None:
+    """A non-empty editor that is not exactly our prompt is a new message, not a swallow."""
+    state = _state()
+    _run_handler(state, "send", {"text": "ok", "send_id": "send-other"})
+
+    assert undelivered_evidence(state, editor_text="ok, and then the next thing") is None
+    assert undelivered_evidence(state, editor_text="something else entirely") is None
+    # Exactly the submitted prompt, whatever its line layout, is the proof.
+    assert undelivered_evidence(state, editor_text="  ok\n") == "editor_holds_text"
+
+
+def test_unavailable_probe_is_never_proof() -> None:
+    state = _state()
+    _run_handler(state, "send", {"text": "no bridge", "send_id": "send-nobridge"})
+
+    assert undelivered_evidence(state, editor_text=None) is None
+
+
+def test_probe_failure_does_not_claim_a_dialog() -> None:
+    state = _state()
+
+    def boom() -> Any:
+        raise RuntimeError("bridge unavailable")
+
+    _run_handler(state, "send", {"text": "probe raised", "send_id": "send-boom"}, probe_input_state=boom)
+
+    assert state.send_latch_ui_prompt_at_send is False
+    _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS)
+    assert state.send_verdict["verdict"] == "unconfirmed"
 
 
 def test_reduced_user_row_prevents_undelivered_verdict() -> None:
@@ -137,7 +234,7 @@ def test_busy_origin_send_never_publishes_undelivered_verdict() -> None:
     assert state.send_verdict is None
 
 
-def test_verdict_survives_later_delivered_send_and_new_undelivered_replaces_it() -> None:
+def test_verdict_survives_later_delivered_send_and_a_new_verdict_replaces_it() -> None:
     state = _state()
     _run_handler(state, "send", {"text": "first swallowed", "send_id": "send-a"})
     _settle_latch(state, now_ts=10.5 + BUSY_QUIET_SECONDS)
@@ -156,7 +253,12 @@ def test_verdict_survives_later_delivered_send_and_new_undelivered_replaces_it()
     _run_handler(state, "send", {"text": "third swallowed", "send_id": "send-c"}, now=lambda: 30.0)
     _settle_latch(state, now_ts=30.5 + BUSY_QUIET_SECONDS)
 
-    assert state.send_verdict == {"send_id": "send-c", "verdict": "undelivered", "ts": 30.5 + BUSY_QUIET_SECONDS}
+    assert state.send_verdict == {
+        "send_id": "send-c",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": 30.5 + BUSY_QUIET_SECONDS,
+    }
 
 
 @pytest.mark.parametrize("send_id", [None, 3, "contains space", "bad/slash", "x" * 121])
@@ -172,13 +274,25 @@ def test_invalid_send_ids_are_ignored(send_id: object) -> None:
 
 def test_state_response_copies_send_verdict() -> None:
     state = _state()
-    state.send_verdict = {"send_id": "send-copy", "verdict": "undelivered", "ts": 7.0}
+    state.send_verdict = {"send_id": "send-copy", "verdict": "unconfirmed", "reason": "silence", "ts": 7.0}
 
-    response = _run_handler(state, "state")["response"]
+    response = _run_handler(state, "state", {"verdict_schema": 2})["response"]
     assert response["send_verdict"] == state.send_verdict
 
     response["send_verdict"]["send_id"] = "mutated"
-    assert state.send_verdict == {"send_id": "send-copy", "verdict": "undelivered", "ts": 7.0}
+    assert state.send_verdict == {"send_id": "send-copy", "verdict": "unconfirmed", "reason": "silence", "ts": 7.0}
+
+
+def test_an_older_server_is_never_told_about_an_unverified_judgement() -> None:
+    """Schema-1 peers retract the prompt on any `undelivered`, so silence is withheld."""
+    state = _state()
+    state.send_verdict = {"send_id": "send-copy", "verdict": "unconfirmed", "reason": "silence", "ts": 7.0}
+
+    assert _run_handler(state, "state")["response"]["send_verdict"] is None
+    assert _run_handler(state, "state", {"verdict_schema": 1})["response"]["send_verdict"] is None
+
+    state.send_verdict = {"send_id": "send-copy", "verdict": "undelivered", "reason": "ui_prompt", "ts": 7.0}
+    assert _run_handler(state, "state")["response"]["send_verdict"] == state.send_verdict
 
 
 def test_inject_failure_restores_previous_latch_and_verdict() -> None:
@@ -267,8 +381,8 @@ def test_send_injected_before_readiness_waits_for_the_readiness_marker() -> None
     assert not _can_settle(state, 12.05 + 10 * QUIET)
 
 
-def test_readiness_marker_does_not_postpone_a_swallowed_prompt() -> None:
-    """The startup gate eats the prompt; the TUI then starts with no work."""
+def test_readiness_marker_does_not_postpone_judging_a_silent_latch() -> None:
+    """Silence after readiness is judged from readiness on, not from the send."""
 
     state = _state()
     _run_handler(state, "send", {"text": "eaten by the startup gate", "send_id": "gate-1"})
@@ -278,17 +392,17 @@ def test_readiness_marker_does_not_postpone_a_swallowed_prompt() -> None:
     assert not _can_settle(state, 11.0 + QUIET - 0.25)
     _settle_latch(state, now_ts=11.0 + QUIET)
 
-    assert state.send_verdict == {"send_id": "gate-1", "verdict": "undelivered", "ts": 11.0 + QUIET}
+    assert state.send_verdict == _unconfirmed("gate-1", 11.0 + QUIET)
 
 
-def test_readiness_before_the_send_does_not_delay_the_verdict() -> None:
+def test_readiness_before_the_send_does_not_delay_judging() -> None:
     state = _state()
     mark_backend_ready(state, 5.0)
 
     _run_handler(state, "send", {"text": "swallowed", "send_id": "ready-1"})
     _settle_latch(state, now_ts=10.5 + QUIET)
 
-    assert state.send_verdict == {"send_id": "ready-1", "verdict": "undelivered", "ts": 10.5 + QUIET}
+    assert state.send_verdict == _unconfirmed("ready-1", 10.5 + QUIET)
 
 
 def test_backend_readiness_keeps_the_first_observation() -> None:
@@ -343,7 +457,7 @@ def test_old_identical_or_mismatched_pi_receipt_does_not_acknowledge_current_sen
 
     assert state.send_latch_accepted is False
     _settle_latch(state, now_ts=14.0)
-    assert state.send_verdict == {"send_id": "current", "verdict": "undelivered", "ts": 14.0}
+    assert state.send_verdict == _unconfirmed("current", 14.0)
 
 
 def test_new_send_does_not_inherit_previous_acceptance_even_for_identical_text() -> None:

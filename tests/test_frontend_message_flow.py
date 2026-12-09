@@ -131,7 +131,7 @@ def _run_node(body: str) -> dict:
             invalidateOlderLoad: noop,
             dropPendingUser: noop,
             removePendingUserRow: noop,
-            hasPendingForSession: () => false, restoreUndeliveredDraft: () => false,
+            hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
             visibilityState: () => "visible",
             navigatorValue: () => ({{ onLine: true }}),
             EventSource: null,

@@ -65,9 +65,21 @@ def _control(
 
 
 def test_broker_send_verdict_parser_accepts_only_the_protocol_shape() -> None:
-    valid = {"send_verdict": {"send_id": "send-1", "verdict": "undelivered", "ts": 12}}
+    valid = {"send_verdict": {"send_id": "send-1", "verdict": "undelivered", "reason": "ui_prompt", "ts": 12}}
 
-    assert broker_send_verdict(valid) == {"send_id": "send-1", "verdict": "undelivered", "ts": 12.0}
+    assert broker_send_verdict(valid) == {
+        "send_id": "send-1",
+        "verdict": "undelivered",
+        "reason": "ui_prompt",
+        "ts": 12.0,
+    }
+    unconfirmed = {"send_verdict": {"send_id": "send-2", "verdict": "unconfirmed", "reason": "silence", "ts": 3}}
+    assert broker_send_verdict(unconfirmed) == {
+        "send_id": "send-2",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": 3.0,
+    }
     assert broker_send_verdict({"busy": False, "queue_len": 0}) is None
     assert broker_send_verdict({"send_verdict": None}) is None
 
@@ -77,16 +89,31 @@ def test_broker_send_verdict_parser_accepts_only_the_protocol_shape() -> None:
     malformed = [
         "send-1",
         {},
-        {"send_id": "", "verdict": "undelivered", "ts": 1.0},
-        {"send_id": "x" * 121, "verdict": "undelivered", "ts": 1.0},
-        {"send_id": "send-1", "verdict": "delivered", "ts": 1.0},
-        {"send_id": "send-1", "verdict": "undelivered", "ts": True},
-        {"send_id": "send-1", "verdict": "undelivered", "ts": float("inf")},
-        {"send_id": "send-1", "verdict": "undelivered", "ts": -1.0},
+        {"send_id": "", "verdict": "undelivered", "reason": "ui_prompt", "ts": 1.0},
+        {"send_id": "x" * 121, "verdict": "undelivered", "reason": "ui_prompt", "ts": 1.0},
+        # Structural damage stays loud even when the verdict word is known.
+        {"send_id": "send-1", "verdict": "undelivered", "reason": "", "ts": 1.0},
+        {"send_id": "send-1", "verdict": "undelivered", "reason": 7, "ts": 1.0},
+        {"verdict": "undelivered", "reason": "ui_prompt", "ts": 1.0},
+        {"send_id": "send-1", "verdict": "undelivered", "reason": "ui_prompt", "ts": True},
+        {"send_id": "send-1", "verdict": "undelivered", "reason": "ui_prompt", "ts": float("inf")},
+        {"send_id": "send-1", "verdict": "undelivered", "reason": "ui_prompt", "ts": -1.0},
     ]
     for value in malformed:
         with pytest.raises(ValueError, match="invalid broker send verdict"):
             broker_send_verdict({"send_verdict": value})
+
+    # An unknown verdict word is a protocol extension, not corruption: it must
+    # never crash the state path, and it must never become a claim either.
+    assert broker_send_verdict({"send_verdict": {"send_id": "send-1", "verdict": "delivered", "reason": "ui_prompt", "ts": 1.0}}) is None
+
+    # Deploy skew: a broker from before the split published `undelivered` on
+    # silence alone. That claim was never verified, so the server downgrades it
+    # instead of letting it retract the user's prompt.
+    legacy = broker_send_verdict({"send_verdict": {"send_id": "send-9", "verdict": "undelivered", "ts": 2.0}})
+    assert legacy == {"send_id": "send-9", "verdict": "unconfirmed", "reason": "silence", "ts": 2.0}
+    silent = broker_send_verdict({"send_verdict": {"send_id": "send-9", "verdict": "undelivered", "reason": "silence", "ts": 2.0}})
+    assert silent == {"send_id": "send-9", "verdict": "unconfirmed", "reason": "silence", "ts": 2.0}
 
 
 def test_get_state_copies_validated_broker_verdict_onto_session(tmp_path: Path) -> None:
@@ -94,15 +121,25 @@ def test_get_state_copies_validated_broker_verdict_onto_session(tmp_path: Path) 
     response = {
         "busy": False,
         "queue_len": 0,
-        "send_verdict": {"send_id": "send-2", "verdict": "undelivered", "ts": 44.5},
+        "send_verdict": {"send_id": "send-2", "verdict": "undelivered", "reason": "editor_holds_text", "ts": 44.5},
     }
-    coordinator = _control({"s1": session}, sock_call=lambda _sock, request, **_kwargs: response if request == {"cmd": "state"} else None)
+    seen_requests = []
+
+    def sock_call(_sock, request, **_kwargs):
+        seen_requests.append(request)
+        return response if request.get("cmd") == "state" else None
+
+    coordinator = _control({"s1": session}, sock_call=sock_call)
 
     assert coordinator.get_state("s1") is response
-    assert session.send_verdict == {"send_id": "send-2", "verdict": "undelivered", "ts": 44.5}
+    expected = {"send_id": "send-2", "verdict": "undelivered", "reason": "editor_holds_text", "ts": 44.5}
+    assert session.send_verdict == expected
 
     response["send_verdict"]["send_id"] = "changed-after-state"
-    assert session.send_verdict == {"send_id": "send-2", "verdict": "undelivered", "ts": 44.5}
+    assert session.send_verdict == expected
+    # The server states which verdict schema it understands, so a live broker
+    # from the previous release withholds a claim this release would misread.
+    assert seen_requests and seen_requests[0]["verdict_schema"] == 2
 
 
 def test_send_coordinator_forwards_send_id_to_broker_request(tmp_path: Path) -> None:

@@ -337,7 +337,12 @@ def test_a_rename_row_cannot_hold_the_send_latch() -> None:
         busy_interrupt_grace_seconds=BUSY_QUIET_SECONDS,
     )
     _mark_busy_state_idle(state, 10.0 + BUSY_QUIET_SECONDS + 0.5)
-    assert state.send_verdict == {"send_id": "send-1", "verdict": "undelivered", "ts": 10.0 + BUSY_QUIET_SECONDS + 0.5}
+    assert state.send_verdict == {
+        "send_id": "send-1",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": 10.0 + BUSY_QUIET_SECONDS + 0.5,
+    }
 
 
 def test_cc_custom_title_rows_are_observed() -> None:

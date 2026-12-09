@@ -84,7 +84,7 @@ def run_transport_failure_flow() -> dict:
           renderedAtLiveTail: () => true, clearTranscriptDom: noop, clearRenderedTranscriptRange: noop,
           setOlderState: noop, getSessionTranscriptSlot: () => ({{ epoch: 1 }}), addPendingUser: noop,
           deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop, invalidateOlderLoad: noop,
-          dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, restoreUndeliveredDraft: () => false,
+          dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
           visibilityState: () => "visible", navigatorValue: () => navigatorLike,
           reportTransportSuccess: () => net.reportSuccess(),
           EventSource: FakeEventSource, AbortController: null,

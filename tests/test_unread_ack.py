@@ -1009,6 +1009,7 @@ def test_lifecycle_and_message_flow_live_cursor_commit_boundaries() -> None:
           dropPendingUser: () => {{}},
           removePendingUserRow: () => {{}},
           hasPendingForSession: () => false,
+          markPendingUserUnconfirmed: () => {{}},
           restoreUndeliveredDraft: () => {{}},
           visibilityState: () => "visible",
           navigatorValue: () => ({{ onLine: true }}),

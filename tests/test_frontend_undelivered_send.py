@@ -1,8 +1,14 @@
-"""Undelivered-send recovery in the message-flow controller.
+"""Send-verdict recovery in the message-flow controller.
 
-A confirmed send echoes optimistically; if the server later publishes an
-`undelivered` verdict for that exact send_id, the echo is retracted and the
-text goes back to the composer through `restoreUndeliveredDraft`.
+A confirmed send echoes optimistically and the broker later publishes one of two
+claims about that exact send_id:
+
+* `undelivered` — positive proof the prompt never reached the backend (a
+  blocking dialog held the keyboard, or Pi's editor still holds the text): the
+  echo is retracted and the text goes back to the composer.
+* `unconfirmed` — the broker only stopped seeing delivery evidence, which a slow
+  preflight also produces: the echo stays exactly where it is, is marked, and
+  the composer is never touched.
 """
 from frontend_module_loader import module_path
 import json
@@ -38,7 +44,7 @@ def run_flow(body: str) -> dict:
         {''.join(f'vm.runInContext({json.dumps(source)}, ctx);' for source in SOURCES)}
         const noop = () => {{}};
         function harness(overrides = {{}}) {{
-          const log = {{ posts: [], toasts: [], restores: [], dropped: [], removedRows: [], appended: [] }};
+          const log = {{ posts: [], toasts: [], restores: [], dropped: [], removedRows: [], appended: [], unconfirmed: [] }};
           const sessionState = ctx.window.CodoxearSessionState.createSessionState({{ consoleError: () => {{}} }});
           sessionState.applyRuntime({{ selected: "sid", turnOpen: false }});
           const sessionCatalog = ctx.window.CodoxearSessionCatalog.createSessionCatalog({{ consoleError: () => {{}} }});
@@ -67,6 +73,7 @@ def run_flow(body: str) -> dict:
             beginTranscriptRenewal: noop, clearLiveCursor: noop, invalidateOlderLoad: noop,
             dropPendingUser: (sessionId, localId) => log.dropped.push([sessionId, localId]),
             removePendingUserRow: (localId) => log.removedRows.push(localId),
+            markPendingUserUnconfirmed: (sessionId, localId) => log.unconfirmed.push([sessionId, localId]),
             hasPendingForSession: () => false,
             restoreUndeliveredDraft: (sessionId, text) => {{ log.restores.push([sessionId, text]); return true; }},
             visibilityState: () => "visible", navigatorValue: () => ({{ onLine: true }}),
@@ -76,7 +83,7 @@ def run_flow(body: str) -> dict:
           const controller = ctx.window.CodoxearMessageFlow.createMessageFlowController(options);
           return {{ log, options, controller, sessionState, sessionCatalog, publish }};
         }}
-        const verdict = (sendId, kind = "undelivered") => ({{ send_id: sendId, verdict: kind, ts: 1761000001.5 }});
+        const verdict = (sendId, kind = "undelivered", reason = "ui_prompt") => ({{ send_id: sendId, verdict: kind, reason, ts: 1761000001.5 }});
         const out = (value) => process.stdout.write(JSON.stringify(value));
         {body}
         """
@@ -142,6 +149,58 @@ def test_undelivered_verdict_restores_text_once_and_retracts_the_echo() -> None:
     assert result["restoresAfterRepeats"] == 1
     assert result["droppedAfterRepeats"] == 1
     assert result["extraToasts"] == 0
+
+
+def test_unconfirmed_verdict_keeps_the_echo_and_never_touches_the_draft() -> None:
+    result = run_flow(
+        """
+        const t = harness();
+        t.controller.sendText("slow but delivered").then(() => {
+          const sendId = t.log.posts[0].body.send_id;
+          t.publish({ send_verdict: verdict(sendId, "unconfirmed", "silence") });
+          const afterFirst = {
+            restores: t.log.restores.slice(), dropped: t.log.dropped.slice(), removedRows: t.log.removedRows.slice(),
+            unconfirmed: t.log.unconfirmed.slice(), toasts: t.log.toasts.slice(),
+            running: t.sessionState.get("running"), turnOpen: t.sessionState.get("turnOpen"),
+          };
+          const toastsBefore = t.log.toasts.length;
+          t.publish({ send_verdict: verdict(sendId, "unconfirmed", "silence") });
+          out({
+            afterFirst,
+            unconfirmedAfterRepeats: t.log.unconfirmed.length,
+            extraToasts: t.log.toasts.length - toastsBefore,
+          });
+        });
+        """
+    )
+    first = result["afterFirst"]
+    # The prompt is still in the user's view and the composer stays untouched:
+    # silence is not proof, so nothing may be withdrawn on its strength.
+    assert first["restores"] == []
+    assert first["dropped"] == []
+    assert first["removedRows"] == []
+    assert first["unconfirmed"] == [["sid", "local-1"]]
+    assert first["toasts"] == ["sending...", "sent"]
+    assert result["unconfirmedAfterRepeats"] == 1
+    assert result["extraToasts"] == 0
+
+
+def test_undelivered_after_unconfirmed_still_restores_once() -> None:
+    result = run_flow(
+        """
+        const t = harness();
+        t.controller.sendText("two-stage").then(() => {
+          const sendId = t.log.posts[0].body.send_id;
+          t.publish({ send_verdict: verdict(sendId, "unconfirmed", "silence") });
+          // A repeated catalog snapshot carrying the same claim is inert, and a
+          // later verdict for the same submission never arrives twice; only the
+          // first claim about one send_id moves anything.
+          t.publish({ send_verdict: verdict(sendId, "unconfirmed", "silence") });
+          out({ restores: t.log.restores.length, unconfirmed: t.log.unconfirmed.length });
+        });
+        """
+    )
+    assert result == {"restores": 0, "unconfirmed": 1}
 
 
 def test_declined_restore_points_the_user_at_arrow_up_recall() -> None:

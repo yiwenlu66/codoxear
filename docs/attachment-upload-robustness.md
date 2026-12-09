@@ -48,10 +48,13 @@ journal stores that committed text and the paths separately from the empty
 display text. The pending transcript row shows the attachment count until the
 backend log supplies the file references for normal image/link rendering.
 
-If a send is reported undelivered after acknowledgement, the browser retracts
-the pending row and recovers typed text and review comments as usual. Files
-are not automatically restaged; the retry notice asks the user to reattach them.
-The queue continues to carry text only.
+If a send is *proven* undelivered after acknowledgement (a blocking dialog owned
+the keyboard at injection, or Pi's editor still holds the submission), the browser
+retracts the pending row and recovers typed text and review comments as usual.
+Files are not automatically restaged; the retry notice asks the user to reattach
+them. A send the broker could not confirm is a different state: the pending row
+stays, marked "not confirmed", and nothing is retracted — silence is not proof of
+failure. The queue continues to carry text only.
 
 ## Identity and commit boundary
 

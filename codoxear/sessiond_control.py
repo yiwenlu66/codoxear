@@ -7,6 +7,7 @@ from typing import Any, Callable
 from .broker_turn_state import _clear_pi_error_probe
 from .broker_turn_state import _mark_explicit_interrupt_request
 from .broker_turn_state import arm_send_latch
+from .broker_turn_state import send_verdict_for_peer
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,8 @@ class SessiondControlDeps:
 
 
 def handle_sessiond_control_connection(conn: Any, *, deps: SessiondControlDeps) -> None:
-    def state_handler(_req: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+    def state_handler(req: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        peer_schema = req.get("verdict_schema")
         with deps.lock:
             st = deps.state()
             if not st:
@@ -38,7 +40,10 @@ def handle_sessiond_control_connection(conn: Any, *, deps: SessiondControlDeps) 
                 "token": st.token,
                 "interrupted_idle": (not st.busy) and st.last_interrupted_idle_ts > 0.0,
                 "pi_thinking_command": bool(st.pi_thinking_command),
-                "send_verdict": dict(st.send_verdict) if isinstance(st.send_verdict, dict) else None,
+                "send_verdict": send_verdict_for_peer(
+                    st,
+                    peer_schema=peer_schema if type(peer_schema) is int else 0,
+                ),
             }, None
 
     def tail_handler(_req: dict[str, Any]) -> tuple[dict[str, Any], Any]:

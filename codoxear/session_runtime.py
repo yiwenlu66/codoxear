@@ -575,7 +575,31 @@ def broker_runtime_state(state: Mapping[str, Any]) -> BrokerRuntimeState:
     return BrokerRuntimeState(busy=busy_raw, queue_len=int(queue_len_raw), interrupted_idle=interrupted_idle_raw)
 
 
+_SEND_VERDICTS = frozenset({"undelivered", "unconfirmed"})
+# The server's own copy of the proof vocabulary: it is the second gate on a
+# claim that can move the user's text, and it must reject an unproven one even
+# when the broker that sent it is older (or buggier) than this release.
+_DELIVERY_PROOF_REASONS = frozenset({"ui_prompt", "editor_holds_text"})
+
+
 def broker_send_verdict(state: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Validate the broker's delivery claim about one submission.
+
+    ``undelivered`` is positive proof the prompt never reached the backend's
+    agent loop; ``unconfirmed`` only means the broker saw no delivery evidence
+    within its quiet window. The browser may retract the optimistic echo and
+    restore the draft for the first; for the second it must keep the prompt
+    where the user can see it, because the backend may simply still be in
+    preflight.
+
+    Two skew rules make this safe across a deploy, where the server restarts but
+    live brokers keep running the previous release:
+
+    * a schema-1 broker's ``undelivered`` carries no proof reason, so it is
+      downgraded to ``unconfirmed`` (never to a retraction);
+    * an unrecognized verdict value is a protocol extension, not corruption, so
+      it is ignored rather than raised — no claim reaches the UI either way.
+    """
     if not isinstance(state, Mapping):
         raise ValueError("invalid broker send verdict")
     if "send_verdict" not in state or state.get("send_verdict") is None:
@@ -585,18 +609,25 @@ def broker_send_verdict(state: Mapping[str, Any]) -> dict[str, Any] | None:
         raise ValueError("invalid broker send verdict")
     send_id = value.get("send_id")
     verdict = value.get("verdict")
+    reason = value.get("reason")
     ts = value.get("ts")
     if (
         not isinstance(send_id, str)
         or not 1 <= len(send_id) <= 120
-        or verdict != "undelivered"
+        or not isinstance(verdict, str)
         or isinstance(ts, bool)
         or not isinstance(ts, (int, float))
         or not math.isfinite(float(ts))
         or ts < 0
     ):
         raise ValueError("invalid broker send verdict")
-    return {"send_id": send_id, "verdict": "undelivered", "ts": float(ts)}
+    if reason is not None and (not isinstance(reason, str) or not 1 <= len(reason) <= 64):
+        raise ValueError("invalid broker send verdict")
+    if verdict not in _SEND_VERDICTS:
+        return None
+    if verdict == "undelivered" and reason not in _DELIVERY_PROOF_REASONS:
+        verdict = "unconfirmed"
+    return {"send_id": send_id, "verdict": verdict, "reason": reason or "silence", "ts": float(ts)}
 
 
 def broker_runtime_state_with_session_idle_authority(

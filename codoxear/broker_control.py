@@ -9,6 +9,7 @@ from typing import Any
 from codoxear.broker_turn_state import State
 from codoxear.broker_turn_state import _clear_pi_error_probe
 from codoxear.broker_turn_state import arm_send_latch
+from codoxear.broker_turn_state import send_verdict_for_peer
 from codoxear.broker_turn_state import _mark_explicit_interrupt_request
 from codoxear.control_socket import handle_control_socket_connection as _handle_control_socket_connection
 from codoxear.util import _send_socket_json_line
@@ -28,8 +29,10 @@ def _handle_broker_control_connection(
     teardown_managed_process_group: Callable[[], None],
     update_codex_settings: Callable[..., dict[str, Any]] | None = None,
     set_session_name: Callable[..., dict[str, Any]] | None = None,
+    probe_input_state: Callable[[], Any] | None = None,
 ) -> None:
-    def state_handler(_req: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+    def state_handler(req: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        peer_schema = req.get("verdict_schema")
         with lock:
             st = get_state()
             if not st:
@@ -40,7 +43,10 @@ def _handle_broker_control_connection(
                 "token": st.token,
                 "interrupted_idle": (not st.busy) and st.last_interrupted_idle_ts > 0.0,
                 "pi_thinking_command": bool(st.pi_thinking_command),
-                "send_verdict": dict(st.send_verdict) if isinstance(st.send_verdict, dict) else None,
+                "send_verdict": send_verdict_for_peer(
+                    st,
+                    peer_schema=peer_schema if type(peer_schema) is int else 0,
+                ),
             }, None
 
     def tail_handler(_req: dict[str, Any]) -> tuple[dict[str, Any], Any]:
@@ -59,6 +65,17 @@ def _handle_broker_control_connection(
         if not isinstance(send_id, str) or re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", send_id) is None:
             send_id = None
         sync_commit = bool(req.get("sync"))
+        # Ask the backend-side bridge whether a blocking dialog owns the keyboard
+        # *before* injecting: those keys would go to the dialog, not the agent
+        # loop, and that is positive proof the submission was not delivered.
+        # The probe runs outside the state lock; any failure means "unknown".
+        ui_prompt_open = False
+        if probe_input_state is not None and send_id is not None and not text.lstrip().startswith("/"):
+            try:
+                probed = probe_input_state()
+            except Exception:
+                probed = None
+            ui_prompt_open = bool(getattr(probed, "ui_prompt_open", False))
         fd: int | None = None
         with lock:
             st = get_state()
@@ -78,8 +95,11 @@ def _handle_broker_control_connection(
             prev_send_latch_log_off = st.send_latch_log_off
             prev_send_latch_activity_ts = st.send_latch_activity_ts
             prev_send_latch_id = st.send_latch_id
+            prev_send_latch_text = st.send_latch_text
             prev_send_latch_text_sha256 = st.send_latch_text_sha256
             prev_send_latch_accepted = st.send_latch_accepted
+            prev_send_latch_ui_prompt_at_send = st.send_latch_ui_prompt_at_send
+            prev_send_latch_editor_probe_done = st.send_latch_editor_probe_done
             prev_send_verdict = dict(st.send_verdict) if isinstance(st.send_verdict, dict) else None
             arm_send_latch(
                 st,
@@ -87,6 +107,7 @@ def _handle_broker_control_connection(
                 text=text,
                 prev_busy=prev_busy,
                 prev_turn_open=prev_turn_open,
+                ui_prompt_open=ui_prompt_open,
             )
             _clear_pi_error_probe(st)
             st.pending_calls.clear()
@@ -119,8 +140,11 @@ def _handle_broker_control_connection(
                     st.send_latch_log_off = prev_send_latch_log_off
                     st.send_latch_activity_ts = prev_send_latch_activity_ts
                     st.send_latch_id = prev_send_latch_id
+                    st.send_latch_text = prev_send_latch_text
                     st.send_latch_text_sha256 = prev_send_latch_text_sha256
                     st.send_latch_accepted = prev_send_latch_accepted
+                    st.send_latch_ui_prompt_at_send = prev_send_latch_ui_prompt_at_send
+                    st.send_latch_editor_probe_done = prev_send_latch_editor_probe_done
                     st.send_verdict = prev_send_verdict
 
         if sync_commit:

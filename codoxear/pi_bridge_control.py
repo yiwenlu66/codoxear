@@ -11,6 +11,7 @@ never a session failure.
 
 import json
 import socket
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -92,3 +93,65 @@ def set_bridge_session_name(
         return {"ok": False, "error": str(reply.get("error") or "bridge rejected the request")}
     effective = reply.get("name")
     return {"ok": True, "name": effective if isinstance(effective, str) else ""}
+
+
+@dataclass(frozen=True)
+class PiInputState:
+    """What the live Pi TUI says about its own input surface right now.
+
+    ``ui_prompt_open`` means a blocking ``ctx.ui`` prompt owns the keyboard: any
+    bytes injected now go to that dialog, not to the agent loop. ``editor_text``
+    is the content of Pi's core input editor, which a real submit clears.
+    """
+
+    ui_prompt_open: bool = False
+    ui_prompt_kind: str = ""
+    ui_prompt_title: str = ""
+    editor_text: str | None = None
+    # False when the bridge predates the op (no ``input_state`` handler), so the
+    # broker can tell "the editor is empty" from "nobody answered".
+    probed: bool = True
+
+
+# Pi's editor content is user-typed prompt text. Beyond this size a comparison is
+# not worth the transfer, and an unreadable probe must never become evidence, so
+# the bridge reports null instead of a truncated prefix. Kept well under
+# ``_MAX_RESPONSE_BYTES`` so a legitimate reading always fits the reply.
+_MAX_EDITOR_TEXT_CHARS = 16384
+
+
+def bridge_input_state(
+    marker_path: Path,
+    *,
+    expected_pid: int | None = None,
+    timeout_s: float = 0.5,
+) -> PiInputState | None:
+    """Ask the live Pi bridge about its dialog/editor state.
+
+    Returns ``None`` when the bridge cannot answer (missing socket, a bridge
+    older than the op, a stale pid, a malformed reply). Every caller treats
+    ``None`` as "no evidence": a probe failure must never become a verdict.
+    """
+    try:
+        reply = call_bridge(marker_path, {"op": "input_state"}, timeout_s=timeout_s)
+    except Exception:
+        return None
+    if expected_pid is not None and reply.get("pid") != expected_pid:
+        return None
+    if reply.get("ok") is not True:
+        return None
+    prompt = reply.get("uiPrompt")
+    prompt = prompt if isinstance(prompt, dict) else {}
+    editor = reply.get("editorText")
+    if isinstance(editor, str) and len(editor) <= _MAX_EDITOR_TEXT_CHARS:
+        editor_text: str | None = editor
+    else:
+        editor_text = None
+    kind = prompt.get("kind")
+    title = prompt.get("title")
+    return PiInputState(
+        ui_prompt_open=prompt.get("open") is True,
+        ui_prompt_kind=kind if isinstance(kind, str) else "",
+        ui_prompt_title=title if isinstance(title, str) else "",
+        editor_text=editor_text,
+    )

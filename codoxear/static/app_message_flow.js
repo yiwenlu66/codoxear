@@ -138,6 +138,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
     const removePendingUserRow = requireFunction(options.removePendingUserRow, "removePendingUserRow");
     const hasPendingForSession = requireFunction(options.hasPendingForSession, "hasPendingForSession");
     const restoreUndeliveredDraft = requireFunction(options.restoreUndeliveredDraft, "restoreUndeliveredDraft");
+    const markPendingUserUnconfirmed = requireFunction(options.markPendingUserUnconfirmed, "markPendingUserUnconfirmed");
 
     const visibilityState = typeof options.visibilityState === "function" ? options.visibilityState : () => document.visibilityState;
     const navigatorValue = typeof options.navigatorValue === "function" ? options.navigatorValue : () => (typeof navigator === "undefined" ? undefined : navigator);
@@ -179,11 +180,14 @@ import * as CodoxearTranscript from "./app_transcript.js";
       }
     }
 
-    // The optimistic echo claimed the prompt reached the backend; an
-    // `undelivered` verdict for that exact send_id says it did not (a modal
-    // startup gate in the PTY swallowed it). Retract the echo, undo the
-    // optimistic busy state as the transport-error path does, and hand the
-    // text back to the composer. Deleting the record first makes a repeated
+    // Two verdicts, two very different claims. `undelivered` is positive proof
+    // the prompt never reached the backend's agent loop (a blocking dialog held
+    // the keyboard, or Pi's editor still holds the text), so the optimistic echo
+    // is a lie and the recovery below runs. `unconfirmed` only means the broker
+    // stopped seeing delivery evidence: the backend may simply still be in
+    // preflight, so the echo stays exactly where it is and is marked, and the
+    // composer is never touched. Retracting on silence is what turned slow
+    // sends into phantom failures. Deleting the record first makes a repeated
     // verdict (every catalog snapshot re-carries it) a no-op.
     function reconcileUndeliveredSends() {
       if (!outstandingDeliveries.size) return;
@@ -191,10 +195,18 @@ import * as CodoxearTranscript from "./app_transcript.js";
       for (const [sendId, record] of [...outstandingDeliveries]) {
         const row = index && typeof index.get === "function" ? index.get(record.sessionId) : null;
         const verdict = row && row.send_verdict;
-        if (!verdict || typeof verdict !== "object" || verdict.verdict !== "undelivered" || verdict.send_id !== sendId) continue;
+        if (!verdict || typeof verdict !== "object" || verdict.send_id !== sendId) continue;
+        if (verdict.verdict !== "undelivered" && verdict.verdict !== "unconfirmed") continue;
         outstandingDeliveries.delete(sendId);
-        record.undelivered = true;
         const { sessionId, localId, text, outgoing, stagedRestate, attachmentCount } = record;
+        if (verdict.verdict === "unconfirmed") {
+          // Nothing is withdrawn: the row stays pending in the transcript and
+          // says so, and everything the send was holding (staged blocks,
+          // attachments) stays attached to the in-flight submission.
+          markPendingUserUnconfirmed(sessionId, localId);
+          continue;
+        }
+        record.undelivered = true;
         const recoveredComments = outgoing?.recover();
         const recoveredRestate = stagedRestate?.recover();
         dropPendingUser(sessionId, localId);

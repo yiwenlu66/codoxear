@@ -391,10 +391,23 @@ Pi first-send acceptance is independent of rollout persistence. The bridge's
 `message_start(user)` writes `<active-session-marker>.receipt` after preflight
 and before persistence; broker/sessiond read it before quiet-window settlement,
 matching Pi pid, ECMAScript-trimmed submission SHA-256, and event milliseconds.
-A match marks the current idle-origin latch accepted, preventing an undelivered
-verdict while the first assistant response/log is pending. Input transforms can
-prevent digest matching; PTY/log evidence remains fallback. Slow preflight before
-`message_start` remains ambiguous. Behavioral coverage: `test_pi_prompt_receipt.py`.
+A match marks the current idle-origin latch accepted, preventing a verdict while
+the first assistant response/log is pending. Input transforms can prevent digest
+matching; PTY/log evidence remains fallback. Slow preflight before `message_start`
+is ambiguous, and the verdict protocol now says so: a settled latch publishes
+`undelivered` only on positive proof of non-delivery (`reason` `ui_prompt` from
+the bridge's dialog span at injection, or `editor_holds_text` from Pi's editor
+still holding the submission) and otherwise publishes `unconfirmed`, which the
+browser renders as a marked pending row and never as a draft restore. The
+positive detectors ride the bridge's `input_state` op (bridgeVersion 6,
+feature `input-state`; `codoxear/pi_bridge_control.bridge_input_state`), and
+every probe failure is "no evidence". Because a deploy restarts only the server
+while brokers keep running the old release, the claim is versioned at the wire
+(`verdict_schema`): a new broker withholds `unconfirmed` from a schema-1 server
+and a new server downgrades a schema-1 broker's reasonless `undelivered`, so
+every skew direction degrades to no retraction. Behavioral coverage:
+`test_pi_prompt_receipt.py`, `test_pi_bridge_input_state.py`,
+`test_broker_send_verdict.py`, `test_frontend_undelivered_send.py`.
 
 Subagent model identity comes from the child's own session, not the run mirror.
 `status.json` records the launch-time model, so a child launched on a `jev-auto`

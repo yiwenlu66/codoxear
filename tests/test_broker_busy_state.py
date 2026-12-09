@@ -312,7 +312,10 @@ class TestBrokerBusyState(unittest.TestCase):
         settle_ts = 10.0 + FIRST_SEND_QUIET_SECONDS + 0.01
         self.assertTrue(_should_clear_busy_state(st, now_ts=settle_ts))
         _mark_busy_state_idle(st, now_ts=settle_ts)
-        self.assertEqual(st.send_verdict, {"send_id": "cold-first", "verdict": "undelivered", "ts": settle_ts})
+        self.assertEqual(
+            st.send_verdict,
+            {"send_id": "cold-first", "verdict": "unconfirmed", "reason": "silence", "ts": settle_ts},
+        )
 
     def test_warm_send_latch_settles_on_normal_window(self) -> None:
         st = _state()

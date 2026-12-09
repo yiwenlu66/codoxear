@@ -67,7 +67,7 @@ function createMessageFlow(state, overrides = {}) {
     nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, clearTranscriptDom: noop,
     clearRenderedTranscriptRange: noop, setOlderState: noop, getSessionTranscriptSlot: () => ({ epoch: 0 }),
     addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
-    invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, restoreUndeliveredDraft: () => false,
+    invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
     visibilityState: () => "visible", navigatorValue: () => ({ onLine: true }), EventSource: null,
     AbortController: null, setTimeout: () => 0, clearTimeout: noop, now: () => 1000,
     consoleWarn: noop, consoleError: noop,
@@ -170,7 +170,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               confirmAction: async () => false, setToast: noop, isTranscriptRenewalCommand: () => false,
               nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, getSessionTranscriptSlot: () => ({{ epoch: 0 }}),
               addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
-              invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, restoreUndeliveredDraft: () => false,
+              invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
               visibilityState: () => "hidden", navigatorValue: () => ({{ onLine: true }}), EventSource: null,
               AbortController: null, setTimeout: () => 0, clearTimeout: noop, now: () => 0, consoleWarn: noop, consoleError: noop,
             }});
@@ -2906,3 +2906,58 @@ if __name__ == "__main__":
         self.assertEqual(out["trims"][0]["fromTop"], True)
         self.assertEqual(out["trims"][0]["claimLiveTail"], False)
         self.assertEqual(out["trims"][1]["claimLiveTail"], True)
+
+    def test_consuming_a_pending_echo_retires_its_unconfirmed_mark(self) -> None:
+        """The log row is the truth: a pending echo's "not confirmed" mark dies with it."""
+        js = textwrap.dedent(
+            f"""
+            const ctx = {{ window: {{}} }};
+            const vm = require("vm");
+            vm.createContext(ctx);
+            vm.runInContext({json.dumps(APP_TRANSCRIPT_JS.read_text(encoding="utf-8"))}, ctx);
+
+            const attrs = new Map([["data-pending", "1"], ["data-local-id", "7"], ["data-unconfirmed", "1"]]);
+            const note = {{ removed: false, remove() {{ this.removed = true; }} }};
+            const row = {{ dataset: {{}}, copyText: "" }};
+            const bubble = {{
+              style: {{}},
+              getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+              setAttribute: (name, value) => attrs.set(name, String(value)),
+              removeAttribute: (name) => attrs.delete(name),
+              querySelector: (selector) => (selector === ".pendingNote" ? note : null),
+              closest: () => row,
+            }};
+            const sessionState = ctx.window.CodoxearSessionState.createSessionState({{ consoleError: () => {{}} }});
+            sessionState.applyRuntime({{ selected: "sid" }});
+            const controller = ctx.window.CodoxearTranscript.createPendingUserController({{
+              sessionState,
+              takePendingUserMatch: () => ({{ id: 7, text: "hello" }}),
+              chatInner: {{ querySelector: () => bubble }},
+              markdownHtml: () => "",
+              time24: () => "",
+              rebuildDecorations: () => {{}},
+              markEventSeen: () => {{}},
+              upgradeCandidateFileRefs: () => null,
+            }});
+            const consumed = controller.consumePendingUserIfMatches({{ role: "user", text: "hello", ts: 10 }}, "sid");
+            process.stdout.write(JSON.stringify({{
+              consumed,
+              pending: attrs.get("data-pending") || null,
+              localId: attrs.get("data-local-id") || null,
+              unconfirmed: attrs.get("data-unconfirmed") || null,
+              noteRemoved: note.removed,
+              opacity: bubble.style.opacity,
+            }}));
+            """
+        )
+        self.assertEqual(
+            _run_node(js),
+            {
+                "consumed": True,
+                "pending": None,
+                "localId": None,
+                "unconfirmed": None,
+                "noteRemoved": True,
+                "opacity": "1",
+            },
+        )

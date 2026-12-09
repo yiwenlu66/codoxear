@@ -70,11 +70,17 @@ def test_sessiond_control_state_tail_and_shutdown_handlers_are_executable() -> N
     }
     state.pi_thinking_command = True
     assert _run_handler("state", state=state)["response"]["pi_thinking_command"] is True
-    state.send_verdict = {"send_id": "sessiond-copy", "verdict": "undelivered", "ts": 2.0}
+    # A verified verdict reaches any peer; an unverified one only reaches a peer
+    # that understands it (schema 2), because a schema-1 server retracts the
+    # user's prompt on any `undelivered`.
+    state.send_verdict = {"send_id": "sessiond-copy", "verdict": "undelivered", "reason": "ui_prompt", "ts": 2.0}
     response = _run_handler("state", state=state)["response"]
     assert response["send_verdict"] == state.send_verdict
     response["send_verdict"]["send_id"] = "changed"
     assert state.send_verdict["send_id"] == "sessiond-copy"
+    state.send_verdict = {"send_id": "sessiond-copy", "verdict": "unconfirmed", "reason": "silence", "ts": 2.0}
+    assert _run_handler("state", state=state)["response"]["send_verdict"] is None
+    assert _run_handler("state", {"verdict_schema": 2}, state=state)["response"]["send_verdict"] == state.send_verdict
     assert _run_handler("tail", state=state)["response"] == {"tail": "tail"}
     shutdown = _run_handler("shutdown", state=state)
     assert shutdown["response"] == {"ok": True}

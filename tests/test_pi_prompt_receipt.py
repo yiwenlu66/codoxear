@@ -161,7 +161,15 @@ def test_broker_cold_first_send_verdict_waits_for_extended_window(tmp_path):
     with patch.object(broker_mod, "AGENT_BACKEND", "pi"), patch.object(broker_mod, "_now", return_value=settle_ts):
         broker._mark_idle_if_quiet()
     assert state.busy is False
-    assert state.send_verdict == {"send_id": "first", "verdict": "undelivered", "ts": settle_ts}
+    # No bridge socket in this test, so the editor probe cannot answer. A probe
+    # that cannot answer is "no evidence", and silence alone only ever publishes
+    # the honest `unconfirmed` claim — never a give-back.
+    assert state.send_verdict == {
+        "send_id": "first",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": settle_ts,
+    }
 
 
 def test_broker_warm_session_send_settles_on_normal_window(tmp_path):
@@ -177,7 +185,12 @@ def test_broker_warm_session_send_settles_on_normal_window(tmp_path):
     with patch.object(broker_mod, "AGENT_BACKEND", "pi"), patch.object(broker_mod, "_now", return_value=14.0):
         broker._mark_idle_if_quiet()
     assert state.busy is False
-    assert state.send_verdict == {"send_id": "first", "verdict": "undelivered", "ts": 14.0}
+    assert state.send_verdict == {
+        "send_id": "first",
+        "verdict": "unconfirmed",
+        "reason": "silence",
+        "ts": 14.0,
+    }
 
 
 def test_sessiond_reads_receipt_before_quiet_verdict(tmp_path):
