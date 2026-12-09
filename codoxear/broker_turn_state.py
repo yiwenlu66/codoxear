@@ -349,6 +349,21 @@ def editor_still_holds_text(editor_text: str, sent_text: str) -> bool:
     return _normalize_probe_text(editor_text) == sent
 
 
+def silence_reason(editor_text: str | None) -> str:
+    """What a silence-only judgement learned, as one short reason string.
+
+    This is the *diagnostic* half of an ``unconfirmed`` verdict and rides the
+    same listing row, so nothing has to be written to the broker's stderr — a
+    terminal-owned broker shares its screen with the backend's TUI, where a raw
+    log line paints over the editor.
+    """
+    if editor_text is None:
+        return _UNVERIFIED_SILENCE
+    if not editor_text.strip():
+        return f"{_UNVERIFIED_SILENCE}:editor-empty"
+    return f"{_UNVERIFIED_SILENCE}:editor-other"
+
+
 def undelivered_evidence(st: "State", *, editor_text: str | None) -> str | None:
     """Positive proof the armed send was not delivered, or ``None``.
 
@@ -412,7 +427,7 @@ def _mark_busy_state_idle(st: "State", now_ts: float, *, editor_text: str | None
         st.send_verdict = {
             "send_id": st.send_latch_id,
             "verdict": "undelivered" if proof else "unconfirmed",
-            "reason": proof or _UNVERIFIED_SILENCE,
+            "reason": proof or silence_reason(editor_text),
             "ts": now_ts,
         }
     st.busy = False

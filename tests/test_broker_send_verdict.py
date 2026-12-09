@@ -169,6 +169,16 @@ def test_editor_holding_different_text_is_not_proof() -> None:
     assert undelivered_evidence(state, editor_text="  ok\n") == "editor_holds_text"
 
 
+def test_silence_reason_names_what_the_probe_learned() -> None:
+    from codoxear.broker_turn_state import silence_reason
+
+    assert silence_reason(None) == "silence"
+    assert silence_reason("") == "silence:editor-empty"
+    assert silence_reason("   \n") == "silence:editor-empty"
+    assert silence_reason("somebody else's draft") == "silence:editor-other"
+    assert max(len(silence_reason(value)) for value in (None, "", "x")) <= 64
+
+
 def test_unavailable_probe_is_never_proof() -> None:
     state = _state()
     _run_handler(state, "send", {"text": "no bridge", "send_id": "send-nobridge"})

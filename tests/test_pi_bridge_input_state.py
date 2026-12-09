@@ -338,7 +338,9 @@ def test_an_empty_editor_after_the_window_is_consumption_not_proof() -> None:
             broker._mark_idle_if_quiet()
             assert probe.call_count == 1
             assert state.send_verdict["verdict"] == "unconfirmed"
-            assert state.send_verdict["reason"] == "silence"
+            # The reason carries what the probe learned, so the judgement is
+            # auditable from the listing row instead of the broker's terminal.
+            assert state.send_verdict["reason"] == "silence:editor-empty"
 
 
 def test_a_dialog_seen_at_injection_needs_no_probe() -> None:

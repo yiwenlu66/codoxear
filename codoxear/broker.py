@@ -1047,17 +1047,7 @@ class Broker:
             if (now_ts - window_start_ts) < quiet_seconds:
                 return None
             st.send_latch_editor_probe_done = True
-            send_id = st.send_latch_id
         probed = self._probe_pi_input_state()
-        if probed is None:
-            detail = "unavailable"
-        elif probed.ui_prompt_open:
-            detail = "ui-prompt"
-        elif not probed.editor_text:
-            detail = "empty"
-        else:
-            detail = "text-present"
-        print(f"send-latch: editor probe {detail} (send_id={send_id})", file=sys.stderr, flush=True)
         return probed.editor_text if probed is not None else None
 
     def _mark_idle_if_quiet(self) -> None:
@@ -1065,7 +1055,6 @@ class Broker:
         # The editor read is the only positive non-delivery evidence a silent
         # latch can still acquire, and it must happen before the state lock.
         editor_text = self._probe_editor_before_judging(now_ts)
-        published: dict[str, Any] | None = None
         with self._lock:
             st = self.state
             if st and AGENT_BACKEND == "pi" and st.send_latch_id and not st.send_latch_accepted:
@@ -1074,23 +1063,11 @@ class Broker:
                     self.pi_active_session_marker_path, process_pid=st.codex_pid,
                 ))
             if st and _should_clear_busy_state(st, now_ts):
-                previous_verdict = st.send_verdict
+                # The decision is published on the listing row (verdict + the
+                # reason naming the evidence channel). Nothing is written to
+                # stderr: a terminal-owned broker shares its screen with the
+                # backend's TUI, where a log line paints over the editor.
                 _mark_busy_state_idle(st, now_ts, editor_text=editor_text)
-                if st.send_verdict is not previous_verdict and isinstance(st.send_verdict, dict):
-                    published = dict(st.send_verdict)
-        if published is not None:
-            # The audit trail for "how often does the broker judge silence?".
-            # `unconfirmed` is the honest claim silence supports; only
-            # `undelivered` (positive proof) reaches the browser's give-back.
-            print(
-                "send-verdict: {verdict} reason={reason} send_id={send_id}".format(
-                    verdict=published.get("verdict"),
-                    reason=published.get("reason"),
-                    send_id=published.get("send_id"),
-                ),
-                file=sys.stderr,
-                flush=True,
-            )
         self._apply_pending_session_name()
 
     def _log_watcher(self) -> None:
