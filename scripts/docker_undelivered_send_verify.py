@@ -435,13 +435,19 @@ def main() -> None:
     # first-send quiet window (default 15s) must be what fired — a latency near
     # the legacy 3s window would mean the cold-preflight fix is not in effect.
     latency_in_extended_window = isinstance(verdict_latency, (int, float)) and verdict_latency >= 14.0
-    scenario2 = bool(isinstance(verdict, dict) and verdict.get("verdict") == "unconfirmed" and verdict.get("reason") == "silence" and isinstance(verdict.get("ts"), (int, float)) and correlation_direct and latency_in_extended_window)
+    # The reason names what the probe learned: `silence`, or `silence:editor-empty`
+    # when Pi had already consumed the (gated) text, `silence:editor-other` when
+    # an unrelated draft sits in the editor. All three are the same claim.
+    silence_reason = verdict.get("reason") if isinstance(verdict, dict) else None
+    silence_family = isinstance(silence_reason, str) and (silence_reason == "silence" or silence_reason.startswith("silence:"))
+    scenario2 = bool(isinstance(verdict, dict) and verdict.get("verdict") == "unconfirmed" and silence_family and isinstance(verdict.get("ts"), (int, float)) and correlation_direct and latency_in_extended_window)
     report["scenarios"]["2_server_publishes_unconfirmed_silence"] = {
         "pass": scenario2,
         "row_send_verdict": verdict,
         "verdict_latency_seconds": verdict_latency,
         "verdict_latency_in_extended_first_send_window": latency_in_extended_window,
         "journal_text_and_browser_post_correlate_verdict": correlation_direct,
+        "silence_reason_family": silence_family,
     }
     survival_started = time.time()
     survival_samples = []
