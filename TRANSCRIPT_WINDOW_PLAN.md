@@ -1,485 +1,328 @@
-# Plan: one window model for the transcript (paging, tail attachment, and the working bubble)
+# The transcript is one continuous conversation
 
 Bug report: *"if i go back to a particular old message and then scroll to bottom, it
 fails to scroll down to the actual 'last' message. The 'working' bubble follows
-after an old message in the loaded page, not the latest message of this session."*
+after an old message in the loaded page, not the latest message of this
+session."*
 
-Status: **proposal only, nothing implemented.** Sections 1–2 are the diagnosis and
-the evidence for it; 3–5 are the model and the change list; 6 lists the behaviour
-changes a reviewer must accept; 7 records rejected alternatives; 8–11 are edge
-cases, tests, milestones and the decisions I do not want to take alone.
+Requirement (from the user, and the only thing this plan optimizes for):
 
-> **Delta since this plan was written (commit 63bad03d).** The *viewport* authority
-> below no longer lives entirely in `createTranscriptScrollRuntime`: the
-> per-session reading position is now owned by `app_transcript_position.js` as
-> either `{kind: "tail"}` or an anchor (`messageId` + `historyCursor` +
-> intra-row offset), restored once per render generation and re-asserted on
-> content-size change (see AGENTS.md, "A session's viewport position has one
-> owner"). `createTranscriptScrollRuntime` keeps `autoScroll`/`isNearBottom`, the
-> bottom pin, and the write/foreign-scroll counters. Read "scroll memory" in the
-> table below as a pointer to that module; do not re-introduce a pixel memory
-> inside the scroll runtime. The window/tail-attachment half of this plan is
-> untouched by that change.
+> The user experiences smooth scrolling without any perception of "pagination",
+> except for the unavoidable "loading" delay. Even that should be minimized by
+> prefetching.
+
+Status: **proposal only, nothing implemented.** (Supersedes an earlier draft that
+framed "the tail is not loaded" as a UI mode with a jump affordance and a hidden
+working bubble. That framing was wrong: it makes the boundary the user is not
+supposed to perceive into a feature.)
 
 ---
 
-## 1. Diagnosis
+## 1. What the requirement means as a design constraint
 
-The transcript renders a sliding **window** of the session log into the DOM. Two
-different code paths install a window whose last row is *not* the log's last
-event, and every surface that belongs to the log's end keeps asserting otherwise.
+The transcript must behave like **one document of unbounded length** that the
+reader moves through in both directions. Consequences, stated as constraints:
 
-### 1.1 Path A — paging upward silently discards the tail
+1. Every scroll gesture in either direction always reveals the adjacent part of
+   the conversation. There is no direction in which the content simply stops
+   while the conversation continues.
+2. Content appears without moving what the reader is looking at. A page load that
+   shifts the paragraph under the reader's eyes is a pagination artifact, not a
+   loading delay.
+3. Loading happens *ahead* of the reader (prefetch), measured in viewport heights,
+   not in "we hit the top edge, now wait". A load pause is acceptable only when it
+   cannot be avoided, and it should be invisible in position, not just in time.
+4. Nothing in the chrome may describe the internals: no "you are behind" state, no
+   "jump to latest" as the *only* way back, no hidden working indicator, no
+   counters. The conversation's end is simply where the conversation ends.
+5. Bounds on cost are internal: the DOM holds a slice of the document, not the
+   whole thing, and that slicing must not be observable.
 
-`prependOlderEvents` (`app_transcript.js:826-863`) inserts an older page above the
-first message row and then bounds the DOM by removing rows from the **bottom**
-(`domRuntime.trimRenderedRows({ fromTop: false, maxRows: historySlackRows })`,
-`:852`). `CHAT_DOM_WINDOW` is 260 and the history slack is `+OLDER_PAGE_LIMIT`
-(`app_application_composition.js:188-191`), so the ceiling is 320 rows; the
-initial tail window is `INIT_PAGE_LIMIT = 24` rows and each older page is 60. The
-fifth prepend crosses the ceiling and starts deleting the newest rows; the sixth
-deletes what remains of the tail.
+## 2. Why the current code cannot do this
 
-The only signal emitted by that deletion is `scrollRuntime.setRenderedAtLiveTail(Boolean(fromTop))`
-(`app_transcript.js:932-938`) — i.e. "we trimmed from the bottom, so we are no
-longer at the tail". This is reached by ordinary use, not an exotic case:
+Two structural facts, plus one wrong invariant.
 
-- scroll-top auto-load (`maybeAutoLoadOlder` → `loadOlderMessages({auto:true})`);
-- the previous-user-message button: `materializeNeighbor` pages up to 20 pages of
-  60 rows in a loop (`app_chat_navigation.js:246-268`), so a single click can walk
-  straight past the 320-row ceiling.
+**It only pages backwards.** `loadOlderMessages` (`app_message_history.js:203-266`)
+fetches older rows and prepends them. There is no forward counterpart. The only
+forward operation is `/messages/window`, which *replaces* the rendered slice with
+a `before=30&after=30` window around a cursor — and it is a jump, not a
+continuation: the trigger is a search hit or a cross-log neighbour
+(`app_chat_search.js:437`, `app_chat_navigation.js:247-270`).
 
-After that, the DOM's last row is some old message; the log's end is not loaded at
-all, and nothing in the client can fetch it by scrolling.
+**The rendered slice is anchored to the end of the conversation.** The initial
+load installs the last 24 rows (`INIT_PAGE_LIMIT`), and paging up bounds the DOM by
+deleting rows from the **bottom** (`app_transcript.js:852`, ceiling
+`CHAT_DOM_WINDOW + OLDER_PAGE_LIMIT` = 320 rows, `app_application_composition.js:188-191`).
+So the slice's bottom edge drifts away from the conversation's end under ordinary
+use: the 5th–6th older page removes the newest rows, and one click of the
+previous-user button pages up to 20×60 rows at once. From that moment the
+"conversation end" does not exist anywhere in the page, and there is no gesture
+that brings it back except a full reload behind the jump button.
 
-### 1.2 Path B — cursor windows are born detached
+**And "does the slice reach the end?" is stored as a scroll/placement flag.**
+`renderedAtLiveTail` (`app_transcript.js:972`) has six writers of two different
+kinds: content installs, trims, and scroll/placement code
+(`markLiveTail` at `app_transcript.js:1090`, `app_transcript_view.js:161,180,217`).
+It is written *true* by `view.scrollToBottom()` — the first thing `jumpToLatest`
+does (`app_message_history.js:451`) — before any content exists. So the flag can
+assert "we are at the end" over a slice whose last row is an old message; when the
+reload that follows is aborted or fails, the assertion survives, the jump button
+hides (`app_transcript.js:1037-1039`), and every later live event is spliced onto
+the old page. That is the sticky version of the reported bug.
 
-`loadTranscriptWindowAtCursor` (`app_message_history.js:180-200`) installs
-`/messages/window?before=30&after=30` around a search hit or a cross-log
-neighbour, replacing the DOM, and **discards the server's `has_newer`**
-(`message_routes.py:1045-1068` returns it). It is used by chat search
-(`app_chat_search.js:437`) and by `materializeNeighbor` for next/cross-log
-targets. From that window there is no forward paging at all: the reader can only
-page further *back*.
+Everything the reporter sees follows from these three facts:
 
-### 1.3 What the UI then claims
-
-| Surface | Code | What it does while the tail is not in the DOM |
-| --- | --- | --- |
-| working / subagent bubble | `typingRowRuntime.setVisible` (`app_transcript.js:520-560`, `632-651`) driven by `createTypingRowStoreProjection` (`app_transcript_render.js:14-70`) | inserted before `bottomSentinel`, i.e. **directly after the last old row** |
-| live deltas | `appendEvent` gate (`app_transcript.js:762-767`) | dropped — but the transport cursor still advances (`app_message_flow.js:479-482`), so they are not re-delivered |
-| "scroll to bottom" | `scrollRuntime.scrollToBottom` (`app_transcript.js:1124-1140`) | scrolls to the bottom of the *rendered window*, i.e. a stale byte offset in the middle of history |
-| `G` / jump button | `jumpToLatest` (`app_message_history.js:446-470`) | first calls `view.scrollToBottom({force:true})`, which calls `markLiveTail()` (`app_transcript_view.js:213-222`) and so **asserts** tail attachment before any content exists, then reloads via `openSession(forceRender)` |
-| optimistic send echo | `sendText` (`app_message_flow.js:690-698`) → `appendEvent` with `pending:true` | `pending` bypasses the attachment gate (`:756`), so the echo is spliced onto the old page; its trim runs `fromTop: stick` and therefore **sets attachment back to true** (`:768-771`) |
-
-`jumpToLatest` mostly works, which is why the bug reads as "scroll to bottom does
-not work" rather than "jump does not work". But its claim-then-reload order is a
-lie in the window between the two steps, and it becomes permanent whenever the
-reload does not render: `openSession` aborts the previous tail request
-(`prepareSessionOpen`), returns early on `ignoredStaleBound`
-(`app_session_lifecycle.js:243-248`), or fails the fetch. In those cases the view
-is left claiming "attached" with the jump button hidden
-(`shouldStickToBottom()` → `app_transcript.js:1037-1039`), and every later live
-event is spliced onto the old page — the state the reporter describes as
-permanent.
-
-### 1.4 Why the flag cannot be trusted: six writers, two meanings
-
-`renderedAtLiveTail` is written by:
-
-1. `renderTranscript` → `markLiveTail()` — *content*: a tail window was installed.
-2. `renderDetachedTranscriptWindow` → `setRenderedAtLiveTail(false)` — *content*: a cursor window.
-3. `trimRenderedRows` → `setRenderedAtLiveTail(Boolean(fromTop))` — *content*: which edge was trimmed.
-4. `scrollRuntime.reset`, `replaceWith`, `replaceWithPlaceholder`, `scrollToBottom`
-   → `markLiveTail()` — *intent*: "the reader is now at the bottom".
-5. `appendEvent`'s `pending` path trimming from the top — *intent* leaking into a content fact.
-6. `prependOlderEvents` reacting to (3) — reading the fact, then disabling auto-scroll.
-
-A content invariant ("does the rendered window reach the log's end") is being
-stored as mutable placement state and written by scroll code. That is the
-architectural defect; every symptom above is downstream of it.
-
----
-
-## 2. Evidence (behavioural, real modules)
-
-I drove the real `app_transcript.js`, `app_transcript_view.js` and
-`app_transcript_render.js` in a Node VM with a stub DOM (the same technique as
-`tests/test_chat_transcript_runtime.py`) and reproduced the state transition
-table. Rows are named `tail-*` (initial tail window), `old-*` (prepended pages),
-`live-*` (live deltas).
-
-| step | action | observed |
-| --- | --- | --- |
-| 1 | install tail window (24 rows) | 24 rows, `tail-23` last, `renderedAtLiveTail = true` |
-| 2 | six older pages of 60 (`prependEvents`) | 320 rows, last row `old-119`, `tail-*` gone, `renderedAtLiveTail = false`, jump button shown |
-| 3 | live delta `live-1` | `appendEvents` returns false, no row — dropped (and marked seen by `:764`) |
-| 4 | `sessionState.set("running", true)` | `<WORKING BUBBLE>` inserted **immediately after `old-119`** — the reported symptom |
-| 5 | scroll to bottom of the window | viewport rests on `old-119`; jump button still visible; nothing fetches the log's end |
-| 6 | `view.scrollToBottom({force:true})` (what `jumpToLatest` calls first) | returns true, `renderedAtLiveTail = true`, bottom row still `old-119`, **jump button now hidden** |
-| 7 | live delta `live-2` after step 6 | appended after `old-119` — the whole live turn now renders on the old page |
-
-Steps 4–7 reproduce both halves of the report exactly. Step 6 is the
-stranding mechanism: the assertion survives if the reload that follows it does not
-render.
-
-Limits of this evidence: stub DOM (no layout engine), so I verified row identity
-and ordering, not pixels; and I did not run the Docker end-to-end script for the
-real browser path. Both belong to the verification plan (§9).
-
----
-
-## 3. The model
-
-Three authorities, each with one job:
-
-| authority | owns | module |
-| --- | --- | --- |
-| **window** | which contiguous range of the log is rendered, and whether its last row is the log's last event | `app_transcript_view.js` (policy), fed by facts returned from `app_transcript.js` |
-| **viewport** | where the reader is: `autoScroll`, `isNearBottom`; the remembered position (tail intent or row anchor) | `createTranscriptScrollRuntime` + `app_transcript_position.js` |
-| **agent** | running / turn open / tokens / subagents | `sessionState` (`app_session_state.js`) |
-
-### 3.1 Window descriptor
-
-```
-window = {
-  olderCursor: string|null,   // anchor for the page before the first rendered row
-  hasOlder: boolean,
-  tailAttached: boolean,      // the last rendered row IS the log's last event
-}
-```
-
-`tailAttached` is a *content* fact. It is written only where window content
-changes, and only from fetch payloads or trim results:
-
-| event | `tailAttached` |
+| what the reader sees | why |
 | --- | --- |
-| `installTail(events)` (tail fetch) | `true` |
-| `installWindowAt(cursor)` (`/messages/window`) | `!data.has_newer` |
-| `extendOlder(events)`, no rows removed from the bottom | unchanged |
-| `extendOlder(events)`, rows removed from the bottom | `false` |
-| `extendNewer(events)`, `data.has_newer === false` | `true` |
-| `extendNewer(events)`, `data.has_newer === true` | unchanged (`false`) |
-| live `appendEvent`, trim from top (sticking) | unchanged |
-| live `appendEvent`, trim from bottom (not sticking) | `false` |
-| `clear` / placeholder | `true` (empty window; nothing to be behind) |
+| the working bubble under an old message | the in-flight-turn row is inserted at `bottomSentinel`, i.e. "after whatever the slice's last row is" (`app_transcript.js:520-560`, `632-651`) |
+| scrolling down stops before the last message | the slice's bottom is a byte offset in the middle of the conversation; the scroll container has already reached its maximum |
+| it does not recover by itself | live events are dropped while the flag is false (`app_transcript.js:762-767`), and the recovery path is a single button that can fail silently |
+| sending while up there pastes your message onto the old page | `pending` bypasses the flag gate (`:756`) and the resulting top-trim flips the flag back to true |
 
-`createTranscriptScrollRuntime` loses `renderedAtLiveTail`, `markLiveTail`,
-`markDetachedWindow` and `setRenderedAtLiveTail` entirely, and receives
-`isWindowTailAttached()` instead — the same lazy-closure pattern already used for
-`shouldCancelOlderLoad` (`app_transcript_render.js:536`). `shouldStickToBottom()`
-becomes `tailAttached && (autoScroll || isNearBottom())`.
+The triggers are cheap, too: the older-page trigger fires at **1 px** from the top
+(`OLDER_TOP_TRIGGER_PX = 1`), in **60-row** chunks (`OLDER_PAGE_LIMIT`), with a
+**450 ms** auto-load cooldown (`OLDER_AUTO_COOLDOWN_MS`). Even with a perfect edge
+model, that design cannot feel continuous — it is "hit the wall, then wait".
 
-### 3.2 The invariant
+## 3. The design: one interval around the viewport
 
-> **Rows that belong to the log's end render only in a window whose last row is
-> the log's end. "Go to the latest message" is an operation that installs such a
-> window; it is never a scroll, and it never asserts attachment it does not have.**
+Replace "the slice is the tail, unless detached" with "the slice is a rectangle
+around the reader":
 
-Three consequences, and they are the whole fix:
+```
+document          = the whole conversation, addressed by byte offsets in the log
+rendered slice    = one contiguous interval [startByte, endByte) of that document
+                    plus two booleans: reachesLogStart, reachesLogEnd
+viewport          = where the reader is inside the slice
+```
 
-1. The working bubble, the subagent bubble, the activity peek and the optimistic
-   prompt echo are *tail presentations*: `running && tailAttached`. While the
-   reader is behind, they are not in the transcript, so nothing can appear after
-   an old message.
-2. Live deltas are appended only when `tailAttached`, and their drops no longer
-   masquerade as "seen" (`:764` currently marks a dropped event as rendered).
-3. There is one operation for "be at the end" — `attachTail()` — used by the jump
-   button, `G`, and the send path. It fetches, installs, rebases the live cursor,
-   then scrolls. It cannot fail silently into a false state, because the state is
-   derived from what was installed.
+- The slice is contiguous. There are never holes, so there is no fill-in logic and
+  no "which segment am I in".
+- The slice always contains the viewport plus a **keep margin** on both sides, so
+  the reader never stands at an edge. When an edge comes within the **prefetch
+  margin**, the adjacent chunk is fetched.
+- The slice's distance from each end of the conversation is expressed only by the
+  two booleans. That is bookkeeping, never a mode: no surface reads them except
+  (a) "may I append a live event?" and (b) "may I draw the in-flight turn?".
+- Measurement is in **pixels of scroll distance**, not in rows and not from the
+  scroll-bar extreme: `distanceToTop = scrollTop`, `distanceToBottom =
+  scrollHeight - scrollTop - clientHeight`.
 
-### 3.3 While detached, the reading position is honest
+Two consequences worth stating, because they are what make pagination invisible:
 
-- The jump control stays visible (`!shouldStickToBottom()`) and now also carries
-  the agent's state — `data-running` on `#jumpBtn`, title "Jump to latest message
-  (agent working)". This follows the existing principle that a count rides the
-  control that acts on it (queue badge, not a topbar status chip); the transcript
-  is not the place to say "the agent is working over there", and the sidebar card
-  badge already reports busy independently of what the transcript is showing.
-- Reaching the bottom edge of a detached window **pages forward** rather than
-  jumping (§4), so downward scrolling is continuous and terminates by itself at
-  the log's end. The jump button remains the instant path.
+- Scrolling down from anywhere always continues the conversation. If the slice
+  does not reach the end, the forward loader fetches until it does; the reader
+  never sees a "you must jump" state, because there is no such state.
+- The working bubble exists exactly when the slice reaches the conversation's end,
+  i.e. when the end is in or near view. It is not "hidden as a signal" — it is
+  simply at the end of the document, which is below the reader when they are
+  reading history.
 
----
+## 4. Loading
 
-## 4. Paging protocol
+One loader per direction, symmetric, with these properties:
 
-Four primitives, each mapping a fetch to window facts:
+- **Trigger on distance, not on contact.** Fire when `distanceToTop < prefetch`
+  (older) or `distanceToBottom < prefetch` (newer). `prefetch` ≈ 2 viewport
+  heights; it is a margin, not a threshold, so a slow connection degrades into a
+  shorter margin rather than a stall at the edge.
+- **Chain after insertion.** After a chunk lands, re-evaluate the distance and
+  fetch again if it is still within the margin. A single fetch of 60–100 rows may
+  be less than a fast reader's screen; chaining is what removes the second stall.
+- **One flight per direction, re-evaluated on completion.** No global cooldown on
+  success (the current 450 ms is a stall generator). Backoff exists only for
+  failures. Do not abort a useful prefetch because the reader moved 48 px
+  (`OLDER_CANCEL_PX` currently does exactly that).
+- **Request the endpoint's maximum**, not 60: `messages/history` accepts
+  `limit` up to 200, the forward page up to 100 rows. Larger chunks = fewer seams.
+  Keep the row cap in the DOM as the separate cost bound (§5).
+- **Mutate inside a rAF, once per frame.** Measure (`scrollHeight`, distance)
+  after the insert, write `scrollTop` immediately in the same frame.
+- **Re-arm on viewport changes**: resize, orientation change, composer growth, iOS
+  keyboard, and after any late layout (images/fonts) that changes row heights.
+- **Reset on session change / transcript identity change**, aborting both flights
+  (the existing `requestId`+`AbortController` currentness discipline, extended to
+  the forward lane).
 
-| primitive | request | facts set |
+## 5. Keeping the page still
+
+This is the whole trick, and it has to be exact:
+
+| event | scroll handling |
+| --- | --- |
+| prepend a chunk above the viewport | `h0 = scrollHeight`; insert; `scrollTop += scrollHeight - h0`. Net visual displacement: 0 px. |
+| append a chunk below the viewport | no scroll write. Nothing above moves. |
+| trim rows entirely above the viewport | `scrollTop -= removedHeight` in the same frame. |
+| trim rows entirely below the viewport | no scroll write. |
+| late layout inside the slice (image, font, code block) | re-anchor: keep the first visible row at the same offset (`anchor.offsetTop - scrollTop` preserved). |
+| reader is at the bottom and content is appended | `scrollTop = scrollHeight - clientHeight` (existing "stick to bottom" intent). |
+
+Rules that keep those writes from fighting each other:
+
+1. **Never trim inside the keep margin** (≈ 3–4 viewport heights each side). Trims
+   happen where the reader is not looking, so their scroll compensation is
+   invisible even when it is inexact.
+2. **One scroll writer for this document.** Inserts, trims and stick-to-bottom all
+   go through the same module; a second writer is how the existing
+   `readerOwnsScroll` attribution got complicated (`app_transcript.js:966-1010`).
+   Reader-driven scroll events stay attributed the same way they are today (wheel,
+   touch, `j/k/d/u`, scrollbar grab); programmatic writes clear that attribution.
+3. **Hard row cap** (safety net, ~400 rows) because rendering cost is per row, not
+   per pixel. If the cap and the keep margin disagree (very tall rows), honour a
+   minimum of ~1.5 viewports each side and let the cap win beyond that.
+4. `overflow-anchor` is not usable as the mechanism (unreliable across engines);
+   the arithmetic above is the mechanism.
+
+## 6. The two ends of the conversation
+
+The ends are not modes, they are the edges of the document where there is nothing
+to fetch:
+
+- `reachesLogEnd` — the slice's last row is the conversation's last event. Only
+  here may a live event be appended, and only here is the in-flight turn (working
+  bubble, subagent bubble, activity peek, optimistic prompt echo) rendered.
+- `reachesLogStart` — nothing older to fetch; the older loader stops asking.
+
+Handoff to the live transport must not lose rows. A fetch that establishes
+`reachesLogEnd` must also hand over the byte position of that edge, because the
+live stream's cursor may be ahead of what the fetch read (rows written during the
+round trip would otherwise be dropped forever). Today `/messages/tail` returns
+`live_cursor`; the forward-page response does not. Server change in §9.
+
+While the slice does not reach the end, live events are not drawn (they are simply
+not part of the rendered interval) — and, importantly, they are **not** marked as
+rendered: the current code marks a dropped event as seen (`app_transcript.js:764`),
+which is a lie that would make the forward fetch skip it. Recovery is by fetching
+the log, which is authoritative.
+
+## 7. What the user sees — and what disappears
+
+- **The three questions from the previous draft dissolve**, because they were all
+  questions about how to present the boundary:
+  1. *the working bubble while reading history* — not a mode: it lives at the end of
+     the conversation. When the end is in view it is there; when it is not, it is
+     below. Nothing is hidden, hidden nothing is signalled, and the sidebar's busy
+     badge already reports the agent while the reader is elsewhere.
+  2. *page forward vs jump* — not a choice: scrolling down always pages forward,
+     invisibly. The jump button/`G` stay as a convenience ("take me to the end"),
+     never as the only way back.
+  3. *"N new messages"* — not needed. New messages exist below; arriving at them is
+     just scrolling.
+- Nothing new is added to the chrome. No banner, no counter, no state chip.
+- The one place a legitimate discontinuity remains is *deliberate* teleporting:
+  opening a session (lands at the end), selecting a search hit, or a
+  prev/next-neighbour jump to a distant message. Those are jumps by request, and
+  both directions scroll continuously afterwards.
+- **Send while reading history**: the reader's own message is the newest event, so
+  the transcript follows it to the end (one fetch, then scroll). This is ordinary
+  chat behaviour, not pagination. If silence is preferred, the only change is to
+  not follow — say so and it flips.
+
+## 8. What gets deleted
+
+Not "what gets added" — the requirement is met mostly by removing the machinery
+that exists to describe the boundary:
+
+- the detached-window concept and `renderDetachedTranscriptWindow`;
+- the `LIVE`/`BROWSING` view-state mode (`app_transcript_view.js:2-7,80,229-233`),
+  which exists only to say "the reader is not at the tail";
+- `renderedAtLiveTail` and its four setters — replaced by the two edge booleans,
+  written only where the slice's content is set;
+- `scrollToBottom({force,events})` and `markLiveTail()`: a scroll is a scroll;
+- `jumpToLatest`'s claim-then-reload sequence (`app_message_history.js:446-470`);
+- the 20-page cap and the "prepend, else detach" branch in
+  `materializeNeighbor` (`app_chat_navigation.js:247-270`);
+- the two trim helpers (`trimRenderedRowTargets`, `trimRowsBeforeViewportTargets`)
+  in favour of one `trimOutside({keepAbove, keepBelow, rowCap})`;
+- the 1 px / 48 px / 450 ms edge constants in favour of pixel margins;
+- the dead options found on the way: `renderedAtLiveTail` in
+  `app_message_flow.js:109` (no call site), `firstUnreadEventId`
+  (`app_transcript.js:791`, no caller), `maybeAutoLoadOlder`
+  (`app_message_history.js:269-273`, exported, unused).
+
+## 9. Server work
+
+1. **A forward page.** Symmetric with `messages/history`: `GET
+   /api/sessions/<id>/messages/newer?cursor=&limit=` returning
+   `{events, has_newer, live_cursor?}`. Implementation is the existing
+   `iter_positioned_chat_events_forward` (`transcript_search.py:299`), which
+   already reconstructs cross-window turn context so a forward chunk projects the
+   same rows the tail projection would. (Interim alternative: reuse
+   `messages/window?cursor&before=0&after=N`; it returns `has_newer` today but
+   reads as a jump primitive, so a named forward verb is cleaner.)
+2. **Right-edge cursor.** When the returned chunk reaches the log's end, include
+   `live_cursor` = `encode_message_cursor(kind="live", pos=size)` so the live
+   stream can be re-based without a second request. `read_chat_window_around`
+   already stats the file (`transcript_search.py:453`).
+
+No change to `tail`, `history`, `live`, `neighbor`.
+
+## 10. Numbers and budgets
+
+- Chunks: 200 rows older (endpoint max), 100 rows newer. Chained when the margin
+  is still violated.
+- Prefetch margin: ~2 viewport heights (≈ 2×800 px), adaptive downward if the
+  observed fetch latency grows (lagging EWMA, same idea as the service worker's).
+- Keep margin: ~4 viewport heights each side; hard cap ~400 rows.
+- Budgets to hold in the acceptance test: **0 px displacement** across a prepend
+  (measured, not argued); no visible pause at normal scroll speed (a 900 px/s
+  gesture must never reach the edge with an empty margin); a 500-message history
+  opens and scrolls both ways without a spinner.
+- Cost: one HTTP GET per chunk; local server round trip is single-digit ms, so a
+  two-viewport margin is many frames of slack.
+
+## 11. Acceptance test
+
+`scripts/docker_transcript_paging_verify.sh`, real browser, real session with
+≥500 messages (Docker isolation per AGENTS.md; the live service is never probed):
+
+1. Open the session (lands at the end). Scroll up continuously to ~400 messages:
+   the paragraph under the cursor does not move at any point (assert scroll
+   position of an anchor row before/after each chunk), and scrolling never stops
+   before content is exhausted.
+2. From 400 messages up, scroll down continuously: the transcript reaches the
+   *actual* last message; the last rendered row equals the log's last event; no
+   jump of the viewport at any point.
+3. With the agent running and the reader 400 messages up, the working bubble is
+   not present in the slice; on arrival at the end it is present, once, after the
+   last message.
+4. `G` / jump button land at the end from 400 messages up.
+5. Send from 400 messages up: the prompt appears at the end with the answer
+   below it, and nothing is inserted into the middle of the history.
+6. Assert no `Loading` row is displayed in any of the above at normal scroll
+   speed (throttle one profile to prove the degraded path still holds position).
+
+## 12. Milestones
+
+| # | scope | payoff |
 | --- | --- | --- |
-| `installTail({scroll})` | `GET /messages/tail?limit=INIT_PAGE_LIMIT` | replace window; `tailAttached = true`; `olderCursor`/`hasOlder` from `history_cursor`/`has_older`; live cursor from `live_cursor` |
-| `installWindowAt(cursor)` | `GET /messages/window?cursor&before=30&after=30` | replace window; `tailAttached = !has_newer`; older edge from `history_cursor`/`has_older`; if `!has_newer`, rebase live cursor |
-| `extendOlder()` | `GET /messages/history?cursor=<oldest rendered row>&limit=OLDER_PAGE_LIMIT` | prepend (existing `prependOlderEvents`); `tailAttached &&= !trimmedFromBottom`; older edge advances |
-| `extendNewer()` | `GET /messages/window?cursor=<last rendered row>&before=0&after=OLDER_PAGE_LIMIT` (or a new `GET /messages/newer`, see §5.1) | append rows not already rendered (dedupe by `data-message-id`, exactly as `prependOlderEvents:826-846`); trim from `trimRowsBeforeViewport`; `tailAttached = !has_newer`; if attached, rebase live cursor |
+| M1 | slice descriptor (`startByte/endByte/reachesLogStart/reachesLogEnd`), delete `renderedAtLiveTail` + view-state mode, gate the in-flight turn and live appends on `reachesLogEnd`, delete the claim-then-reload | the reported bubble placement and the sticky stranded state are gone; scroll-down still stops at the slice edge |
+| M2 | forward loader + server forward verb + right-edge live cursor; pixel triggers with prefetch/chain replacing the 1 px/450 ms scheme | scrolling down reaches the end; going down is no longer perceptibly different from going up |
+| M3 | symmetric trimming (`trimOutside`) + exact scroll compensation + re-anchor on late layout; prefetch both directions | pagination becomes invisible; the acceptance test's displacement and stall assertions pass |
+| M4 | Docker acceptance script, numbers tuned, AGENTS.md contract paragraph | evidence, and the invariant written where future work reads it |
 
-Trim direction follows the reader: paging up trims the newest rows (they are far
-below the viewport), paging down trims rows entirely above the viewport
-(`domRuntime.trimRowsBeforeViewport` already exists, `app_transcript.js:940-946`).
-Therefore detachment on upward paging is *correct* — the view genuinely no longer
-shows the log's end — and the model's job is only to say so and to keep the way
-back working.
+M1 and M2 together remove the reported failure. M3 is what makes it *feel* like one
+document rather than a load-on-demand list.
 
-`app_chat_navigation.window` (`:246-268`) becomes simpler too: a previous-target
-prepend may now run without the 20-page cap turning into a detached window, and a
-next-target may be reached by forward paging from the current window.
+## 13. Risks and limits
 
-### 4.1 The one server gap: the right-edge transport cursor
-
-`handle_messages_window` (`message_routes.py:1015-1068`) already reports
-`has_newer`, but not the byte position of the window's right edge. Every fetch
-that *establishes* attachment must also rebase the live transport, otherwise
-events written during the fetch's round trip are never delivered (the transport
-cursor may already be past them, and the window was read before them). Two
-acceptable shapes:
-
-- **(a) recommended** — add `live_cursor` to the window response when
-  `has_newer === false`: `encode_message_cursor(kind="live", pos=size)`.
-  `read_chat_window_around` already stats the file (`transcript_search.py:453`),
-  so returning `size` is free.
-- **(b)** add a symmetric `GET /messages/newer?cursor&limit` that returns
-  `{events, has_newer, live_cursor?}` and leave `window` a pure jump primitive.
-
-Rebasing *backward* is safe and is the desired behaviour: rows already rendered
-are in the seen ring (`renderTranscript` marks its rows seen, `app_transcript.js:791-800`)
-and are dropped on re-delivery; rows that were dropped while detached were never
-rendered, so they arrive in the right order after the installed window. This
-requires the accompanying rule from §3.2(2): **mark seen exactly the rows that
-were rendered** — extend that to page inserts (`prependOlderEvents` currently
-passes `markSeen:false`) and remove it from the drop path.
-
----
-
-## 5. Change list
-
-### 5.1 Server (`message_routes.py`, `transcript_search.py`)
-
-1. `read_chat_window_around` returns the log size (or `handle_messages_window`
-   re-stats) so the route can mint a right-edge `live_cursor`.
-2. `handle_messages_window` adds `"live_cursor": ...` when `!has_newer`.
-   (Variant (b) instead adds `handle_messages_newer`.)
-
-No change to `tail`, `history`, `live`, or `neighbor`.
-
-### 5.2 `app_transcript.js`
-
-- `createTranscriptRenderRuntime`: mutators return the facts the policy needs —
-  `{ changed, trimmedFromBottom }` from `appendEvent`, `prependOlderEvents`,
-  `extendNewer`; `renderTranscript`/`renderDetachedTranscriptWindow` are replaced
-  by one `installWindow(events, { markSeen })`. `renderTranscript`'s
-  `firstUnreadEventId` option has no caller and should not survive the merge.
-- `createTranscriptDomRuntime.trimRenderedRows` returns `{ removedLastRow }`
-  instead of writing `setRenderedAtLiveTail`.
-- `createTranscriptScrollRuntime`: drop `renderedAtLiveTail` (and its 3 setters);
-  add `isWindowTailAttached`; `shouldStickToBottom` combines it with the reader's
-  position; `syncJumpButton` also renders `agentRunning` (§3.3).
-- `createTypingRowRuntime`: no logic change; it is gated by its caller. Its
-  `anchor()` remains the append point.
-- Keep `createOlderLoadRuntime` but generalize it to `createPageLoadRuntime` so
-  the newer lane gets the same currentness / cooldown / abort discipline
-  (one instance per direction; only the older lane has the button/UI hooks).
-
-### 5.3 `app_transcript_view.js` (the policy boundary)
-
-- `window` descriptor + `tailAttached` as the only writer (§3.1).
-- One `installWindow` path replacing `replaceWith` / `replaceWithPlaceholder` /
-  detached rendering; `attachTail` is a caller-provided async operation
-  (`installTail` content comes from `app_message_history`, the controller that
-  already owns fetching).
-- `extendNewer` mirroring `prependEvents`, including the `queuedLiveEvents`
-  discipline (a delta arriving mid-paging is queued, not spliced).
-- `scrollToBottom` keeps only the geometric meaning. Delete the `force/events`
-  branch and the `markLiveTail` claim.
-- `state()` returns `{ state, scrollTop, tailAttached, hasOlder, hasNewer }`
-  (`renderedAtLiveTail` is renamed; ~12 test fixtures reference it).
-- Retire `VIEW_STATES.LIVE/BROWSING` as attachment signals: the machine becomes
-  `window` facts plus `INSTALLING | LOADING_OLDER | LOADING_NEWER`. Nothing else
-  reads `state().state` (`app_message_history.js:269-273`'s `maybeAutoLoadOlder`
-  is exported but unused), so this removes machinery rather than adding it.
-
-### 5.4 `app_message_history.js`
-
-- `loadTranscriptWindowAtCursor` → `installWindowAt` (pass `has_newer` through).
-- `loadOlderMessages` unchanged except that it reports `trimmedFromBottom`.
-- New `loadNewerMessages({auto})`, mirroring the older lane, plus a bottom-edge
-  trigger in the scroll runtime (`isNearBottom() && delta > 0`, cooldown
-  `OLDER_AUTO_COOLDOWN_MS`).
-- New `attachTail()`: identity check (thread/log unchanged, else
-  `openSession(useCache:false)`), tail fetch, `applySessionRuntimeFromTail`,
-  install, rebase cursor, enable auto-scroll, scroll to bottom. It replaces the
-  body of `jumpToLatest` (which keeps only the error toast and `kickPoll(0)`).
-
-### 5.5 `app_message_flow.js`
-
-- Delete the dead `renderedAtLiveTail` dependency (`:109`; nothing calls it).
-- `applyLiveMessageData`: unchanged except it no longer decides anything about
-  attachment; the view controller does.
-- `sendText`: when the window is not attached, `await attachTail()` before the
-  optimistic echo (`:690-698`). If the attach fails, still `addPendingUser` (so
-  the row reappears with the next tail render) but do not splice the row into a
-  detached window; toast "sent — latest messages could not be loaded".
-
-### 5.6 `app_transcript_render.js` / `app_wiring.js`
-
-- `createTypingRowStoreProjection({ sessionState, typingRowRuntime, isWindowTailAttached })`
-  → `setVisible(running && isWindowTailAttached())`, `setSubagentVisible(!running && ...)`.
-- The projection needs a resync trigger when attachment changes: rename
-  `afterReplace` to `afterWindowChange` and call it on install *and* on any trim
-  that detaches (`app_transcript_render.js:813` wiring is one line).
-- Wiring: add `isWindowTailAttached`/`agentRunning` to `createTypingRowOptions`
-  and `createTranscriptScrollOptions`; drop `renderedAtLiveTail` from
-  `createMessageFlowOptions`; rename it to `tailAttached` in
-  `createChatNavigationOptions`. `scripts/check_wiring.py` and
-  `scripts/wiring_guard_allowlist.json` need the matching updates (the allowlist
-  already carries one `app_message_flow.js` entry).
-- `jumpBtn.onclick` (`app_application_composition.js:1219`) → `attachTail()`;
-  the `G` shortcut (`app_transcript_render.js:303-318`) → the same call.
-
----
-
-## 6. Behaviour changes that a reviewer must accept
-
-1. **The working bubble disappears while the reader is paging through history.**
-   The work signal moves to the jump control (`data-running`). Alternative if
-   rejected: keep a compact chip pinned outside the scroller — a new surface, and
-   a second place that has to know about attachment.
-2. **Scrolling down in a detached window pages forward continuously** (60 rows per
-   fetch, 450 ms cooldown) instead of jumping. The jump button remains instant.
-3. **Sending from history attaches the tail first** (one extra fetch, ~ms). This
-   is what the existing comment at `app_message_flow.js:691-692` already claims to
-   do ("Just scroll to bottom so the user sees the new message").
-4. **`G` / jump button no longer claim attachment before fetching**, so a failed
-   jump leaves the jump button visible instead of hiding it.
-
----
-
-## 7. Rejected alternatives
-
-- **Move the bubble to just after the last *user* message.** The tail is not in
-  the DOM, so there is no row that means "here is where the agent is working".
-  It would also break the two-lane projection rule that the bubble is re-projected
-  from `sessionState` after any DOM rebuild.
-- **Gate the bubble on `isNearBottom()`.** Wrong predicate: the reader can be
-  pinned at the bottom of a stale window — steps 4–5 above are exactly that case.
-- **Keep the tail rows during upward paging** (trim only above the viewport).
-  Then the rows the reader is about to read get deleted instead, and the DOM can
-  no longer be bounded, because a contiguous window that always contains the tail
-  grows without limit. Paging cannot keep both ends for free.
-- **Auto-jump to the tail when the reader reaches the bottom edge.** Fixes the
-  symptom with a discontinuity: it skips every message between the window's edge
-  and the log's end and destroys the reader's position. Forward paging costs the
-  same one fetch and keeps the transcript a continuum.
-- **Raise `CHAT_DOM_WINDOW` / `CHAT_DOM_WINDOW_WITH_HISTORY_SLACK`.** Delays
-  detachment by a few pages; the defect is the missing edge, not the ceiling.
-- **Make `scrollToBottom` scroll harder / re-issue `scrollTop = scrollHeight`.**
-  There is nothing below the rendered window to scroll to; the scroll container is
-  already at its maximum.
-- **Keep `renderedAtLiveTail` and add an `attachedByContent` flag next to it.**
-  Two flags for one fact is the current defect with a second name.
-
----
-
-## 8. Edge cases the implementation must cover
-
-- **Transcript identity change mid-page** (Pi `/new`, resume, rotation): a paging
-  fetch returns `409 transcript_pending` or a cursor that no longer decodes; the
-  policy must route to `openSession(useCache:false)` (the older lane already does,
-  `app_message_history.js:246-249`) and reset both lanes' state.
-- **Session switch while paging**: both lanes' in-flight requests must abort
-  (the existing `requestId`/`AbortController` currentness check) and the window
-  descriptor must reset with the transcript (`resetChatRenderState`).
-- **Page-boundary projection parity**: a forward page must not drop or duplicate a
-  row that the tail projection would show (adjacent assistant dedupe is
-  stream-local per page, `transcript_search.py:299-360`). Needs an explicit test
-  (§9.2) rather than an assumption.
-- **Day separators** are rebuilt by `rebuildDecorations` after trims; verify no
-  separator survives for a removed day.
-- **Chat search while detached**: `applyChatSearchMarks` / `refreshLoaded` operate
-  on rendered rows only; selecting a match installs a window at the target — the
-  attachment facts of that window must come from `has_newer`, not from "detached".
-- **Copy conversation / loaded user navigation**: `loadedUserJumpTarget` and
-  `loadedCopyJumpTarget` are window-local; the next-button modal mode must key on
-  `tailAttached` (the truthful fact) and keep its click-time fallback.
-- **iOS keyboard scroll work**: `app_ios_viewport.js` calls
-  `transcriptScrollRuntime.scrollToBottom()` — keep that geometric and never let
-  it mean "attach".
-- **Notifications / activity peek / subagent liveness**: unaffected in wiring, but
-  the peek lives inside the bubble and therefore inherits the gate.
-- **Pending-echo recovery**: `restorePendingUserRowsForSession` appends through
-  `appendEvent`; while detached it must not splice (the row is restored with the
-  next tail install).
-
----
-
-## 9. Tests
-
-### 9.1 Unit / VM (behaviour, no source strings)
-
-1. **Detachment fact**: install tail (24), prepend 6×60, assert `tailAttached`
-   false, `hasOlder` true and the last rendered row is not the log end. (This is
-   the harness from §2 rewritten as a test.)
-2. **Tail-owned presentation**: with `running` true and `tailAttached` false, the
-   typing row is absent and the jump control carries `data-running`; flipping the
-   key through `extendNewer` to `has_newer:false` makes the row appear at the
-   bottom (after the newest row, not after an old one).
-3. **No splice**: a live delta while detached renders no row and does not mark the
-   event seen; a later forward page renders it.
-4. **Attach is an operation**: `attachTail()` installs the tail, rebases the live
-   cursor from the payload, and `state().tailAttached` is true only after install;
-   a failed fetch leaves `tailAttached` false and the jump control visible.
-5. **Send from history**: echo appears only after the attach, and the subsequent
-   live delta lands after the echo.
-6. **Forward paging continuity**: page forward from a mid-log window until
-   `has_newer === false`; the concatenation of pages equals the projection of the
-   same byte range read in one window (page-boundary parity, §8).
-7. **View-controller contract**: update `tests/test_transcript_view_controller.py`
-   for the new `state()` shape and the removal of the LIVE/BROWSING attachment
-   signal.
-
-### 9.2 Integration (server)
-
-`handle_messages_window` returns `live_cursor` iff `!has_newer`, and it decodes as
-a `live` cursor at the right edge (extend `tests/test_frontend_message_flow.py`,
-`tests/test_chat_scrollback_source.py` style server tests).
-
-### 9.3 Docker end-to-end (the reported scenario, real browser)
-
-New `scripts/docker_transcript_paging_verify.sh`: a scripted session with ≥400
-messages; open it, page up (scroll and the previous-user button) until the tail is
-detached; assert (a) the working bubble is not rendered after an old row while the
-agent runs, (b) scrolling to the bottom pages forward and the last rendered row is
-the log's last message, (c) `G` and the jump button both land on the last message,
-(d) sending while detached puts the prompt at the end. This is the acceptance
-boundary; the VM tests only prove the mechanics.
-
----
-
-## 10. Milestones
-
-| # | scope | why first | risk |
-| --- | --- | --- | --- |
-| M0 | the failing behavioural test from §9.1(1)+(2) | locks the invariant before code moves; fails today | none |
-| M1 | `tailAttached` as a derived window fact; scroll runtime loses the flag; `state()` rename; projection gate; jump control carries `data-running` | fixes the reported bubble placement and the false-claim stranding with no new fetch | medium: touches ~12 test fixtures and 4 wiring contracts |
-| M2 | `attachTail()` + `G`/jump button/send path; delete `scrollToBottom`'s force branch | makes "go to latest" one honest operation; send stops splicing | low |
-| M3 | forward paging (`extendNewer`, bottom-edge trigger, generalized paging runtime) + server `live_cursor` on `window` | makes downward scrolling terminate at the log's end without a jump | medium: new fetch path, page-boundary parity |
-| M4 | Docker end-to-end script; AGENTS.md contract paragraph | acceptance evidence | low |
-
-M1 alone removes both halves of the reported symptom for readers who use the jump
-button; M1+M3 removes it for readers who only scroll.
-
----
-
-## 11. Decisions I do not want to take alone
-
-1. **Work signal while browsing history**: jump-control marker (my recommendation)
-   or a new pinned chip, or accept that the transcript simply shows nothing while
-   the agent works.
-2. **Forward paging vs. jump-at-the-bottom-edge** (§7): continuous paging is more
-   code but keeps the reader's place; a jump is one fetch and no new trigger.
-3. **Do we want an "N new messages" count while detached?** It needs a counter
-   fed by the dropped deltas; the jump control is the natural carrier, but it is
-   extra state I would rather not add unless asked.
-4. **Rename `renderedAtLiveTail` → `tailAttached`**: honest, but touches every
-   fixture that stubs the scroll runtime. If that churn is unwelcome in one
-   review, M1 can keep the old name on `state()` while moving the writer.
+- **Scrollbar thumb behaviour**: the slice's height, not the document's, is what
+  `scrollHeight` reports, so the thumb is always near an extreme and moves when
+  chunks are added. Inherent to windowed rendering without height estimation
+  everywhere; it is the one artefact I do not plan to fix, and I will check in the
+  browser that it reads as "chat" rather than as broken.
+- **Very tall rows** (a huge code block, a video) make pixel margins correspond to
+  few rows; the row cap and the 1.5-viewport floor are the guard, and the
+  displacement rule (§5) is what keeps it correct.
+- **Row-height instability** (late-loading images) is the main source of visible
+  displacement; the existing image-dimension cache
+  (`chatMarkdownHtmlCached` + localStorage) already stabilises most of it, the
+  re-anchor-on-layout pass covers the rest.
+- **Fetch latency spikes** degrade margin, not position. A stall at the edge
+  remains possible on a bad link; it is the "unavoidable loading delay" the
+  requirement allows, and it must never manifest as a jump.
+- **Unverified in this pass**: the exact pixel thresholds and the browser
+  behaviour of trimming during momentum scrolling; both are M3 work with the
+  acceptance script as the arbiter. I have verified the mechanisms above by
+  running the real modules in a Node VM with a stub DOM (no layout engine), which
+  proves row identity/order, not geometry.

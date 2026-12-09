@@ -1,55 +1,61 @@
 # EPISTEMIC — transcript window / paging
 
-## Phenomenon to explain
-After the reader moves back into history, (a) scrolling down cannot reach the
-session's last message, and (b) the working bubble renders after an old message
-rather than at the log's end.
+## The requirement (drives everything)
+The transcript must behave as one continuous document: scrolling in either
+direction always reveals the adjacent conversation, content appears without moving
+what the reader is looking at, loads happen ahead of the reader, and no surface
+describes the internals (no "you are behind" mode, no hidden indicator, no
+counter). Pagination exists only as internal slicing and as an unavoidable,
+minimized load pause. Stated by the user after rejecting the first plan.
 
-## Live mechanism (supported, reproduced)
-The transcript renders a **window** of the log, and two paths install a window
-whose last row is not the log's last event:
+## Mechanism of the bug (supported, reproduced)
+The rendered slice is anchored to the conversation's end and is bounded by
+deleting its **bottom** rows (`app_transcript.js:852`, ceiling 320 rows), so
+ordinary upward paging removes the end from the page. There is no forward paging
+at all: `/messages/window` replaces the slice and its `has_newer` is discarded.
+The in-flight-turn row is inserted at the DOM bottom, so it renders after whatever
+old row is last. "Reaches the end" is stored as a scroll/placement flag
+(`renderedAtLiveTail`, six writers) which `scrollToBottom` sets true before any
+content exists; when the following reload is aborted or fails, the assertion
+sticks: jump button hidden, live events spliced onto the old page.
+Evidence: Node VM harness over the real modules (OPS.md table); predicted before
+running.
 
-- paging upward (`prependOlderEvents`) bounds the DOM by deleting rows from the
-  **bottom** (`app_transcript.js:852`), which removes the tail once the window
-  exceeds `CHAT_DOM_WINDOW + OLDER_PAGE_LIMIT` = 320 rows (5–6 older pages);
-- cursor windows (`/messages/window`) are installed by replacement and the
-  server's `has_newer` is discarded, so they have no forward edge at all.
+## Framing that was wrong (kept deliberately)
+First draft: treat "end not loaded" as a mode; give the reader a jump affordance,
+hide the working bubble, ask whether to page or jump, offer an "N new" counter.
+Why it failed: it makes the boundary perceptible by design, i.e. it institutionalizes
+pagination instead of deleting it. The jump affordance is a symptom of the slice
+being tail-anchored, not a feature.
 
-After that, four tail-scoped surfaces keep asserting the DOM bottom is the log
-end: the typing/subagent bubble is inserted at `bottomSentinel`; "scroll to
-bottom" is pure geometry; `jumpToLatest` first *claims* attachment
-(`markLiveTail`) and only then reloads; the optimistic send echo bypasses the
-attachment gate and its top-trim flips the claim back to true.
+## Design now
+- Slice = contiguous interval `[startByte, endByte)` around the viewport
+  + `reachesLogStart` / `reachesLogEnd`. No holes, no segments.
+- Symmetric loaders triggered by *pixel distance* (`scrollTop`,
+  `scrollHeight - scrollTop - clientHeight`) against a prefetch margin (~2
+  viewports) and a keep margin (~4), chained after each insert; no success
+  cooldown; failures back off only.
+- Position stability is arithmetic: prepend compensates by inserted height,
+  append writes nothing, trims only outside the keep margin with compensation,
+  late layout re-anchors on the first visible row.
+- The two booleans gate exactly two things: live appends, and the in-flight turn.
+  Everything else — including "is the reader at the end" — falls out of geometry.
+- Live transport is re-based from any payload that establishes the end (server
+  must add the right-edge `live_cursor`).
 
-The single architectural defect behind all four: **whether the window reaches the
-log's end is a content fact stored as mutable placement state
-(`renderedAtLiveTail`, six writers, two meanings) instead of being derived from
-the installed window.**
+## Ruled out
+- Surfacing the boundary (jump/X-new/hidden-bubble modes) — rejected by the user;
+  it is the artefact, not the fix.
+- Raising `CHAT_DOM_WINDOW` — delays the boundary, does not remove it.
+- `overflow-anchor` as the stability mechanism — unreliable across engines; the
+  explicit measure/compensate arithmetic is the mechanism.
+- Placing the working bubble by row choice — no row in an end-less slice means
+  "the agent is working here".
 
-## Ruled out (with the evidence that ruled them out)
-- *The server cannot page forward.* False — `read_chat_window_around` already
-  returns `has_newer`, and `window?cursor&before=0&after=N` yields forward pages.
-  What is missing on the server is only the right-edge **live cursor**, needed to
-  rebase the transport on attach.
-- *The jump button is broken.* False — `jumpToLatest` → `openSession(forceRender)`
-  does replace the DOM with the tail. The button is the only working way back;
-  the report is about scrolling. The claim-then-reload order still makes a failed
-  or aborted reload permanent (jump button hidden, live rows spliced), which is
-  the state the reporter describes as sticky.
-- *The DOM bound is too small.* Raising `CHAT_DOM_WINDOW` only delays detachment;
-  the missing edge is the defect, not the ceiling.
-- *The bubble can be placed correctly by picking a better row.* There is no row in
-  a detached window that means "the agent is working here"; the tail is absent.
-
-## Claim currently justified (strength)
-High: the mechanism, the entry paths, and the ordering/placement outcomes (a real
-run of the real modules, table in OPS.md). Medium: the exact user-visible
-consequences of the *permanent* stranded state (steps 6–7) — the mechanism is
-proven in the harness, but I did not reproduce the live occurrence of a failed or
-aborted tail reload in a browser.
-
-## Most valuable open question
-Whether the reader's expected "scroll to bottom" is *continuous paging* through
-the gap or an instant jump to the newest message. That decision sets whether the
-fix adds a forward paging lane (M3) or only an attach-on-edge (M2). It is listed
-as an open decision in the plan rather than silently chosen.
+## Residual uncertainty (ranked)
+1. Browser behaviour of trimming during momentum scrolling (iOS) and whether the
+   compensation is exact under late image layout — M3, arbitrated by the Docker
+   acceptance script; only row identity/order is proven so far (stub DOM, no layout).
+2. Pixel margins/chunk sizes — tuning, measured in the acceptance script.
+3. Scrollbar thumb motion when chunks are added (inherent to windowed rendering
+   without height estimation); accepted, to be eyeballed in the browser.

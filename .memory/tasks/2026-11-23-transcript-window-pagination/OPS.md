@@ -53,3 +53,21 @@
 - 2026-11-23T04:09Z: Wrote `TRANSCRIPT_WINDOW_PLAN.md`. No source file touched;
   `git status` other than this task dir + the plan is pre-existing WIP memory
   dirs (untouched).
+- 2026-11-23T04:40Z: User rejected the first plan's framing. Verbatim: "you don't
+  understand the issue at all and are proposing hacky patches. the requirement is
+  simple as: user experiences smooth scrolling without any perception about
+  'pagination', except for unavoidable 'loading' delay. even loading delay should
+  be minimized via prefetching, etc." Root of the error: the first draft treated
+  "the slice does not reach the conversation end" as a *UI mode to be surfaced*
+  (jump affordance, hidden working bubble, three questions about how to present
+  the boundary). That makes the boundary the user is not supposed to perceive into
+  a feature. Rewrote TRANSCRIPT_WINDOW_PLAN.md around a continuous-document model:
+  the rendered slice becomes an interval around the viewport with prefetch/keep
+  margins in pixels, symmetric loaders, exact scroll compensation, and the two
+  edge booleans (reachesLogStart/reachesLogEnd) used only for "may I append a live
+  event" and "may I draw the in-flight turn". The three questions dissolve.
+- 2026-11-23T04:42Z: Constants that make the current scheme inherently perceptible,
+  recorded for the rewrite: OLDER_TOP_TRIGGER_PX=1, OLDER_CANCEL_PX=48,
+  OLDER_AUTO_COOLDOWN_MS=450, OLDER_PAGE_LIMIT=60, CHAT_DOM_WINDOW=260,
+  history slack 320, INIT_PAGE_LIMIT=24; endpoint maxima: history limit 200,
+  window before/after 100 (right_limit = after+1).
