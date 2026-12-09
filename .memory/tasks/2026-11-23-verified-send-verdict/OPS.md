@@ -80,3 +80,31 @@ new scenario opens a real `ctx.ui.confirm` via a test extension and must yield
 - Docs updated with the split: `AGENTS.md` (two bullets: the recovery contract, and the bridge
   proof + wire versioning), `.memory/project/ARCHITECTURE.md`, `README.md`,
   `docs/attachment-upload-robustness.md`.
+
+## 2026-11-23 22:5x — Docker gate (first run, snapshot b8857cd6-era)
+All nine flags true. Scenarios: 1 gate swallow (no Pi row), 1b no receipt, 2 silence →
+`unconfirmed`/`silence` at 15.36 s, 3 browser keeps the marked echo across 10 s of polls with
+an empty composer and a draft free of the prompt, 4 second prompt delivered, 4b editor-hold →
+`undelivered`/`editor_holds_text` at 15.39 s with a real draft restore and no Pi row, 5–7 fresh
+slow first reply → no verdict (receipt at 0.26 s, rollout at ~6.5 s).
+**Product finding (fixed):** the broker's new stderr audit lines painted into the Pi TUI's editor
+row (`editor-pane-after-send.txt`); removed in fe2347b5 and replaced by the `unconfirmed` reason
+vocabulary (`silence`, `silence:editor-empty`, `silence:editor-other`), which rides the listing row.
+
+## 2026-11-23 22:5x — subagent rating
+run 0d35d591…, gpt-6.1-terra/xhigh, rating 4, request-id ac7ba20f-17f7-4d5e-949b-d9f3a11dac2d
+(accepted). Re-aimed all scenarios, fixed a latent send-id correlation gap, reported the
+stderr/TUI bug; needed two steers and one harness iteration.
+
+## 2026-11-23 23:3x — Docker gate, final run on 28b06865 (all nine flags true)
+- 1 gate swallow: no Pi row for the prompt. 1b: no acceptance receipt.
+- 2 silence → `{"verdict":"unconfirmed","reason":"silence:editor-empty"}` at 15.3 s
+  (the startup gate consumed the text, so the editor probe saw nothing — the honest
+  "no proof" answer).
+- 3 the marked echo (`data-unconfirmed` + `.pendingNote`) survived 15 catalog polls,
+  composer empty, server draft free of the prompt, no "did not reach the backend" toast.
+- 4 a second prompt delivered, no new verdict. 4b editor-hold →
+  `{"verdict":"undelivered","reason":"editor_holds_text"}` at 15.41 s, draft restored,
+  toast shown, no Pi row, bridge `editorText` equal to the mark.
+- 5–7 fresh slow first reply → no verdict (receipt 0.26 s, rollout ~6.5 s).
+Artifacts: /tmp/codoxear-udv-results.f3zx5h/report.json
