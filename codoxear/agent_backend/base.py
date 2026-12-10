@@ -180,6 +180,10 @@ class AgentBackend:
     ) -> dict[str, str | None]:
         raise NotImplementedError(f"{self.name} backend does not implement launch request normalization")
 
+    def launch_argv(self, *, python_executable: str, spawn_cwd: Path, app_dir: Path,
+                    runtime: str, backend_args: list[str]) -> list[str]:
+        return [python_executable, "-m", "codoxear.broker", "--cwd", str(spawn_cwd), "--", *backend_args]
+
     def build_launch_args(
         self,
         *,

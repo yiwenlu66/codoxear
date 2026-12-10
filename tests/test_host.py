@@ -259,3 +259,53 @@ class HostStateAndDurabilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+def test_discovery_and_send_use_real_host_control(tmp_path):
+    """The server discovers an actual host sidecar and sends through its socket."""
+    from codoxear import server
+    from codoxear.session_discovery import discover_sessions
+    from codoxear.session_input import parse_confirmed_send_response
+    from codoxear.rollout_chat_events import _single_chat_event
+
+    sock = tmp_path / "socks" / "discovery.sock"
+    command = [sys.executable, str(ROOT / "tests/mock_bridge.py"), "normal", str(tmp_path / "commands")]
+    bootstrap = f"from codoxear.oar_host import main; raise SystemExit(main(bridge_command={command!r}))"
+    proc = subprocess.Popen([sys.executable, "-c", bootstrap, "--session-id", "discovery", "--runtime", "antigravity",
+                             "--cwd", str(ROOT), "--app-dir", str(tmp_path)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if sock.exists():
+                try:
+                    if call(sock, {"cmd": "state"}).get("ready"):
+                        break
+                except (OSError, AssertionError):
+                    pass
+            time.sleep(.01)
+        else:
+            raise AssertionError("mock host did not become ready")
+        result = discover_sessions(tmp_path / "socks", proc_root=Path("/proc"), hidden_sessions=set(), deps=server.MANAGER._discovery_deps())
+        assert len(result.registrations) == 1
+        reg = result.registrations[0]
+        assert (reg.agent_backend, reg.thread_id, reg.sync_send_supported) == ("oar", "mock-native-id", True)
+        assert reg.model == "mock-model" and reg.reasoning_effort == "high"
+        response = server._call_control_socket_impl(sock, {"cmd": "send", "sync": True, "text": "hello"}, timeout_s=5)
+        parsed = parse_confirmed_send_response(response, raise_commit_unknown=lambda msg: (_ for _ in ()).throw(AssertionError(msg)), injection_error=ValueError)
+        assert parsed.queue_len == 0 and response["outcome"] == "accepted"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            events = [_single_chat_event(row) for row in rows(reg.log_path)]
+            if any(event and event.get("text") == "mock stdout: oar-e2e-ok" for event in events):
+                break
+            time.sleep(.01)
+        else:
+            raise AssertionError("assistant reply not projected")
+    finally:
+        if proc.poll() is None:
+            try:
+                call(sock, {"cmd": "shutdown"})
+                proc.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+                proc.wait()

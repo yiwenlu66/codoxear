@@ -60,6 +60,7 @@ class SessionWebLaunchCoordinator:
         service_tier: str | None = None,
         create_in_tmux: bool = False,
         resume_row: dict[str, Any] | None = None,
+        oar_runtime: str = "antigravity",
     ) -> dict[str, Any]:
         launch_plan = prepare_launch_plan(
             LaunchPlanRequest(
@@ -75,6 +76,7 @@ class SessionWebLaunchCoordinator:
                 service_tier=service_tier,
                 create_in_tmux=create_in_tmux,
                 resume_row=resume_row,
+                oar_runtime=oar_runtime,
             ),
             deps=LaunchPlanDeps(
                 resolve_dir_target=self.resolve_dir_target,

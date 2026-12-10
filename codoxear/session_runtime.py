@@ -283,6 +283,7 @@ def session_run_settings_from_meta(
         "pi": display_pi_reasoning_effort,
         "cc": normalize_requested_cc_reasoning_effort,
         "none": lambda _value: None,
+        "native": clean_optional_text,
     }
     normalize_effort = effort_normalizers[get_agent_backend(backend_name).capabilities.reasoning_effort_format]
     reasoning_effort = normalize_effort(meta.get("reasoning_effort"))
@@ -536,6 +537,8 @@ def build_runtime_enriched_session_rows(
         )
         if bool(it.get("lost")):
             busy_out = False
+        elif get_agent_backend(str(it.get("agent_backend") or "codex")).capabilities.busy_authority == "control":
+            busy_out = broker_runtime.busy
         else:
             try:
                 log_idle = (

@@ -47,6 +47,7 @@ def test_manager_dependencies_are_focused_per_coordinator() -> None:
         "codex": server.CODEX_HOME,
         "pi": server.PI_HOME,
         "cc": server.CC_HOME,
+        "oar": server.APP_DIR,
     }
 
 

@@ -9,7 +9,7 @@ def row(kind, **body):
 def test_oar_chat_projection():
     assert _single_chat_event(row("text_delta", text="hello")) == {"role": "assistant", "text": "hello", "ts": 123.0, "message_id": "oar-12"}
     assert _single_chat_event(row("user_message", input="question", evidence="turn_item")) == {"role": "user", "text": "question", "ts": 123.0}
-    for kind in ("compaction_start", "compaction_end"):
+    for kind in ("compaction_start", "compaction_end", "compaction_started", "compaction_ended"):
         assert _single_chat_event(row(kind)) == {"role": "system", "kind": "compaction", "ts": 123.0, "message_id": "compaction:oar-12"}
     for kind in ("tool_call_started", "reasoning", "turn_active"):
         assert _single_chat_event(row(kind)) is None

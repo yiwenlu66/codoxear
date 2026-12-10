@@ -1607,6 +1607,7 @@ class SessionManager:
         service_tier: str | None = None,
         create_in_tmux: bool = False,
         resume_row: dict[str, Any] | None = None,
+        oar_runtime: str = "antigravity",
     ) -> dict[str, Any]:
         return self._web_launch_coordinator_for_manager().spawn_web_session(
             cwd=cwd,
@@ -1621,6 +1622,7 @@ class SessionManager:
             service_tier=service_tier,
             create_in_tmux=create_in_tmux,
             resume_row=resume_row,
+            oar_runtime=oar_runtime,
         )
 
     def send(

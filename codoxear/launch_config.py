@@ -47,6 +47,7 @@ class NewSessionLaunchRequest:
     reasoning_effort: str | None
     service_tier: str | None
     create_in_tmux: bool
+    oar_runtime: str = "antigravity"
 
 
 def clean_optional_text(value: Any) -> str | None:
@@ -742,6 +743,9 @@ def parse_new_session_launch_request(
         args_list = [x for x in args if x]
     else:
         raise LaunchRequestValidationError("args must be a list of strings")
+    runtime = obj.get("oar_runtime", "antigravity")
+    if not isinstance(runtime, str) or runtime != "antigravity":
+        raise LaunchRequestValidationError("unsupported OAR runtime")
     return NewSessionLaunchRequest(
         cwd=cwd,
         args=args_list,
@@ -754,4 +758,5 @@ def parse_new_session_launch_request(
         reasoning_effort=reasoning_effort,
         service_tier=service_tier,
         create_in_tmux=create_in_tmux,
+        oar_runtime=runtime,
     )

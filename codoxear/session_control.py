@@ -111,7 +111,7 @@ class SessionControlCoordinator:
             if current:
                 busy_val, queue_len = self.broker_busy_queue(response)
                 interrupted_idle = self.broker_interrupted_idle(response)
-                send_verdict = broker_send_verdict(response)
+                send_verdict = broker_send_verdict(response) if get_agent_backend(current.agent_backend).capabilities.send_verdict_arms else None
                 current.busy = busy_val
                 current.queue_len = queue_len
                 set_session_interrupted_idle(current, interrupted_idle)

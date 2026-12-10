@@ -55,7 +55,12 @@ class Host:
             "session_id": args.session_id, "agent_backend": "oar", "oar_runtime": args.runtime,
             "owner": "web", "cwd": str(args.cwd), "start_ts": time.time(),
             "log_path": str(self.log_path), "sock_path": str(self.sock_path),
-            "broker_pid": os.getpid(), "codex_pid": None, "sessiond_pid": None,
+            "broker_pid": os.getpid(), "codex_pid": 0, "sessiond_pid": None,
+            "launch_id": os.environ.get("CODEX_WEB_LAUNCH_ID"),
+            "spawn_nonce": os.environ.get("CODEX_WEB_SPAWN_NONCE"),
+            "control_protocol_version": 2, "control_capabilities": {"sync_send": True},
+            "model": args.model, "reasoning_effort": args.effort,
+            "resume_session_id": args.resume,
             "oar_session_id": args.resume,
         }
         self.save_sidecar()
@@ -112,9 +117,10 @@ class Host:
             kind = message.get("t")
             if kind == "ready":
                 self.metadata["oar_session_id"] = message["sessionId"]
+                self.metadata["session_id"] = message["sessionId"]
                 self.capabilities = {**message["capabilities"], "send_verdict_arms": False}
                 self.metadata["refusedOptions"] = message["refusedOptions"]
-                self.row("oar_session_open", sessionId=message["sessionId"], runtime=self.args.runtime,
+                self.row("oar_session_open", sessionId=message["sessionId"], runtime=self.args.runtime, cwd=str(self.args.cwd),
                          capabilities=self.capabilities)
                 self.set_state("OPEN")
             elif kind == "event":
@@ -133,6 +139,8 @@ class Host:
                     self.token = total
             elif kind in ("model", "effort"):
                 setattr(self, kind, message[kind])
+                self.metadata["model" if kind == "model" else "reasoning_effort"] = message[kind]
+                self.save_sidecar()
             elif kind == "control":
                 pending = self.pending.get(message["reqSeq"])
                 if pending is not None:
@@ -198,7 +206,8 @@ class Host:
         with self.lock:
             response = {"busy": self.state == "RUNNING", "queue_len": 0, "token": self.token,
                         "interrupted_idle": False, "state": self.state,
-                        "ready": self.state in ("IDLE", "RUNNING"), "capabilities": self.capabilities}
+                        "ready": self.state in ("IDLE", "RUNNING"), "capabilities": self.capabilities,
+                        "model": self.model, "effort": self.effort}
             if self.error:
                 response["error"] = self.error
             return response, None

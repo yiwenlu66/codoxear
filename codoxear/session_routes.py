@@ -331,6 +331,7 @@ def _handle_session_create(handler: Any, *, manager: Any, deps: SessionRouteDeps
             reasoning_effort=launch_req.reasoning_effort,
             service_tier=launch_req.service_tier,
             create_in_tmux=launch_req.create_in_tmux,
+            **({"oar_runtime": launch_req.oar_runtime} if launch_req.agent_backend == "oar" else {}),
         )
     except ValueError as e:
         payload = {"error": str(e)}
