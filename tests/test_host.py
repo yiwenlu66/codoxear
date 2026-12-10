@@ -1,0 +1,263 @@
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+
+from codoxear.oar_host import Host
+from test_oar_e2e import call, rows
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class HostSocketTests(unittest.TestCase):
+    def setUp(self):
+        scratch = ROOT / "app-tests"
+        scratch.mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        self.app = Path(self.temp.name)
+        self.session_id = "host-test"
+        self.proc = None
+        self.log = None
+
+    def tearDown(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if self.log:
+            self.log.close()
+        self.temp.cleanup()
+
+    @property
+    def sock(self):
+        return self.app / "socks" / f"{self.session_id}.sock"
+
+    @property
+    def transcript(self):
+        return self.app / "sessions/oar" / f"{self.session_id}.jsonl"
+
+    def start(self, mode="normal", command=None, extra=()):
+        if command is None:
+            command = [sys.executable, str(ROOT / "tests/mock_bridge.py"), mode, str(self.app / "commands.jsonl")]
+        self.log = (self.app / "host.stderr.log").open("w")
+        bootstrap = f"from codoxear.oar_host import main; raise SystemExit(main(bridge_command={command!r}))"
+        self.proc = subprocess.Popen([sys.executable, "-c", bootstrap, "--session-id", self.session_id,
+                                      "--runtime", "antigravity", "--cwd", str(ROOT), "--app-dir", str(self.app), *extra],
+                                     cwd=ROOT, stdout=self.log, stderr=self.log)
+
+    def wait_state(self, predicate=lambda value: value["ready"]):
+        deadline = time.monotonic() + 5
+        last = None
+        while time.monotonic() < deadline:
+            if self.sock.exists():
+                try:
+                    last = call(self.sock, {"cmd": "state"}, timeout=2)
+                    self.assertNotIn("send_verdict", last)
+                    if predicate(last):
+                        return last
+                except (FileNotFoundError, ConnectionRefusedError):
+                    pass
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.01)
+        self.fail(f"state never reached: {last}; stderr={(self.app / 'host.stderr.log').read_text()}")
+
+    def shutdown(self):
+        self.assertEqual(call(self.sock, {"cmd": "shutdown"}), {"ok": True})
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        self.assertFalse(self.sock.exists())
+        self.assertEqual(json.loads(self.sock.with_suffix(".json").read_text())["state"], "DISPOSED")
+        ending = [row for row in rows(self.transcript) if row["type"] == "oar_session_end"]
+        self.assertEqual(len(ending), 1)
+        self.assertEqual((ending[0]["reason"], ending[0]["code"]), ("disposed", 0))
+
+    def test_complete_socket_lifecycle_and_transcript(self):
+        self.start(extra=["--resume", "resume-native", "--model", "chosen", "--effort", "high"])
+        state = self.wait_state()
+        self.assertEqual({k: state[k] for k in ("busy", "queue_len", "token", "interrupted_idle")},
+                         {"busy": False, "queue_len": 0, "token": None, "interrupted_idle": False})
+        self.assertFalse(state["capabilities"]["send_verdict_arms"])
+        accepted = call(self.sock, {"cmd": "send", "text": "Run echo oar-e2e-ok"})
+        self.assertEqual(set(accepted), {"queued", "queue_len", "outcome", "seq", "requestId"})
+        self.assertEqual(accepted["outcome"], "accepted")
+        self.assertFalse(accepted["queued"])
+        self.wait_state(lambda value: value["busy"])
+        rejected = call(self.sock, {"cmd": "send", "text": "second"})
+        self.assertEqual(rejected["outcome"], "rejected")
+        self.assertEqual(rejected["code"], "busy")
+        self.assertIn("error", rejected)
+        self.assertTrue(call(self.sock, {"cmd": "state"})["busy"])
+        idle = self.wait_state(lambda value: value["state"] == "IDLE")
+        self.assertEqual(idle["token"], {"input": 100, "output": 20, "cacheRead": 30, "reasoning": 4})
+        self.assertEqual(call(self.sock, {"cmd": "tail"}), {"tail": ""})
+        for command in ("keys", "settings", "name"):
+            self.assertEqual(call(self.sock, {"cmd": command}), {"error": "unsupported"})
+        self.assertEqual(call(self.sock, {"cmd": "bogus"}), {"error": "unknown cmd"})
+        self.assertEqual(call(self.sock, []), {"error": "invalid request"})
+        self.assertEqual(call(self.sock, {"cmd": "send", "text": "  "}), {"error": "text required"})
+        self.shutdown()
+        observed = rows(self.transcript)
+        self.assertEqual(observed[0]["type"], "oar_session_open")
+        self.assertEqual(observed[0]["sessionId"], "resume-native")
+        events = [row for row in observed if row["type"] == "oar_event"]
+        for event in events:
+            self.assertEqual(set(event), {"type", "ts", "seq", "agentPath", "body"})
+        self.assertEqual(sum(row["type"] == "oar_usage" for row in observed), 1)
+        by_kind = {row["body"]["kind"]: row["body"] for row in events}
+        self.assertEqual(by_kind["tool_call_started"]["callId"], by_kind["tool_call_ended"]["callId"])
+        self.assertIn("oar-e2e-ok", by_kind["text_delta"]["text"])
+        commands = rows(self.app / "commands.jsonl")
+        self.assertEqual(commands[0], {"t": "open", "runtime": "antigravity", "cwd": str(ROOT),
+                                      "sessionId": "resume-native", "options": {"model": "chosen", "effort": "high"}})
+        prompts = [command for command in commands if command["t"] == "prompt"]
+        self.assertEqual(len({command["inputId"] for command in prompts}), 2)
+        self.assertIn("mock bridge diagnostic", (self.app / "host.stderr.log").read_text())
+        self.assertNotIn("mock bridge diagnostic", self.transcript.read_text())
+
+    def test_rejection_restores_optimistic_idle_without_status_update(self):
+        self.start(); self.wait_state()
+        response = call(self.sock, {"cmd": "send", "text": "reject"})
+        self.assertEqual(response["outcome"], "rejected")
+        state = call(self.sock, {"cmd": "state"})
+        self.assertEqual(state["state"], "IDLE")
+        self.assertFalse(state["busy"])
+        self.shutdown()
+
+    def test_unexpected_bridge_crash_is_terminal_and_unblocks_send(self):
+        self.start(); self.wait_state()
+        response = call(self.sock, {"cmd": "send", "text": "crash"})
+        self.assertIn("error", response)
+        self.assertTrue(response["commit_unknown"])
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+        sidecar = json.loads(self.sock.with_suffix(".json").read_text())
+        self.assertEqual(sidecar["state"], "ERROR")
+        self.assertIn("code 7", sidecar["error"])
+        observed = rows(self.transcript)
+        self.assertEqual(observed[-1]["reason"], "bridge_crash")
+        self.assertEqual(observed[-1]["code"], 7)
+        self.assertEqual(observed[-2]["type"], "oar_error")
+
+    def test_open_auth_error_is_visible_before_exit_and_in_sidecar(self):
+        self.start(mode="auth")
+        state = self.wait_state(lambda value: value["state"] == "ERROR")
+        self.assertEqual(state["error"], "Authentication required")
+        self.assertFalse(state["busy"])
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+        observed = rows(self.transcript)
+        self.assertEqual(observed[0]["code"], "auth_error")
+        self.assertEqual(observed[-1]["type"], "oar_session_end")
+        self.assertEqual(json.loads(self.sock.with_suffix(".json").read_text())["error"], "Authentication required")
+
+    def test_malformed_bridge_output_is_terminal(self):
+        self.start(); self.wait_state()
+        response = call(self.sock, {"cmd": "send", "text": "garbage"})
+        self.assertIn("error", response)
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+        self.assertEqual(json.loads(self.sock.with_suffix(".json").read_text())["state"], "ERROR")
+
+    def test_spawn_failure_has_error_and_end_rows(self):
+        self.start(command=[str(self.app / "nonexistent-node")])
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+        observed = rows(self.transcript)
+        self.assertEqual([row["type"] for row in observed], ["oar_error", "oar_session_end"])
+        self.assertEqual(observed[0]["code"], "spawn_failed")
+
+    def test_sigterm_disposes_bridge_and_writes_end(self):
+        self.start(); self.wait_state()
+        self.proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        self.assertEqual(rows(self.transcript)[-1]["reason"], "disposed")
+        self.assertEqual(rows(self.app / "commands.jsonl")[-1], {"t": "dispose"})
+
+    def test_real_two_process_pipeline_with_in_process_mock_runtime(self):
+        # Both production processes run unchanged; only OAR's runtime import is replaced.
+        self.app = ROOT / "app-deterministic"
+        self.app.mkdir(exist_ok=True)
+        self.session_id = "mock-pipeline-" + uuid.uuid4().hex[:8]
+        command = ["node", "--experimental-loader", str(ROOT / "tests/mock_oar_loader.mjs"), str(ROOT / "codoxear/oar_bridge/oar-bridge.mjs")]
+        self.start(command=command)
+        initial = self.wait_state()
+        response = call(self.sock, {"cmd": "send", "text": "Run echo oar-e2e-ok"})
+        self.assertEqual(response["outcome"], "accepted")
+        running = self.wait_state(lambda value: value["busy"])
+        idle = self.wait_state(lambda value: value["state"] == "IDLE")
+        self.shutdown()
+        observed = rows(self.transcript)
+        events = {row["body"]["kind"]: row["body"] for row in observed if row["type"] == "oar_event"}
+        self.assertIn("turn_started", events)
+        self.assertEqual(events["tool_call_started"]["callId"], events["tool_call_ended"]["callId"])
+        self.assertIn("oar-e2e-ok", events["text_delta"]["text"])
+        self.assertEqual(events["turn_ended"]["outcome"]["kind"], "completed")
+        self.assertEqual(sum(row["type"] == "oar_usage" for row in observed), 1)
+        self.assertEqual(observed[-1]["type"], "oar_session_end")
+        (self.app / "latest-pipeline.json").write_text(json.dumps({"result": "PASS (mock runtime)",
+            "transcript": str(self.transcript), "initial": initial, "running": running, "idle": idle,
+            "send": response}, indent=2) + "\n")
+
+
+class HostStateAndDurabilityTests(unittest.TestCase):
+    def setUp(self):
+        (ROOT / "app-tests").mkdir(exist_ok=True)
+
+    def make_host(self, directory):
+        args = argparse.Namespace(app_dir=Path(directory), session_id="unit", runtime="antigravity", cwd=ROOT,
+                                  resume=None, model=None, effort=None)
+        host = Host(args)
+        self.addCleanup(host.transcript.close)
+        return host
+
+    def test_state_machine_and_each_row_fsynced(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            host = self.make_host(directory)
+            self.assertEqual(host.state, "STARTING")
+            descriptor = host.transcript.fileno()
+            synced = []
+            real_fsync = os.fsync
+            def track_fsync(fd):
+                if fd == descriptor:
+                    synced.append(Path(host.log_path).read_text().splitlines()[-1])
+                real_fsync(fd)
+            with patch("codoxear.oar_host.os.fsync", side_effect=track_fsync):
+                host.handle_wire({"t": "ready", "sessionId": "native", "capabilities": {}, "refusedOptions": {}})
+                self.assertEqual(host.state, "OPEN")
+                host.handle_wire({"t": "status", "seq": 1, "status": {"kind": "idle"}})
+                self.assertEqual(host.state, "IDLE")
+                host.handle_wire({"t": "status", "seq": 2, "status": {"kind": "running"}})
+                self.assertEqual(host.state, "RUNNING")
+                host.handle_wire({"t": "event", "seq": 3, "agentPath": ["child"], "body": {"kind": "text_delta", "text": "世界"}})
+                host.handle_wire({"t": "usage", "seq": 4, "total": {"input": 10, "output": 3}})
+                host.handle_wire({"t": "usage", "seq": 5, "total": {"input": 10, "output": 3}})
+                host.handle_wire({"t": "status", "seq": 6, "status": {"kind": "idle"}})
+                host.dispose_requested = True
+                host.finish(0)
+                host.finish(0)  # Ending is idempotent.
+                self.assertEqual(host.state, "DISPOSED")
+            self.assertEqual([json.loads(line)["type"] for line in synced],
+                             ["oar_session_open", "oar_event", "oar_usage", "oar_session_end"])
+            self.assertEqual(len(rows(host.log_path)), len(synced))
+            self.assertNotIn("send_verdict", host.state_handler({})[0])
+
+    def test_terminal_error_cannot_be_overwritten_by_late_status(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            host = self.make_host(directory)
+            host.fail("lost bridge")
+            host.handle_wire({"t": "status", "seq": 9, "status": {"kind": "idle"}})
+            host.finish(0)
+            self.assertEqual(host.state, "ERROR")
+            self.assertEqual(host.returncode, 1)
+            self.assertEqual(rows(host.log_path)[-1]["reason"], "bridge_crash")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

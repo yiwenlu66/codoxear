@@ -1,0 +1,14 @@
+{
+  "name": "bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone Antigravity OAR NDJSON bridge prototype",
+  "main": "oar-bridge.mjs",
+  "type": "module",
+  "scripts": {
+    "test": "node --test ../../tests/test_oar_bridge.mjs"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.103.0"
+  }
+}
