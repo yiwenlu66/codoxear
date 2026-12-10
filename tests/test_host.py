@@ -278,7 +278,8 @@ def test_discovery_and_send_use_real_host_control(tmp_path):
         while time.monotonic() < deadline:
             if sock.exists():
                 try:
-                    if call(sock, {"cmd": "state"}).get("ready"):
+                    state = call(sock, {"cmd": "state"})
+                    if state.get("ready") and state.get("model") == "mock-model" and state.get("effort") == "high":
                         break
                 except (OSError, AssertionError):
                     pass
