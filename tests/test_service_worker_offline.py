@@ -91,6 +91,25 @@ def run_worker(body: str) -> None:
     assert "WORKER_DONE" in result.stdout, "scenario did not complete (unsettled promise)"
 
 
+def test_rest_response_purges_api_cache_and_is_delivered_without_caching() -> None:
+    run_worker("""
+      await get('/api/sessions');
+      await get('/api/me');
+      await get('/?online=1', { mode: 'navigate' });
+      await get('/static/app.js?v=rest');
+      assert.equal(stores.get('codoxear-api-v1').size, 2);
+      network = async () => new Response(JSON.stringify({ error: 'rest', rest: { phase: 'closed' } }), {
+        status: 423, headers: { 'Content-Type': 'application/json' }
+      });
+      const response = await get('/api/sessions');
+      assert.equal(response.status, 423);
+      assert.equal((await response.json()).error, 'rest');
+      assert.equal(stores.has('codoxear-api-v1'), false, 'old transcripts and listings are purged');
+      assert.ok(await cached('codoxear-html-v1', '/?online=1'));
+      assert.ok(await cached('codoxear-static-v1', '/static/app.js?v=rest'));
+    """)
+
+
 def test_navigation_network_first_and_ignore_search_offline_fallback() -> None:
     run_worker("""
       assert.equal(await (await get('/?entry=one', { mode: 'navigate' })).text(), 'online');

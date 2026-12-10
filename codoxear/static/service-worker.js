@@ -201,6 +201,9 @@ function startRead(key, request, cacheName, background) {
   // not abort another consumer or a cache refresh already retained by the worker.
   const work = Promise.resolve().then(async () => {
     const response = await fetch(request, { signal: controller.signal });
+    if (cacheName === API_CACHE && response.status === 423) {
+      await caches.delete(API_CACHE);
+    }
     // Finite API JSON completes at usable bytes. Native streams and derivatives
     // are excluded by routing; non-JSON document/media bodies stay native.
     if (cacheName === API_CACHE && /(?:application|text)\/(?:[^;]+\+)?json\b/i.test(response.headers.get("Content-Type") || "")) {
