@@ -14,7 +14,7 @@ def test_capabilities_describe_adapter_protocols():
         "pi": ("session_flag", "deferred_first_assistant", "pi_usage", "log_scan", "bridge", True),
         "codex": ("subcommand", "eager", "codex_token_count", "log_scan", "app_server", True),
         "cc": ("resume_flag", "eager", "cc_usage", "cc_turn", "tui_command", True),
-        "oar": ("unsupported", "unknown", "none", "control", "none", False),
+        "oar": ("unsupported", "unknown", "none", "control", "none", True),
     }
     for name, values in expected.items():
         caps = get_agent_backend(name).capabilities
@@ -40,8 +40,22 @@ def test_launch_defaults_publish_only_exposed_backend_metadata(tmp_path: Path):
     metadata = defaults["backend_metadata"]
     assert [item["name"] for item in metadata] == [name for name in SUPPORTED_AGENT_BACKENDS if get_agent_backend(name).capabilities.exposed_in_ui]
     assert [(item["display_name"], item["logo_path"]) for item in metadata] == [
-        ("Pi", "/static/logos/pi.svg"), ("Codex", "/static/logos/codex.svg"), ("Claude", "/static/logos/cc.svg")]
-    assert set(defaults["backends"]) == {"pi", "codex", "cc"}
+        ("Pi", "/static/logos/pi.svg"), ("Codex", "/static/logos/codex.svg"),
+        ("Claude", "/static/logos/cc.svg"), ("OAR", "/static/oar-logo.svg")]
+    assert set(defaults["backends"]) == {"pi", "codex", "cc", "oar"}
+
+
+def test_oar_launch_defaults_are_headless_and_providerless(tmp_path: Path):
+    paths = LaunchConfigPaths(*(tmp_path / name for name in ("codex", "cache", "pi", "models", "auth", "cc")))
+    with patch("codoxear.launch_config.read_pi_launch_defaults", return_value={}):
+        defaults = read_new_session_defaults(paths, default_agent_backend="pi")
+    assert defaults["default_backend"] == "pi"
+    assert {"name": "oar", "display_name": "OAR", "logo_path": "/static/oar-logo.svg"} in defaults["backend_metadata"]
+    assert "oar" not in defaults.get("warnings", {})
+    assert defaults["backends"]["oar"] == {
+        "agent_backend": "oar", "provider_choices": [], "reasoning_efforts": [],
+        "supports_fast": False, "supports_tmux": False,
+    }
 
 
 def test_send_verdict_latch_respects_backend_capability(tmp_path: Path):
