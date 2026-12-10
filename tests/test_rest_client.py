@@ -34,7 +34,9 @@ let rest={enabled:true,phase:'closed',current:{start_ts:0,end_ts:200},next:{star
 let digest={show:true,window:{start_ts:0,end_ts:99},sessions:[{session_id:'s1',display_name:'Alpha',state:'waiting',updated_ts:80}],ledger:[{kind:'unlock',reason:'urgent',ts:50}]};
 let restFailure = false, staleRest = false;
 let api=async(path,options={})=>{calls.push([path,options]); if(path==='/api/rest' && restFailure) throw Error('offline'); if(path==='/api/rest' && staleRest) return {...rest, stale:true}; if(path==='/api/rest/unlock/request'){rest={...rest,request:{ready_at:105,expires_at:110}};return rest;} if(path==='/api/rest/unlock'){rest={...rest,phase:'unlocked',unlock:{reason:options.body.reason}};return rest;} if(path==='/api/rest/rearm'){rest={...rest,phase:'closed',request:null};return rest;} if(path==='/api/rest/digest')return digest; if(path==='/api/rest/digest/dismiss')return {ok:true}; if(path==='/api/rest')return rest; if(path==='/api/me')return {rest}; throw Error(path);};
-const ctl=createRestController({document,api,isStale:x=>!!x.stale,cleanupApp:()=>cleaned++,renderApp:()=>rendered++,selectSession:id=>selected.push(id),resetLock:()=>reset++,claimLock:()=>locked++,cacheStorage:{delete:()=>{deleted++;return Promise.resolve();}},now:()=>t,setInterval:f=>(interval=f,1),clearInterval:()=>{}});
+const storeMap = new Map();
+const storage = { getItem: k => storeMap.has(k) ? storeMap.get(k) : null, setItem: (k, v) => storeMap.set(k, String(v)), removeItem: k => storeMap.delete(k) };
+const ctl=createRestController({document,api,isStale:x=>!!x.stale,cleanupApp:()=>cleaned++,renderApp:()=>rendered++,selectSession:id=>selected.push(id),resetLock:()=>reset++,claimLock:()=>locked++,cacheStorage:{delete:()=>{deleted++;return Promise.resolve();}},storage,now:()=>t,setInterval:f=>(interval=f,1),clearInterval:()=>{}});
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  ctl.showRest(rest); assert.equal(cleaned,1);assert.equal(deleted,1);assert.equal(locked,1);
@@ -54,6 +56,12 @@ const flush=()=>new Promise(r=>setImmediate(r));
  rest={enabled:true,phase:'open',next:{start_ts:220,end_ts:300},upcoming:[[220,300]]};ctl.showApp(rest);await flush();restFailure=true;t=220;await interval();await flush();
  assert.equal(root.children[0].className,'restScreen');assert.equal(root.children[0].children[0].children[2].children[0].textContent,'Reconnect to unlock.');
  restFailure=false;rest={...rest,phase:'open',next:{start_ts:400,end_ts:500},upcoming:[[400,500]]};ctl.showApp(rest);await flush();staleRest=true;t=400;await interval();await flush();assert.equal(root.children[0].className,'restScreen');
+ // Offline reload after cache purge still recovers the rest screen from the persisted schedule.
+ t=450; assert.equal(ctl.showOfflineIfInWindow(), true);
+ assert.equal(root.children[0].className,'restScreen');
+ assert.equal(root.children[0].children[0].children[2].children[0].textContent,'Reconnect to unlock.');
+ t=550; assert.equal(ctl.showOfflineIfInWindow(), false);
+ ctl.showApp({enabled:false,phase:'off'}); t=450; assert.equal(ctl.showOfflineIfInWindow(), false);
  ctl.stop(); console.log('ok');
 })().catch(e=>{console.error(e);process.exit(1)});
 '''
@@ -92,10 +100,22 @@ const vm=require('vm'),fs=require('fs'),assert=require('assert');
  const app=new vm.SourceTextModule(`export function createApplicationController(){return {api:async()=>me,renderApp(){},renderLogin(){},cleanupActiveApp(){},selectSession(){}}} export const resolveAppUrl=x=>x`,{context:ctx});
  const sw=new vm.SourceTextModule(`export const ensureAppServiceWorker=async()=>{}`,{context:ctx});
  const api=new vm.SourceTextModule(`export const apiResponseStale=x=>!!x.stale, resetRestLock=()=>{},claimRestLock=()=>{},setRestLockHandler=()=>{}`,{context:ctx});
- const rest=new vm.SourceTextModule(`export function upcomingWindow(r){let n=Date.now()/1000;let w=r.enabled&&r.upcoming?.find(([a,b])=>a<=n&&n<b);return w?{start_ts:w[0],end_ts:w[1]}:null} export function createRestController(){return {showRest:(s,offline)=>shown.push(offline?'offline':'rest'),showApp:()=>shown.push('app'),stop:()=>{}}}`,{context:ctx});
+ const rest=new vm.SourceTextModule(`export function upcomingWindow(r){let n=Date.now()/1000;let w=r.enabled&&r.upcoming?.find(([a,b])=>a<=n&&n<b);return w?{start_ts:w[0],end_ts:w[1]}:null} export function createRestController(){return {showRest:(s,offline)=>shown.push(offline?'offline':'rest'),showApp:()=>shown.push('app'),showOfflineIfInWindow:()=>false,stop:()=>{}}}`,{context:ctx});
  const boot=new vm.SourceTextModule(fs.readFileSync(process.argv[1],'utf8'),{context:ctx});
  await boot.link(s=>s.endsWith('app_sw.js')?sw:s.endsWith('app_api.js')?api:s.endsWith('app_rest.js')?rest:app);await boot.evaluate();await new Promise(setImmediate);assert.deepEqual(shown,[expected]);
- }})().catch(e=>{console.error(e);process.exit(1)});
+ }
+ // Network failure on /api/me after cache purge falls back to the stored rest window.
+ for (const [inWindow, expected] of [[true, 'offline-stored'], [false, 'error']]) {
+  let shown=[]; const body={innerHTML:'',children:[],appendChild(c){this.children.push(c);shown.push('error');}};
+  const ctx=vm.createContext({window:{},document:{body,createElement:()=>({textContent:''})},navigator:{},console:{warn(){},error(){}},shown,inWindow});
+  const app=new vm.SourceTextModule(`export function createApplicationController(){return {api:async()=>{throw new TypeError('Failed to fetch')},renderApp(){},renderLogin(){},cleanupActiveApp(){},selectSession(){}}} export const resolveAppUrl=x=>x`,{context:ctx});
+  const sw=new vm.SourceTextModule(`export const ensureAppServiceWorker=async()=>{}`,{context:ctx});
+  const api=new vm.SourceTextModule(`export const apiResponseStale=()=>false, resetRestLock=()=>{},claimRestLock=()=>{},setRestLockHandler=()=>{}`,{context:ctx});
+  const rest=new vm.SourceTextModule(`export const upcomingWindow=()=>null; export function createRestController(){return {showRest(){},showApp(){},showOfflineIfInWindow:()=>{if(!inWindow)return false;shown.push('offline-stored');return true;},stop(){}}}`,{context:ctx});
+  const boot=new vm.SourceTextModule(fs.readFileSync(process.argv[1],'utf8'),{context:ctx});
+  await boot.link(s=>s.endsWith('app_sw.js')?sw:s.endsWith('app_api.js')?api:s.endsWith('app_rest.js')?rest:app);await boot.evaluate();await new Promise(setImmediate);assert.deepEqual(shown,[expected]);
+ }
+})().catch(e=>{console.error(e);process.exit(1)});
 '''
     result = subprocess.run(['node', '--experimental-vm-modules', '-e', script, str(boot)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

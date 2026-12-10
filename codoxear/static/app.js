@@ -86,6 +86,7 @@ import * as CodoxearRest from "./app_rest.js";
         });
         return;
       }
+      if (rest.showOfflineIfInWindow?.()) return;
       console.error("boot auth check failed", error);
       const err = document.createElement("pre");
       err.textContent = `error: unable to contact server (${error && error.message ? error.message : "unknown error"})`;

@@ -1,4 +1,21 @@
 /* Rest mode owns its screen, banner, digest and wall-clock reconciliation. */
+const SCHEDULE_KEY = "codoxear.restSchedule.v1";
+function readSchedule(storage) {
+  if (!storage?.getItem) return null;
+  try {
+    const parsed = JSON.parse(storage.getItem(SCHEDULE_KEY) || "null");
+    return parsed?.enabled && Array.isArray(parsed.upcoming) ? parsed : null;
+  } catch (_) { return null; }
+}
+function writeSchedule(storage, rest) {
+  if (!storage?.setItem || !rest || typeof rest !== "object") return;
+  try {
+    if (rest.enabled === false) storage.removeItem?.(SCHEDULE_KEY);
+    else if (rest.enabled && Array.isArray(rest.upcoming)) {
+      storage.setItem(SCHEDULE_KEY, JSON.stringify({ enabled: true, upcoming: rest.upcoming }));
+    }
+  } catch (_) {}
+}
 function upcomingWindow(rest, now = Date.now() / 1000) {
   if (!rest?.enabled || !Array.isArray(rest.upcoming)) return null;
   const pair = rest.upcoming.find((item) => Array.isArray(item) && now >= item[0] && now < item[1]);
@@ -26,7 +43,7 @@ function digestSummary(digest) {
   return `Overnight: ${sessions.length} session${sessions.length === 1 ? "" : "s"} active · ${waiting} waiting on you · ${unlocks} unlock${unlocks === 1 ? "" : "s"}`;
 }
 
-function createRestController({ document, api, isStale, cleanupApp, renderApp, selectSession, resetLock, claimLock, cacheStorage, now = () => Date.now() / 1000, setInterval: every = setInterval, clearInterval: cancel = clearInterval }) {
+function createRestController({ document, api, isStale, cleanupApp, renderApp, selectSession, resetLock, claimLock, cacheStorage, storage = typeof localStorage === "undefined" ? null : localStorage, now = () => Date.now() / 1000, setInterval: every = setInterval, clearInterval: cancel = clearInterval }) {
   let state = null, timer = null, mounted = false, offline = false, checking = false, lastRefresh = 0, lastAttempt = 0;
   let host = null, banner = null, digestHost = null, expanded = false, digest = null;
   let generation = 0;
@@ -41,10 +58,17 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
     if (cacheStorage?.delete) void Promise.resolve(cacheStorage.delete("codoxear-api-v1")).catch(() => {});
   }
   function showApp(rest) {
-    stop(); state = rest; offline = false; resetLock(); renderApp(); mount();
+    stop(); writeSchedule(storage, rest); state = rest; offline = false; resetLock(); renderApp(); mount();
+  }
+  function showOfflineIfInWindow() {
+    const stored = readSchedule(storage);
+    const current = upcomingWindow(stored, now());
+    if (!current) return false;
+    showRest({ ...stored, current }, true);
+    return true;
   }
   function showRest(rest, isOffline = false) {
-    stop(); claimLock(); cleanupApp(); clearCache(); state = rest || {}; offline = isOffline;
+    stop(); claimLock(); cleanupApp(); clearCache(); writeSchedule(storage, rest); state = rest || {}; offline = isOffline;
     if (offline && !state.current) state = { ...state, current: upcomingWindow(state, now()) };
     const root = document.getElementById("root") || document.body;
     host = node("section", "restScreen");
@@ -164,7 +188,7 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
       const next = await api("/api/rest", { cache: "no-store", timeoutMs: 5000 });
       if (g !== generation) return;
       if (isStale(next)) { if (boundary) showRest(state, true); return; }
-      const previous = state?.phase; state = next; lastRefresh = now();
+      const previous = state?.phase; state = next; lastRefresh = now(); writeSchedule(storage, next);
       if (next.phase === "closed") { showRest(next); return; }
       renderBanner();
       if ((previous === "closed" || previous === "unlocked") && next.phase !== previous) void refreshDigest();
@@ -187,6 +211,6 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
     }, 1000);
     void refresh();
   }
-  return Object.freeze({ showRest, showApp, stop, refresh });
+  return Object.freeze({ showRest, showApp, showOfflineIfInWindow, stop, refresh });
 }
 export { upcomingWindow, countdown, bannerState, digestSummary, createRestController };
