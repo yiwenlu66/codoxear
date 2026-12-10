@@ -57,6 +57,7 @@ class DiscoveryRegistration:
     slash_commands: list[dict[str, str]] = field(default_factory=list)
     log_revision: tuple[int, int, int, int] | None = None
     oar_runtime: str | None = None
+    runtime_error: str | None = None
 
 @dataclass(frozen=True)
 class DiscoveryStaleAction:
@@ -377,6 +378,7 @@ def discover_sessions(
                 meta_log_off=meta_log_off,
                 log_revision=log_revision,
                 oar_runtime=meta["oar_runtime"] if agent_backend == "oar" and isinstance(meta.get("oar_runtime"), str) else None,
+                runtime_error=meta.get("error") if agent_backend == "oar" and isinstance(meta.get("error"), str) and meta.get("error") else None,
                 model_provider=model_provider,
                 preferred_auth_method=preferred_auth_method,
                 model=model,
