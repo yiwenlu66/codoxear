@@ -21,6 +21,7 @@ from .pi_log import pi_assistant_thinking_count
 from .pi_log import pi_assistant_tool_invocation_count
 from .pi_log import pi_user_text
 from .transcript_search import clip_search_match_text as _clip_search_match_text
+from .transcript_search import iter_positioned_chat_events_forward as _iter_positioned_chat_events_forward
 from .transcript_search import read_chat_window_around as _read_chat_window_around
 from .transcript_search import search_chat_logs_bounded as _search_chat_logs_bounded
 from .transcript_search import session_log_paths_for_search as _session_log_paths_for_search
@@ -319,6 +320,15 @@ def _decode_cursor_target(deps: MessageRouteDeps, token: str, *, kind: str, sess
     if deps.decode_message_cursor_target is not None:
         return deps.decode_message_cursor_target(token, kind=kind, session=session)
     return session.log_path, deps.decode_message_cursor(token, kind=kind, session=session)
+
+
+def _same_log_file(a: Path | None, b: Path | None) -> bool:
+    if a is None or b is None:
+        return False
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return a == b
 
 
 def _cursor_session_from_path(session: Any, log_path: Path) -> Any:
@@ -1181,6 +1191,9 @@ def handle_messages_window(handler: Any, *, session_id: str, query: str, manager
     events = manager._attach_notification_texts(events)
     events = _attach_history_cursors_impl(events, session=cursor_session, encode_cursor=deps.encode_message_cursor)
     history_cursor = deps.encode_message_cursor(kind="history", session=cursor_session, pos=next_before) if has_older and next_before > 0 else None
+    live_cursor = None
+    if not has_newer:
+        live_cursor = deps.encode_message_cursor(kind="live", session=cursor_session, pos=int(log_path.stat().st_size))
     identity = _message_transcript_identity(session) if session is not None else _launch_payload_response_base(launch_payload, encode_cursor=deps.encode_message_cursor)
     deps.json_response(
         handler,
@@ -1192,6 +1205,7 @@ def handle_messages_window(handler: Any, *, session_id: str, query: str, manager
             "has_older": bool(has_older),
             "has_newer": bool(has_newer),
             "jumped_window": True,
+            "live_cursor": live_cursor,
         },
     )
 
@@ -1383,6 +1397,85 @@ def handle_messages_history(handler: Any, *, session_id: str, query: str, manage
     )
 
 
+def handle_messages_newer(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:
+    """The transcript events after a cursor, in log order.
+
+    The forward-page mirror of ``handle_messages_history``: a reader scrolling
+    down through restored history must reach the live tail without dead-ending
+    mid-log. The cursor names an already rendered row, so the first event at
+    exactly that byte position is the anchor and is skipped (at most one).
+    When the chunk reaches EOF, ``live_cursor`` re-bases the live stream on the
+    tail without a second request.
+    """
+    if not deps.require_auth(handler):
+        handler._unauthorized()
+        return
+    manager.refresh_session_meta(session_id)
+    s = manager.get_session(session_id)
+    if not s:
+        deps.json_response(handler, 404, {"error": "unknown session"})
+        return
+    qs = urllib.parse.parse_qs(query)
+    cursor_q = qs.get("cursor")
+    if cursor_q is None or not cursor_q or not cursor_q[0].strip():
+        deps.json_response(handler, 400, {"error": "cursor required"})
+        return
+    try:
+        # Lenient like history/window: a cursor may name a file the broker no
+        # longer has bound (resume/rotation), and that file's rows are still the
+        # rows the client is reading.
+        log_path, position = _decode_cursor_target(deps, cursor_q[0], kind="history", session=s)
+    except MessageCursorError as e:
+        deps.json_response(handler, 409, {"error": str(e)})
+        return
+    limit, limit_error = _parse_bounded_query_int(qs, "limit", default=100, min_value=20, max_value=200)
+    if limit_error is not None:
+        deps.json_response(handler, 400, {"error": limit_error})
+        return
+    if log_path is None or (not log_path.exists()):
+        deps.json_response(handler, 409, {"error": "transcript_pending"})
+        return
+    cursor_session = _cursor_session_from_path(s, log_path)
+    events: list[dict[str, Any]] = []
+    has_newer = False
+    skipped_anchor = False
+    for event in _iter_positioned_chat_events_forward(log_path, start_byte=position):
+        if not skipped_anchor and event.get("_before_byte") == position:
+            skipped_anchor = True
+            continue
+        if len(events) >= limit:
+            has_newer = True
+            break
+        events.append(event)
+    events = manager._attach_notification_texts(events)
+    events = _attach_history_cursors_impl(events, session=cursor_session, encode_cursor=deps.encode_message_cursor)
+    live_cursor = None
+    # End of *a* file is not necessarily the end of the conversation: a rotated
+    # or resumed transcript continues in the session's bound file. Only EOF of
+    # that file may claim the tail, and only then is a live cursor minted.
+    at_current_eof = False
+    if not has_newer:
+        try:
+            size = int(log_path.stat().st_size)
+        except OSError:
+            size = 0
+        at_current_eof = _same_log_file(log_path, s.log_path)
+        if at_current_eof:
+            live_cursor = deps.encode_message_cursor(kind="live", session=cursor_session, pos=size)
+    has_newer = bool(has_newer or not at_current_eof)
+    transcript = _message_transcript_identity(s)
+    deps.json_response(
+        handler,
+        200,
+        {
+            **transcript,
+            "events": events,
+            "has_newer": bool(has_newer),
+            "live_cursor": live_cursor,
+        },
+    )
+
+
 def handle_messages_live(handler: Any, *, session_id: str, query: str, manager: Any, deps: MessageRouteDeps) -> None:
     if not deps.require_auth(handler):
         handler._unauthorized()
@@ -1486,5 +1579,6 @@ MESSAGE_GET_ROUTES = (
     ("window", handle_messages_window),
     ("tail", handle_messages_tail),
     ("history", handle_messages_history),
+    ("newer", handle_messages_newer),
     ("live", handle_messages_live),
 )
