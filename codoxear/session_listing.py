@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from .agent_backend import get_agent_backend
 from .session_cleaners import clean_priority_offset, sidebar_snoozed
 from .session_display import sidebar_display_name
 from .session_model import Session
@@ -286,7 +287,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "pid": facts.pid,
         "broker_pid": facts.broker_pid,
         "agent_backend": facts.agent_backend,
-        "pi_thinking_command": bool(facts.agent_backend == "pi" and facts.pi_thinking_command),
+        "pi_thinking_command": bool(get_agent_backend(facts.agent_backend).capabilities.settings_control == "pi_bridge" and facts.pi_thinking_command),
         "session_name_control": bool(facts.session_name_control),
         "backend_session_name": facts.backend_session_name,
         "slash_commands": slash_commands_for_backend(facts.agent_backend, facts.slash_commands, pi_bridge_capable=bool(facts.pi_thinking_command)),
@@ -396,7 +397,7 @@ def build_active_session_rows_snapshot(
         codex_sessions_dirs = {
             sessions_dir
             for s in session_list
-            if s.agent_backend == "codex" and s.log_path is not None
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.log_path is not None
             for sessions_dir in (_codex_sessions_dir_for_log(s.log_path),)
             if sessions_dir is not None
         }
@@ -405,7 +406,7 @@ def build_active_session_rows_snapshot(
         cc_parent_broker_pids = {
             s.thread_id: s.broker_pid
             for s in session_list
-            if s.agent_backend == "cc" and s.owned and s.thread_id and s.broker_pid > 0
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id and s.broker_pid > 0
         }
         for parent_session_id, runs in scan_active_cc_subagents(parent_broker_pids=cc_parent_broker_pids).items():
             active_subagent_runs[parent_session_id] = runs
@@ -472,11 +473,11 @@ def build_active_session_rows_snapshot(
             cwd_path = None
         matching_subagents = (
             active_subagent_runs.get(str(s.log_path), ())
-            if s.agent_backend == "pi" and s.log_path is not None
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "pi" and s.log_path is not None
             else active_subagent_runs.get(s.thread_id, ())
-            if s.agent_backend == "codex" and s.thread_id
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.thread_id
             else active_subagent_runs.get(s.thread_id, ())
-            if s.agent_backend == "cc" and s.owned and s.thread_id
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id
             else ()
         )
         rows.append(

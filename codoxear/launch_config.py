@@ -653,33 +653,18 @@ def launch_defaults_warning(exc: BaseException) -> str:
 
 def read_new_session_defaults(paths: LaunchConfigPaths, *, default_agent_backend: str) -> dict[str, Any]:
     warnings: dict[str, str] = {}
-    readers = {
-        "codex": read_codex_launch_defaults,
-        "pi": read_pi_launch_defaults,
-        "cc": read_cc_launch_defaults,
-    }
-    fallbacks = {
-        "codex": fallback_codex_launch_defaults,
-        "pi": fallback_pi_launch_defaults,
-        "cc": fallback_cc_launch_defaults,
-    }
-    reasoning_efforts = {
-        "codex": SUPPORTED_REASONING_EFFORTS,
-        "pi": SUPPORTED_PI_REASONING_EFFORTS,
-        "cc": SUPPORTED_CC_REASONING_EFFORTS,
-    }
     backends: dict[str, dict[str, Any]] = {}
     for backend_name in SUPPORTED_AGENT_BACKENDS:
-        if not get_agent_backend(backend_name).capabilities.exposed_in_ui:
+        backend = get_agent_backend(backend_name)
+        if not backend.capabilities.exposed_in_ui:
             continue
         try:
-            defaults = readers[backend_name](paths)
+            defaults = backend.read_launch_defaults(paths)
         except Exception as exc:
-            defaults = fallbacks[backend_name]()
+            defaults = backend.fallback_launch_defaults()
             warnings[backend_name] = launch_defaults_warning(exc)
-        backends[backend_name] = get_agent_backend(backend_name).project_launch_defaults(
-            defaults,
-            reasoning_efforts=reasoning_efforts[backend_name],
+        backends[backend_name] = backend.project_launch_defaults(
+            defaults, reasoning_efforts=backend.launch_reasoning_efforts(),
         )
     out = {
         "default_backend": default_agent_backend,

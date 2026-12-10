@@ -20,6 +20,7 @@ CODEX_BACKEND = CodexBackend(
         resume_style="subcommand",
         log_creation="eager",
         busy_authority="broker_latch",
+        compaction_signal="codex_checkpoint",
         token_model="codex_token_count",
         idle_source="log_scan",
         subagent_source="codex",
@@ -51,12 +52,14 @@ PI_BACKEND = PiBackend(
         resume_style="session_flag",
         log_creation="deferred_first_assistant",
         busy_authority="broker_latch",
+        compaction_signal="pi_compaction",
         token_model="pi_usage",
         idle_source="log_scan",
         subagent_source="pi",
         send_verdict_arms=True,
         slash_commands_source="pi_bridge",
         name_projection="bridge",
+        has_log_session_name=True,
         settings_control="pi_bridge",
         supports_tmux=True,
         supports_headless=True,
@@ -79,17 +82,20 @@ CC_BACKEND = ClaudeCodeBackend(
         resume_style="resume_flag",
         log_creation="eager",
         busy_authority="broker_latch",
+        compaction_signal="cc_boundary",
         token_model="cc_usage",
         idle_source="cc_turn",
         subagent_source="cc",
         send_verdict_arms=True,
         slash_commands_source="builtin",
         name_projection="tui_command",
+        has_log_session_name=True,
         settings_control="tui_command",
         discover_open_log=True,
         supports_tmux=True,
         supports_headless=True,
         transcript_row_types=("user", "assistant", "system"),
+        requires_pending_tool_context=True,
         exposed_in_ui=True,
         display_name="Claude",
         logo_path="/static/logos/cc.svg",
@@ -105,14 +111,11 @@ OAR_BACKEND = OarBackend(
     ),
 )
 
-# The order is also the order presented in the launch dialog.
-SUPPORTED_AGENT_BACKENDS = ("pi", "codex", "cc", "oar")
+# Insertion order is also the order presented in the launch dialog.
 _BACKENDS: dict[str, AgentBackend] = {
-    CODEX_BACKEND.name: CODEX_BACKEND,
-    PI_BACKEND.name: PI_BACKEND,
-    CC_BACKEND.name: CC_BACKEND,
-    OAR_BACKEND.name: OAR_BACKEND,
+    backend.name: backend for backend in (PI_BACKEND, CODEX_BACKEND, CC_BACKEND, OAR_BACKEND)
 }
+SUPPORTED_AGENT_BACKENDS = tuple(_BACKENDS)
 
 
 def normalize_agent_backend(value: object, *, default: str = "codex") -> str:

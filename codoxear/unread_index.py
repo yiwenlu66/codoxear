@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Iterable
 
+from .agent_backend import get_agent_backend
 from .pi_log import pi_assistant_error_text
 from .rollout_chat_events import _chat_assistant_dedupe_key, _single_chat_event
 from .rollout_events import _event_ts
@@ -147,6 +148,7 @@ class UnreadLogIndex:
         Stop at the previous user/assistant, not a fixed byte lookbehind: a
         Codex transport duplicate can straddle a horizon after a huge row.
         """
+        needs_pending_tools = get_agent_backend(agent_backend).capabilities.requires_pending_tool_context
         for record in _iter_jsonl_records_reverse(self.log_path, before=self.scan_off):
             try:
                 event = _single_chat_event(record.obj)
@@ -156,7 +158,7 @@ class UnreadLogIndex:
                     break
                 if event.get("role") != "assistant" or is_subagent_event_id(event.get("message_id")):
                     continue
-                if agent_backend == "cc":
+                if needs_pending_tools:
                     before = _cc_pending_tool_ids_before(self.log_path, record.start)
                     event = _single_chat_event(record.obj, cc_pending_tool_ids=before)
                 if event:
@@ -164,7 +166,7 @@ class UnreadLogIndex:
                 break
             except (TypeError, ValueError):
                 continue
-        if agent_backend == "cc":
+        if needs_pending_tools:
             self.cc_pending = _cc_pending_tool_ids_before(self.log_path, self.scan_off)
 
 

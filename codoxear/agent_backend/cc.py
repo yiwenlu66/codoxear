@@ -11,6 +11,38 @@ from .base import AgentBackend
 
 
 class ClaudeCodeBackend(AgentBackend):
+    def seed_broker_log_state(self, log_path: Path, log_size: int) -> Any:
+        from .. import broker_log_binding as binding
+        if log_size > 0:
+            try:
+                pending, idle = binding._cc_current_turn_state_before(log_path, log_size)
+                return binding.BrokerLogSeed(log_offset=log_size, pending_calls=pending, idle=idle)
+            except Exception:
+                pass
+        return binding.BrokerLogSeed(log_offset=log_size, pending_calls=set(), idle=None)
+
+    def session_name_from_log_row(self, obj: Mapping[str, Any]) -> str | None:
+        from ..backend_session_name import _clean_name
+        if obj.get("type") != "custom-title":
+            return None
+        for key in ("customTitle", "custom_title", "title"):
+            cleaned = _clean_name(obj.get(key))
+            if cleaned is not None:
+                return cleaned
+        return ""
+
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        from ..launch_config import read_cc_launch_defaults
+        return read_cc_launch_defaults(paths)
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        from ..launch_config import fallback_cc_launch_defaults
+        return fallback_cc_launch_defaults()
+
+    def launch_reasoning_efforts(self) -> tuple[str, ...]:
+        from ..launch_config import SUPPORTED_CC_REASONING_EFFORTS
+        return SUPPORTED_CC_REASONING_EFFORTS
+
     def apply_launch_environment(
         self,
         env: dict[str, str],

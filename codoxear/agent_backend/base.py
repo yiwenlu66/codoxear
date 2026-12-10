@@ -34,12 +34,14 @@ class BackendCapabilities:
     resume_style: str = "unsupported"
     log_creation: str = "unknown"
     busy_authority: str = "control"
+    compaction_signal: str = "none"
     token_model: str = "none"
     idle_source: str = "control"
     subagent_source: str = "none"
     send_verdict_arms: bool = False
     slash_commands_source: str = "none"
     name_projection: str = "none"
+    has_log_session_name: bool = False
     settings_control: str = "none"
     supports_service_tier: bool = False
     discover_open_log: bool = False
@@ -49,6 +51,7 @@ class BackendCapabilities:
     supports_headless: bool = False
     transcript_row_types: tuple[str, ...] = ()
     filters_harness_messages: bool = False
+    requires_pending_tool_context: bool = False
     exposed_in_ui: bool = False
     display_name: str = ""
     logo_path: str = ""
@@ -81,6 +84,9 @@ class AgentBackend:
 
     def log_glob_pattern(self) -> str:
         return "*.jsonl"
+
+    def is_broker_log_filename(self, path: Path) -> bool:
+        return path.suffix == ".jsonl"
 
     def is_session_log_path(self, path: Path, *, sessions_dir: Path | None = None) -> bool:
         raise NotImplementedError(f"{self.name} backend does not implement log path recognition")
@@ -117,11 +123,27 @@ class AgentBackend:
         """Project the newest settings evidence in one ordered JSONL range."""
         raise NotImplementedError(f"{self.name} backend does not implement incremental run-settings extraction")
 
+    def seed_broker_log_state(self, log_path: Path, log_size: int) -> Any:
+        from ..broker_log_binding import BrokerLogSeed
+        return BrokerLogSeed(log_offset=log_size, pending_calls=set(), idle=None)
+
+    def session_name_from_log_row(self, obj: Mapping[str, Any]) -> str | None:
+        return None
+
     def message_keeps_turn_busy(self, obj: Mapping[str, Any]) -> bool:
         return False
 
     def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
         return None
+
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        raise NotImplementedError(f"{self.name} backend does not implement launch defaults")
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        raise NotImplementedError(f"{self.name} backend does not implement fallback defaults")
+
+    def launch_reasoning_efforts(self) -> tuple[str, ...]:
+        return ()
 
     def project_launch_defaults(self, defaults: Mapping[str, Any], *, reasoning_efforts: tuple[str, ...]) -> dict[str, Any]:
         out = dict(defaults)

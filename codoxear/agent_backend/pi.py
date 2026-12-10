@@ -84,6 +84,36 @@ def _pi_subagent_intercom_summary(content: str) -> str | None:
 
 
 class PiBackend(AgentBackend):
+    def seed_broker_log_state(self, log_path: Path, log_size: int) -> Any:
+        from .. import broker_log_binding as binding
+        if log_size <= 0:
+            return binding.BrokerLogSeed(log_offset=log_size, pending_calls=set(), idle=None)
+        try:
+            offset = binding._pi_complete_jsonl_offset_before(log_path, log_size)
+            pending, idle = binding._pi_current_turn_state_before(log_path, offset)
+            error_pending = binding._pi_current_turn_ends_in_error_before(log_path, offset)
+        except Exception:
+            return binding.BrokerLogSeed(log_offset=0, pending_calls=set(), idle=None)
+        return binding.BrokerLogSeed(log_offset=offset, pending_calls=pending, idle=idle, pi_error_pending=error_pending)
+
+    def session_name_from_log_row(self, obj: Mapping[str, Any]) -> str | None:
+        from ..backend_session_name import _clean_name
+        if obj.get("type") != "session_info":
+            return None
+        return _clean_name(obj.get("name")) or ""
+
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        from ..launch_config import read_pi_launch_defaults
+        return read_pi_launch_defaults(paths)
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        from ..launch_config import fallback_pi_launch_defaults
+        return fallback_pi_launch_defaults()
+
+    def launch_reasoning_efforts(self) -> tuple[str, ...]:
+        from ..launch_config import SUPPORTED_PI_REASONING_EFFORTS
+        return SUPPORTED_PI_REASONING_EFFORTS
+
     def is_session_log_path(self, path: Path, *, sessions_dir: Path | None = None) -> bool:
         if path.suffix != ".jsonl":
             return False

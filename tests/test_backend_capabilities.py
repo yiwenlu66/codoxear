@@ -27,7 +27,8 @@ def test_capabilities_describe_adapter_protocols():
     assert get_agent_backend("oar").cli_bin({}) == "node"
     assert get_agent_backend("oar").sessions_dir().parts[-2:] == ("oar", "sessions")
     assert get_agent_backend("oar").capabilities.transcript_row_types == ("oar_event",)
-    assert _single_chat_event({"type": "oar_event"}) is None
+    with pytest.raises(NotImplementedError, match="OAR transcript projection"):
+        _single_chat_event({"type": "oar_event"})
 
 
 def test_launch_defaults_publish_only_exposed_backend_metadata(tmp_path: Path):

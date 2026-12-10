@@ -37,21 +37,12 @@ def backend_session_name_from_row(agent_backend: str, obj: Any) -> str | None:
     """
     if not isinstance(obj, dict):
         return None
-    row_type = obj.get("type")
-    if agent_backend == "pi":
-        if row_type != "session_info":
-            return None
-        cleaned = _clean_name(obj.get("name"))
-        return cleaned if cleaned is not None else ""
-    if agent_backend == "cc":
-        if row_type != "custom-title":
-            return None
-        for key in ("customTitle", "custom_title", "title"):
-            cleaned = _clean_name(obj.get(key))
-            if cleaned is not None:
-                return cleaned
-        return ""
-    return None
+    try:
+        from .agent_backend import get_agent_backend
+        backend = get_agent_backend(agent_backend) if str(agent_backend or "").strip() else None
+    except ValueError:
+        return None
+    return backend.session_name_from_log_row(obj) if backend else None
 
 
 def read_last_backend_session_name(log_path: Path, agent_backend: str) -> str | None:
@@ -61,7 +52,12 @@ def read_last_backend_session_name(log_path: Path, agent_backend: str) -> str | 
     starts at the current end of file and would otherwise never see a name set
     before codoxear attached.
     """
-    if agent_backend not in ("pi", "cc"):
+    from .agent_backend import get_agent_backend
+    try:
+        backend = get_agent_backend(agent_backend) if str(agent_backend or "").strip() else None
+    except ValueError:
+        return None
+    if backend is None or not backend.capabilities.has_log_session_name:
         return None
     found: str | None = None
     try:
@@ -80,7 +76,7 @@ def read_last_backend_session_name(log_path: Path, agent_backend: str) -> str | 
                     obj = json.loads(stripped)
                 except ValueError:
                     continue
-                observed = backend_session_name_from_row(agent_backend, obj)
+                observed = backend.session_name_from_log_row(obj) if isinstance(obj, dict) else None
                 if observed is not None:
                     found = observed
     except OSError:

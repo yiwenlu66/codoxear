@@ -8,6 +8,21 @@ from .base import AgentBackend, _SESSION_ID_RE
 
 
 class CodexBackend(AgentBackend):
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        from ..launch_config import read_codex_launch_defaults
+        return read_codex_launch_defaults(paths)
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        from ..launch_config import fallback_codex_launch_defaults
+        return fallback_codex_launch_defaults()
+
+    def launch_reasoning_efforts(self) -> tuple[str, ...]:
+        from ..launch_config import SUPPORTED_REASONING_EFFORTS
+        return SUPPORTED_REASONING_EFFORTS
+
+    def is_broker_log_filename(self, path: Path) -> bool:
+        return path.name.startswith("rollout-") and path.name.endswith(".jsonl")
+
     def log_glob_pattern(self) -> str:
         return "rollout-*.jsonl"
 
