@@ -54,6 +54,7 @@ import sys
 import threading
 from typing import Any, Callable, Iterable, MutableMapping, Protocol
 
+from .agent_backend import get_agent_backend
 from .session_discovery import DiscoveryRegistration
 from .session_model import Session
 from .session_snapshot import EntryKey
@@ -307,7 +308,7 @@ class SessionSnapshotCoordinator:
             preferred_auth_method=preferred_auth_method,
             model=model,
             reasoning_effort=reasoning_effort,
-            service_tier=_clean_text(meta.get("service_tier")) if backend == "codex" else None,
+            service_tier=_clean_text(meta.get("service_tier")) if get_agent_backend(backend).capabilities.supports_service_tier else None,
             tmux=session.transport == "tmux",
             saved_at=self.now(),
             start_ts=float(session.start_ts),

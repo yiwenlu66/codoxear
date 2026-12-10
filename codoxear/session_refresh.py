@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, MutableMapping
 
-from .agent_backend import normalize_agent_backend
+from .agent_backend import get_agent_backend, normalize_agent_backend
 from .session_log_projection import LogDerivedSessionObservation
 from .session_log_projection import log_revision
 from .session_model import Session
@@ -82,10 +82,11 @@ class SessionRefreshCoordinator:
         thread_id = meta.get("session_id") if isinstance(meta.get("session_id"), str) and meta.get("session_id") else current_thread_id
         owned = (meta.get("owner") == "web") if isinstance(meta.get("owner"), str) else current_owned
         agent_backend = normalize_agent_backend(meta.get("agent_backend"), default=current_agent_backend)
+        capabilities = get_agent_backend(agent_backend).capabilities
         transport, tmux_session, tmux_window = self.session_transport(meta=meta)
         sync_send_supported = metadata_sync_send_supported(meta)
         key_write_errors_supported = metadata_key_write_errors_supported(meta)
-        pi_thinking_command = agent_backend == "pi" and metadata_pi_thinking_command(meta)
+        pi_thinking_command = capabilities.settings_control == "pi_bridge" and metadata_pi_thinking_command(meta)
         session_name_control = metadata_session_name_control(meta)
         backend_session_name = metadata_backend_session_name(meta)
         slash_commands = metadata_slash_commands(meta)
@@ -99,7 +100,7 @@ class SessionRefreshCoordinator:
             tail = tail_state.get("tail") if isinstance(tail_state, dict) else None
             if self.broker_tail_has_session_detach_marker(agent_backend, tail):
                 ignored_rollout_paths.add(current_log_path)
-        if log_path is None and agent_backend in {"codex", "cc"} and self.pid_alive(int(current_codex_pid)):
+        if log_path is None and capabilities.discover_open_log and self.pid_alive(int(current_codex_pid)):
             discovered_log_path = self.proc_find_open_rollout_log(
                 proc_root=self.proc_root,
                 root_pid=current_codex_pid,
@@ -109,8 +110,8 @@ class SessionRefreshCoordinator:
             )
             if discovered_log_path is not None and discovered_log_path.exists():
                 log_path = discovered_log_path
-        if log_path is not None and agent_backend == "codex":
-            session_meta = self.read_session_meta_or_none(log_path, agent_backend="codex", context="session refresh")
+        if log_path is not None and capabilities.coerce_main_thread_log:
+            session_meta = self.read_session_meta_or_none(log_path, agent_backend=agent_backend, context="session refresh")
             meta_session_id = session_meta.get("id") if session_meta else None
             if isinstance(meta_session_id, str) and meta_session_id:
                 thread_id = meta_session_id
@@ -123,7 +124,7 @@ class SessionRefreshCoordinator:
             log_path=log_path,
             agent_backend=agent_backend,
         )
-        service_tier = self.normalize_requested_service_tier(meta.get("service_tier")) if agent_backend == "codex" else None
+        service_tier = self.normalize_requested_service_tier(meta.get("service_tier")) if capabilities.supports_service_tier else None
 
         with self.lock:
             current = self.sessions().get(session_id)

@@ -28,6 +28,33 @@ _SESSION_ID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 
 
 @dataclass(frozen=True)
+class BackendCapabilities:
+    """Backend protocol traits; defaults describe an unimplemented adapter."""
+
+    resume_style: str = "unsupported"
+    log_creation: str = "unknown"
+    busy_authority: str = "control"
+    token_model: str = "none"
+    idle_source: str = "control"
+    subagent_source: str = "none"
+    send_verdict_arms: bool = False
+    slash_commands_source: str = "none"
+    name_projection: str = "none"
+    settings_control: str = "none"
+    supports_service_tier: bool = False
+    discover_open_log: bool = False
+    coerce_main_thread_log: bool = False
+    replay_busy_log_on_bind: bool = False
+    supports_tmux: bool = False
+    supports_headless: bool = False
+    transcript_row_types: tuple[str, ...] = ()
+    filters_harness_messages: bool = False
+    exposed_in_ui: bool = False
+    display_name: str = ""
+    logo_path: str = ""
+
+
+@dataclass(frozen=True)
 class AgentBackend:
     name: str
     bin_env_var: str
@@ -35,6 +62,7 @@ class AgentBackend:
     default_bin: str
     default_home_dirname: str
     sessions_relpath: tuple[str, ...]
+    capabilities: BackendCapabilities = BackendCapabilities()
 
     def cli_bin(self, env: dict[str, str] | None = None) -> str:
         env_map = os.environ if env is None else env

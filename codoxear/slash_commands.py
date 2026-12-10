@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .agent_backend import get_agent_backend
+
 # Pi's built-in commands are intentionally split: commands below are safe to
 # send as text from a browser; interactive UI commands are omitted.
 PI_BUILTIN_SLASH_COMMANDS = (
@@ -55,8 +57,11 @@ def _clean_commands(value: Any) -> list[dict[str, str]]:
 
 
 def default_slash_commands(backend: str, *, pi_bridge_capable: bool = False) -> list[dict[str, str]]:
-    backend = str(backend or "").strip().lower()
-    if backend == "pi":
+    try:
+        source = get_agent_backend(backend).capabilities.slash_commands_source if str(backend or "").strip() else "none"
+    except ValueError:
+        source = "none"
+    if source == "pi_bridge":
         commands = list(PI_BUILTIN_SLASH_COMMANDS)
         if pi_bridge_capable:
             commands += [
@@ -64,7 +69,7 @@ def default_slash_commands(backend: str, *, pi_bridge_capable: bool = False) -> 
                 {"name": "thinking", "description": "Alias for /effort"},
             ]
         return _clean_commands(commands)
-    if backend == "cc":
+    if source == "builtin":
         return _clean_commands(CC_SLASH_COMMANDS)
     return []
 
@@ -78,12 +83,15 @@ def slash_commands_for_backend(backend: str, caps: Any = None, *, pi_bridge_capa
     set, while Pi filters its live extension registry for commands whose TUI
     flow is interactive.
     """
-    backend = str(backend or "").strip().lower()
-    if backend == "codex":
+    try:
+        source = get_agent_backend(backend).capabilities.slash_commands_source if str(backend or "").strip() else "none"
+    except ValueError:
+        source = "none"
+    if source == "control":
         return _clean_commands(caps)
-    if backend == "cc":
-        return default_slash_commands("cc")
-    if backend != "pi":
+    if source == "builtin":
+        return default_slash_commands(backend)
+    if source != "pi_bridge":
         return []
     if pi_bridge_capable and isinstance(caps, (list, tuple)):
         extras = [
@@ -92,4 +100,4 @@ def slash_commands_for_backend(backend: str, caps: Any = None, *, pi_bridge_capa
             if command["name"] not in PI_INTERACTIVE_SLASH_COMMANDS
         ]
         return _clean_commands(list(PI_BUILTIN_SLASH_COMMANDS) + extras)
-    return default_slash_commands("pi", pi_bridge_capable=False)
+    return default_slash_commands(backend, pi_bridge_capable=False)

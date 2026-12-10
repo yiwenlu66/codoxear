@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from codoxear.agent_backend import normalize_agent_backend
+from codoxear.agent_backend import get_agent_backend, normalize_agent_backend
 from codoxear.util import default_app_dir as _default_app_dir
 from codoxear.util import read_session_meta_payload as _read_session_meta_payload
 
@@ -27,7 +27,8 @@ SHELL_PRE_EXEC_MARKER_BYTES = SHELL_PRE_EXEC_MARKER.encode("utf-8")
 
 def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str | None:
     backend = normalize_agent_backend(agent_backend)
-    if backend == "pi":
+    resume_style = get_agent_backend(backend).capabilities.resume_style
+    if resume_style == "session_flag":
         for idx, token in enumerate(args):
             if token != "--session":
                 continue
@@ -48,8 +49,10 @@ def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str 
                 return None
             return resume_id
         return None
+    if resume_style not in ("resume_flag", "subcommand"):
+        return None
     for idx, token in enumerate(args):
-        expected = "--resume" if backend == "cc" else "resume"
+        expected = "--resume" if resume_style == "resume_flag" else "resume"
         if token != expected:
             continue
         if (idx + 1) >= len(args):
@@ -60,7 +63,7 @@ def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str 
 
 
 def _session_log_path_from_args(*, args: list[str], agent_backend: str, sessions_dir: Path) -> Path | None:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if get_agent_backend(agent_backend).capabilities.resume_style != "session_flag":
         return None
     for idx, token in enumerate(args):
         if token != "--session":

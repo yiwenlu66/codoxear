@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .agent_backend import get_agent_backend
+from .agent_backend import SUPPORTED_AGENT_BACKENDS, get_agent_backend
 from .agent_backend import normalize_agent_backend
 from .cc_log import CC_SUPPORTED_REASONING_EFFORTS
 from .pi_registry import PiRegistryModel
@@ -669,7 +669,9 @@ def read_new_session_defaults(paths: LaunchConfigPaths, *, default_agent_backend
         "cc": SUPPORTED_CC_REASONING_EFFORTS,
     }
     backends: dict[str, dict[str, Any]] = {}
-    for backend_name in ("codex", "pi", "cc"):
+    for backend_name in SUPPORTED_AGENT_BACKENDS:
+        if not get_agent_backend(backend_name).capabilities.exposed_in_ui:
+            continue
         try:
             defaults = readers[backend_name](paths)
         except Exception as exc:
@@ -682,6 +684,12 @@ def read_new_session_defaults(paths: LaunchConfigPaths, *, default_agent_backend
     out = {
         "default_backend": default_agent_backend,
         "backends": backends,
+        "backend_metadata": [
+            {"name": name, "display_name": get_agent_backend(name).capabilities.display_name,
+             "logo_path": get_agent_backend(name).capabilities.logo_path}
+            for name in SUPPORTED_AGENT_BACKENDS
+            if get_agent_backend(name).capabilities.exposed_in_ui
+        ],
     }
     if warnings:
         out["warnings"] = warnings

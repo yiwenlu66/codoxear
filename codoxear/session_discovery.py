@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 import sys
 
-from .agent_backend import normalize_agent_backend
+from .agent_backend import get_agent_backend, normalize_agent_backend
 from .launch_config import clean_optional_text
 from .launch_config import normalize_requested_service_tier
 from .post_log_recovery import compose_post_log_bound_failure_record
@@ -198,6 +198,7 @@ def discover_sessions(
             _log_invalid_sidecar_metadata("discover", sock, e)
             continue
 
+        capabilities = get_agent_backend(agent_backend).capabilities
         thread_id = meta.get("session_id") if isinstance(meta.get("session_id"), str) and meta.get("session_id") else session_id
         owned = (meta.get("owner") == "web") if isinstance(meta.get("owner"), str) else False
         transport, tmux_session, tmux_window = deps.session_transport(meta)
@@ -208,7 +209,7 @@ def discover_sessions(
 
         if log_path is not None and not log_path.exists():
             log_path = None
-        if log_path is None and agent_backend in {"codex", "cc"} and deps.pid_alive(codex_pid):
+        if log_path is None and capabilities.discover_open_log and deps.pid_alive(codex_pid):
             discovered_log_path = deps.proc_find_open_rollout_log(
                 proc_root,
                 codex_pid,
@@ -218,8 +219,8 @@ def discover_sessions(
             )
             if discovered_log_path is not None and discovered_log_path.exists():
                 log_path = discovered_log_path
-        if log_path is not None and agent_backend == "codex":
-            session_meta = deps.read_session_meta_or_none(log_path, "codex", "session discovery")
+        if log_path is not None and capabilities.coerce_main_thread_log:
+            session_meta = deps.read_session_meta_or_none(log_path, agent_backend, "session discovery")
             meta_session_id = session_meta.get("id") if session_meta else None
             if isinstance(meta_session_id, str) and meta_session_id:
                 thread_id = meta_session_id
@@ -293,7 +294,7 @@ def discover_sessions(
 
         resume_session_id = clean_optional_text(meta.get("resume_session_id"))
         model_provider, preferred_auth_method, model, reasoning_effort = deps.session_run_settings(meta, log_path, agent_backend)
-        service_tier = normalize_requested_service_tier(meta.get("service_tier")) if agent_backend == "codex" else None
+        service_tier = normalize_requested_service_tier(meta.get("service_tier")) if capabilities.supports_service_tier else None
 
         try:
             resp = deps.sock_call(sock, {"cmd": "state"}, 0.5)
@@ -340,7 +341,7 @@ def discover_sessions(
         try:
             broker_busy, broker_queue_len = deps.broker_busy_queue_from_state(resp)
             broker_interrupted_idle = deps.broker_interrupted_idle_from_state(resp)
-            pi_thinking_command = agent_backend == "pi" and resp.get("pi_thinking_command") is True
+            pi_thinking_command = capabilities.settings_control == "pi_bridge" and resp.get("pi_thinking_command") is True
             slash_commands = _metadata_slash_commands(meta) or (resp.get("slash_commands") if isinstance(resp.get("slash_commands"), list) else [])
         except ValueError as e:
             sys.stderr.write(f"error: discover: invalid broker state for {sock}: {e}\n")
@@ -351,7 +352,7 @@ def discover_sessions(
         # baseline, so a still-busy Codex session must replay its bound log in
         # order to recover the current episode rather than wait for and then
         # misattribute its next cumulative snapshot.
-        meta_log_off = 0 if (agent_backend == "codex" and broker_busy and log_path is not None) else log_size
+        meta_log_off = 0 if (capabilities.replay_busy_log_on_bind and broker_busy and log_path is not None) else log_size
 
         if token is None and log_path is None:
             token = resp.get("token") if isinstance(resp.get("token"), (dict, type(None))) else None
