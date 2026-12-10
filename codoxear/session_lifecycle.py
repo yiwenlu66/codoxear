@@ -117,6 +117,15 @@ class SessionLifecycleCoordinator:
         if ok:
             launch_id = session.launch_id
             cwd = session.cwd
+            if session.agent_backend == "oar" and session.log_path is not None:
+                # OAR transcripts are server-owned files under the app dir
+                # (unlike backend-owned Pi/Codex/CC logs); a deleted session
+                # leaves them behind, so the delete path removes the file.
+                # The OAR host unlinks only its socket on exit, so the sidecar
+                # is removed here too.
+                self.unlink_quiet(session.log_path)
+                self.unlink_quiet(session.sock_path)
+                self.unlink_quiet(session.sock_path.with_suffix(".json"))
             with self.lock:
                 self.sessions().pop(session_id, None)
             if launch_id:
