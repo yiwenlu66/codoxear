@@ -6,9 +6,10 @@ import * as CodoxearModal from "./app_modal.js";
 // surface; this dialog only renders that controller's state and forwards
 // user intent to it.
 //
-// The "Voice & notifications" section is built and rendered by app_voice.js
-// and the "Updates" section by app_update.js; this dialog mounts those
-// sections below Appearance and reports its own visibility to their owners
+// The "Voice & notifications" section is built and rendered by app_voice.js,
+// the read-only "Rest mode" section by app_rest.js, and "Updates" by
+// app_update.js. This dialog mounts those sections below Appearance and
+// reports its own visibility to their owners
 // (activate on show, deactivate on hide) so each form is seeded while visible
 // and its drafts are dropped on close. The dialog is a section host: a section
 // it is not handed is simply not mounted, and its lifecycle hooks default to
@@ -45,6 +46,11 @@ function createSettingsDialogController(options = {}) {
     : requireNode(options.updateSection, "updateSection");
   const activateUpdateSection = typeof options.activateUpdateSection === "function" ? options.activateUpdateSection : () => {};
   const deactivateUpdateSection = typeof options.deactivateUpdateSection === "function" ? options.deactivateUpdateSection : () => {};
+  const restSection = options.restSection === undefined || options.restSection === null
+    ? null
+    : requireNode(options.restSection, "restSection");
+  const activateRestSection = typeof options.activateRestSection === "function" ? options.activateRestSection : () => {};
+  const deactivateRestSection = typeof options.deactivateRestSection === "function" ? options.deactivateRestSection : () => {};
   const documentTarget = options.documentTarget;
   const ElementCtor = options.ElementCtor;
   if (!documentTarget || typeof documentTarget !== "object") throw new TypeError("settings dependency missing: documentTarget");
@@ -144,6 +150,7 @@ function createSettingsDialogController(options = {}) {
         ]),
       ]),
       voiceSection,
+      ...(restSection ? [restSection] : []),
       ...(updateSection ? [updateSection] : []),
     ]),
   ]);
@@ -205,6 +212,7 @@ function createSettingsDialogController(options = {}) {
     afterModalVisibilityChanged();
     focusModalSurface(viewer);
     activateVoiceSection();
+    activateRestSection();
     activateUpdateSection();
   }
 
@@ -214,6 +222,7 @@ function createSettingsDialogController(options = {}) {
     returnFocusElement = null;
     flushCustomCss();
     deactivateVoiceSection();
+    deactivateRestSection();
     deactivateUpdateSection();
     backdrop.style.display = "none";
     viewer.style.display = "none";

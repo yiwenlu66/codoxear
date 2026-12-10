@@ -1,5 +1,36 @@
-/* Rest mode owns its screen, banner, digest and wall-clock reconciliation. */
+/* Rest mode owns its screen, banner, sidebar lead, Settings section and clock. */
 const SCHEDULE_KEY = "codoxear.restSchedule.v1";
+const NOTICE_DISMISSED_KEY = "codoxear.restNoticeDismissed.v1";
+const REST_OFF_COPY = "Rest mode is off. Set CODOXEAR_REST_WINDOW=default in .env and restart to lock this app overnight while your agents keep running.";
+
+// Settings is only a host. This owner reads configuration on show, never writes
+// it, and invalidates late answers when the section is hidden or disposed.
+function createRestSettingsSection({ el, api }) {
+  const status = el("span", { class: "fieldLabel" });
+  const detail = el("span", { class: "fieldHint restSettingsDetail" });
+  const section = el("section", { class: "settingsSection", id: "restSettingsSection", "aria-labelledby": "restSettingsHeading" }, [
+    el("h3", { class: "settingsSectionTitle", id: "restSettingsHeading", text: "Rest mode" }),
+    el("div", { class: "field" }, [status, detail]),
+  ]);
+  let generation = 0;
+  function render(rest, error = false) {
+    status.textContent = rest?.enabled === true ? `Rest mode: ${rest.window}` : rest?.enabled === false ? "Not configured" : "Rest configuration";
+    detail.textContent = rest?.enabled === true
+      ? `Warn ${rest.warn_minutes} min before · Unlock delay ${rest.unlock_delay_seconds} s. Configured in the server environment.`
+      : rest?.enabled === false ? REST_OFF_COPY : error ? "Unable to load rest configuration. Reopen Settings to retry." : "Loading…";
+  }
+  render(null);
+  async function activate() {
+    const g = ++generation;
+    render(null);
+    try {
+      const rest = await api("/api/rest", { cache: "no-store" });
+      if (g === generation) render(rest);
+    } catch (_) { if (g === generation) render(null, true); }
+  }
+  function deactivate() { generation++; }
+  return Object.freeze({ section, activate, deactivate, dispose: deactivate });
+}
 function readSchedule(storage) {
   if (!storage?.getItem) return null;
   try {
@@ -47,6 +78,8 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
   let state = null, timer = null, mounted = false, offline = false, checking = false, lastRefresh = 0, lastAttempt = 0;
   let host = null, banner = null, digestHost = null, expanded = false, digest = null;
   let generation = 0;
+  let noticeDismissed = false;
+  try { noticeDismissed = storage?.getItem(NOTICE_DISMISSED_KEY) === "1"; } catch (_) {}
   const node = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -143,8 +176,25 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
   }
   function renderDigest() {
     if (!digestHost) return;
-    digestHost.replaceChildren(); digestHost.hidden = !digest?.show;
-    if (!digest?.show) return;
+    digestHost.replaceChildren();
+    if (state?.enabled === false) {
+      digestHost.hidden = noticeDismissed;
+      if (noticeDismissed) return;
+      const card = node("div", "restDigest restOffNotice");
+      const head = node("div", "restDigestHead");
+      const text = node("p", "restOffNoticeText", REST_OFF_COPY);
+      const dismiss = node("button", "restDigestDismiss", "×");
+      dismiss.type = "button"; dismiss.setAttribute("aria-label", "Dismiss rest mode notice");
+      dismiss.onclick = () => {
+        noticeDismissed = true;
+        try { storage?.setItem(NOTICE_DISMISSED_KEY, "1"); } catch (_) {}
+        renderDigest();
+      };
+      head.append(text, dismiss); card.appendChild(head); digestHost.appendChild(card);
+      return;
+    }
+    digestHost.hidden = !state?.enabled || !digest?.show;
+    if (digestHost.hidden) return;
     const card = node("div", "restDigest"); const head = node("div", "restDigestHead");
     const toggle = node("button", "restDigestToggle", digestSummary(digest)); toggle.type = "button"; toggle.setAttribute("aria-expanded", String(expanded));
     toggle.onclick = () => { expanded = !expanded; renderDigest(); };
@@ -190,7 +240,7 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
       if (isStale(next)) { if (boundary) showRest(state, true); return; }
       const previous = state?.phase; state = next; lastRefresh = now(); writeSchedule(storage, next);
       if (next.phase === "closed") { showRest(next); return; }
-      renderBanner();
+      renderBanner(); renderDigest();
       if ((previous === "closed" || previous === "unlocked") && next.phase !== previous) void refreshDigest();
     } catch (_) { if (g === generation && boundary) showRest(state, true); }
     finally { checking = false; }
@@ -202,7 +252,7 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
     const topbar = typeof main.querySelector === "function" ? main.querySelector(".topbar") : null;
     main.insertBefore(banner, topbar ? topbar.nextSibling : main.firstChild);
     digestHost = node("div", "restDigestLead"); digestHost.hidden = true; sessions.parentNode.insertBefore(digestHost, sessions);
-    renderBanner(); void refreshDigest(); lastRefresh = now();
+    renderBanner(); renderDigest(); void refreshDigest(); lastRefresh = now();
     timer = every(() => {
       if (!mounted) return;
       renderBanner();
@@ -215,4 +265,4 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
   }
   return Object.freeze({ showRest, showApp, showOfflineIfInWindow, stop, refresh });
 }
-export { upcomingWindow, countdown, bannerState, digestSummary, createRestController };
+export { upcomingWindow, countdown, bannerState, digestSummary, createRestController, createRestSettingsSection };

@@ -33,8 +33,9 @@ class RestConfig:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> RestConfig:
+        window = env.get("CODOXEAR_REST_WINDOW", "").strip()
         return cls(
-            window=env.get("CODOXEAR_REST_WINDOW", "").strip(),
+            window="00:00-07:00" if window == "default" else window,
             warn_minutes=int(env.get("CODOXEAR_REST_WARN_MINUTES", "30")),
             unlock_delay_seconds=int(env.get("CODOXEAR_REST_UNLOCK_DELAY_SECONDS", "180")),
         )

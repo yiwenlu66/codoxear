@@ -72,6 +72,9 @@ def test_instances_use_local_calendar_across_dst(tmp_path, monkeypatch):
     {"CODOXEAR_REST_WINDOW": "0:00-07:00"},
     {"CODOXEAR_REST_WINDOW": "00:60-07:00"},
     {"CODOXEAR_REST_WINDOW": "night"},
+    {"CODOXEAR_REST_WINDOW": "Default"},
+    {"CODOXEAR_REST_WINDOW": "DEFAULT"},
+    {"CODOXEAR_REST_WINDOW": "default-extra"},
     {"CODOXEAR_REST_WARN_MINUTES": "29"},
     {"CODOXEAR_REST_WARN_MINUTES": "abc"},
     {"CODOXEAR_REST_UNLOCK_DELAY_SECONDS": "0"},
@@ -88,6 +91,25 @@ def test_disabled_and_defaults(tmp_path):
     assert not (tmp_path / "rest_mode.json").exists()
     assert RestConfig.from_env({"CODOXEAR_REST_WINDOW": "00:00-07:00"}) == RestConfig("00:00-07:00", 30, 180)
     assert rest.digest(lambda: pytest.fail("disabled must not list")) == {"show": False, "window": None, "ledger": [], "sessions": []}
+
+
+@pytest.mark.parametrize("value", ["default", " default ", "\tdefault\n"])
+def test_default_alias_is_canonical_and_enforces_overnight(tmp_path, value):
+    config = RestConfig.from_env({"CODOXEAR_REST_WINDOW": value})
+    assert config == RestConfig("00:00-07:00", 30, 180)
+    clock = [ts("2026-12-10 00:00")]
+    rest = RestMode(app_dir=tmp_path, config=config, clock=lambda: clock[0])
+    assert rest.closed()
+    assert rest.state()["window"] == "00:00-07:00"
+    clock[0] = ts("2026-12-10 07:00")
+    assert rest.state()["phase"] == "open"
+
+
+def test_default_alias_preserves_other_validation():
+    with pytest.raises(ValueError, match="at least 30"):
+        RestConfig.from_env({"CODOXEAR_REST_WINDOW": "default", "CODOXEAR_REST_WARN_MINUTES": "29"})
+    with pytest.raises(ValueError, match="at least 1"):
+        RestConfig.from_env({"CODOXEAR_REST_WINDOW": "default", "CODOXEAR_REST_UNLOCK_DELAY_SECONDS": "0"})
 
 
 def conflict(error, operation):

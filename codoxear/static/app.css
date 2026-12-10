@@ -5572,6 +5572,8 @@ select {
 .restDigestHead { display: flex; align-items: flex-start; }
 .restDigestToggle, .restDigestDismiss, .restDigestSession { min-height: 44px; border: 0; background: transparent; color: var(--ink); text-align: left; }
 .restDigestToggle { flex: 1; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.restOffNoticeText { flex: 1; min-width: 0; margin: 0; padding: var(--space-4); font-size: var(--font-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.restSettingsDetail { overflow-wrap: anywhere; }
 .restDigestDismiss { flex: 0 0 44px; text-align: center; }
 .restDigestDetails { border-top: 1px solid var(--border); padding: var(--space-2); }
 .restDigestSession { display: block; width: 100%; overflow-wrap: anywhere; }

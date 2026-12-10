@@ -20,6 +20,7 @@ import * as CodoxearMessageHistory from "./app_message_history.js";
 import * as CodoxearModal from "./app_modal.js";
 import * as CodoxearQueue from "./app_queue.js";
 import * as CodoxearQuickSession from "./app_quick_session.js";
+import * as CodoxearRest from "./app_rest.js";
 import * as CodoxearSendLifecycle from "./app_send_lifecycle.js";
 import * as CodoxearSessionLifecycle from "./app_session_lifecycle.js";
 import * as CodoxearSessionCatalog from "./app_session_catalog.js";
@@ -316,6 +317,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (quickSessionController) quickSessionController.dispose();
           if (voiceController) voiceController.dispose();
           if (settingsDialogController) settingsDialogController.dispose();
+          if (restSettingsController) restSettingsController.dispose();
           if (updateSectionController) updateSectionController.dispose();
           if (unattendedController) unattendedController.dispose();
           if (fileOpsController) fileOpsController.dispose();
@@ -469,6 +471,7 @@ import * as CodoxearWiring from "./app_wiring.js";
 
         let newSessionDialogController = null;
         let settingsDialogController = null;
+        let restSettingsController = null;
         let updateSectionController = null;
         let modalIsolationTargets = null;
         modalPolicyController = CodoxearModal.createModalPolicyController(wiring.createModalPolicyOptions({
@@ -538,10 +541,10 @@ import * as CodoxearWiring from "./app_wiring.js";
           },
         }));
 
-        // One flat Settings dialog: appearance controls plus the voice
-        // controller's inline "Voice & notifications" section. The dialog
-        // owns visibility; the voice controller is told when its section is
-        // shown or hidden and asks the dialog to open/close in return.
+        restSettingsController = CodoxearRest.createRestSettingsSection(wiring.createRestSettingsOptions({ el, api }));
+
+        // One flat Settings dialog mounts each owner's section and forwards
+        // visibility. The read-only rest section never changes the schedule.
         settingsDialogController = codoxearSettings.createSettingsDialogController(wiring.createSettingsDialogOptions({
           root,
           el,
@@ -551,6 +554,9 @@ import * as CodoxearWiring from "./app_wiring.js";
           voiceSection: voiceSettingsSection,
           activateVoiceSection: () => voiceController.activateSettingsSection(),
           deactivateVoiceSection: () => voiceController.deactivateSettingsSection(),
+          restSection: restSettingsController.section,
+          activateRestSection: () => { void restSettingsController.activate(); },
+          deactivateRestSection: () => restSettingsController.deactivate(),
           updateSection: updateSectionController.section,
           activateUpdateSection: () => updateSectionController.activate(),
           deactivateUpdateSection: () => updateSectionController.deactivate(),

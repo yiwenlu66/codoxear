@@ -95,7 +95,10 @@ const voiceCalls = [];
 // The voice section is built by app_voice.js; here a stand-in carries the
 // same id and one text entry so mount order and lifecycle can be observed.
 const voiceSection = el("section", { class: "settingsSection", id: "voiceSettingsSection" }, [el("input", { id: "voiceBaseUrlInput", type: "text" })]);
+const restCalls = [];
+const restSection = el("section", { class: "settingsSection", id: "restSettingsSection" }, [el("h3", { class: "settingsSectionTitle", text: "Rest mode" })]);
 const controller = CodoxearSettings.createSettingsDialogController({
+  ...(includeRest ? { restSection, activateRestSection: () => restCalls.push("activate"), deactivateRestSection: () => restCalls.push("deactivate") } : {}),
   root, el, iconSvg: (name) => `<svg data-icon="${name}"></svg>`,
   themeController, openButton: opener,
   voiceSection,
@@ -127,7 +130,7 @@ function runTimers() { while (timers.length) { const t = timers.shift(); t.fn();
 """
 
 
-def run(body: str) -> dict:
+def run(body: str, *, include_rest: bool = False) -> dict:
     sources = [p.read_text(encoding="utf-8") for p in (APP_MODAL_JS, APP_THEME_JS, APP_SETTINGS_JS)]
     program = textwrap.dedent(
         """
@@ -137,11 +140,12 @@ def run(body: str) -> dict:
         for (const source of __SOURCES__) vm.runInContext(source, ctx);
         const CodoxearTheme = ctx.window.CodoxearTheme;
         const CodoxearSettings = ctx.window.CodoxearSettings;
+        const includeRest = __INCLUDE_REST__;
         __HARNESS__
         const out = (function () { __BODY__ })();
         process.stdout.write(JSON.stringify(out));
         """
-    ).replace("__SOURCES__", json.dumps(sources)).replace("__HARNESS__", HARNESS).replace("__BODY__", body)
+    ).replace("__SOURCES__", json.dumps(sources)).replace("__INCLUDE_REST__", json.dumps(include_rest)).replace("__HARNESS__", HARNESS).replace("__BODY__", body)
     result = subprocess.run(
         ["node", "-e", program],
         check=True,
@@ -279,6 +283,22 @@ def test_voice_section_lifecycle_follows_every_show_and_hide_path() -> None:
     assert data["voiceCalls"] == ["activate", "deactivate", "activate", "deactivate"]
     assert data["open"] is False
     assert data["voiceStillMounted"] is True
+
+
+def test_rest_section_mounts_inline_and_receives_visibility() -> None:
+    data = run("""
+    const body = viewer.find((n) => n.classList.contains("formBody"));
+    controller.show();
+    controller.hide();
+    controller.show();
+    viewer.find((n) => n.attrs.id === "settingsCloseBtn").emit("click");
+    return { sections: body.children.map((n) => n.id), mounted: restSection.parentNode === body, restCalls };
+    """, include_rest=True)
+    assert data == {
+        "sections": ["appearanceSettingsSection", "voiceSettingsSection", "restSettingsSection"],
+        "mounted": True,
+        "restCalls": ["activate", "deactivate", "activate", "deactivate"],
+    }
 
 
 def test_dispose_stops_rendering_controller_changes() -> None:

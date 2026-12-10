@@ -11,7 +11,7 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8').replace(/export\s*\{[^}]+\};/, '');
 const context = { console, Date, setInterval, clearInterval };
 vm.createContext(context); vm.runInContext(source, context);
-const {upcomingWindow, countdown, bannerState, digestSummary, createRestController} = vm.runInContext('({upcomingWindow,countdown,bannerState,digestSummary,createRestController})', context);
+const {upcomingWindow, countdown, bannerState, digestSummary, createRestController, createRestSettingsSection} = vm.runInContext('({upcomingWindow,countdown,bannerState,digestSummary,createRestController,createRestSettingsSection})', context);
 assert.equal(upcomingWindow({enabled:true,upcoming:[[100,200]]},100).end_ts,200);
 assert.equal(upcomingWindow({enabled:true,upcoming:[[100,200]]},200),null);
 assert.equal(upcomingWindow({enabled:false,upcoming:[[100,200]]},150),null);
@@ -66,7 +66,44 @@ const flush=()=>new Promise(r=>setImmediate(r));
  assert.equal(root.children[0].children[0].children[2].children[0].textContent,'Reconnect to unlock.');
  t=550; assert.equal(ctl.showOfflineIfInWindow(), false);
  ctl.showApp({enabled:false,phase:'off'}); t=450; assert.equal(ctl.showOfflineIfInWindow(), false);
- ctl.stop(); console.log('ok');
+ ctl.stop();
+ // Explicitly disabled state renders a non-modal lead, even with a late digest.
+ const offCopy='Rest mode is off. Set CODOXEAR_REST_WINDOW=default in .env and restart to lock this app overnight while your agents keep running.';
+ rest={enabled:false,phase:'off'}; ctl.showApp(rest);await flush();
+ const latestLead=()=>sidebar.children[sidebar.children.indexOf(sessions)-1];
+ let noticeLead=latestLead();assert.equal(noticeLead.hidden,false);
+ assert.equal(noticeLead.children[0].className,'restDigest restOffNotice');
+ assert.equal(noticeLead.children[0].children[0].children[0].textContent,offCopy);
+ assert.notEqual(noticeLead.parentNode,sessions);
+ assert.equal(sessions.children.length,0);
+ noticeLead.children[0].children[0].children[1].onclick();assert.equal(noticeLead.hidden,true);
+ await ctl.refresh();assert.equal(noticeLead.hidden,true);ctl.stop();
+ const reload=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},selectSession(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
+ reload.showApp(rest);await flush();assert.equal(latestLead().hidden,true);reload.stop();
+ // Configured state never shows the notice, including on a fresh browser.
+ storeMap.clear();rest={enabled:true,phase:'open',window:'00:00-07:00'};digest={show:false};
+ const fresh=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},selectSession(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
+ fresh.showApp(rest);await flush();assert.equal(latestLead().hidden,true);fresh.stop();
+ // Settings is read-only and refreshes configuration on activation, not a timer.
+ const el=(tag,attrs={},children=[])=>{const n=new Node(tag);for(const [k,v] of Object.entries(attrs)){if(k==='text')n.textContent=v;else n.setAttribute(k,v);}n.append(...children);return n;};
+ let resolveSettings, requests=[];
+ const settings=createRestSettingsSection({el,api:(path,opts)=>{requests.push([path,opts]);return new Promise(r=>resolveSettings=r);}});
+ const fields=settings.section.children[1].children;
+ assert.equal(settings.section.tagName,'section');assert.equal(settings.section.attrs.id,'restSettingsSection');
+ assert.equal(settings.section.children[0].textContent,'Rest mode');assert.equal(fields[1].textContent,'Loading…');
+ let pending=settings.activate();resolveSettings({enabled:false,phase:'off'});await pending;
+ assert.equal(fields[0].textContent,'Not configured');assert.equal(fields[1].textContent,offCopy);
+ pending=settings.activate();resolveSettings({enabled:true,window:'00:00-07:00',warn_minutes:45,unlock_delay_seconds:180});await pending;
+ assert.equal(fields[0].textContent,'Rest mode: 00:00-07:00');assert.match(fields[1].textContent,/Warn 45 min before · Unlock delay 180 s/);
+ assert.equal(requests.length,2);assert.equal(requests[0][0],'/api/rest');assert.equal(requests[0][1].cache,'no-store');
+ const controlsIn=n=>['input','button','select','textarea'].includes(n.tagName)||n.children.some(controlsIn);
+ assert.equal(controlsIn(settings.section),false);
+ pending=settings.activate();settings.deactivate();resolveSettings({enabled:false});await pending;
+ assert.equal(fields[1].textContent,'Loading…'); // hidden section cannot be changed by a late reply
+ pending=settings.activate();settings.dispose();resolveSettings({enabled:false});await pending;assert.equal(fields[1].textContent,'Loading…');
+ const broken=createRestSettingsSection({el,api:async()=>{throw Error('offline');}});await broken.activate();
+ assert.match(broken.section.children[1].children[1].textContent,/Unable to load/);
+ console.log('ok');
 })().catch(e=>{console.error(e);process.exit(1)});
 '''
     result = subprocess.run(["node", "-e", script, str(source)], text=True, capture_output=True, env={**os.environ, "TZ": "UTC"})
