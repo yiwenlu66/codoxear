@@ -1054,7 +1054,6 @@
     // arrive. Triggering at the edge (the old 1 px rule) guarantees a visible
     // stop on every page.
     const prefetchViewports = Math.max(0.25, Number(options.prefetchViewports) || 2);
-    const olderCancelPx = Math.max(0, Number(options.olderCancelPx) || 0);
     // Content box whose height changes when the transcript grows (a new row, a
     // day separator, or an image whose ratio arrives after paint). Watching it
     // is what makes "follow the tail" an invariant instead of a single write.
@@ -1367,7 +1366,14 @@
       // like an upward move but lands exactly at the tail.
       if (delta < 0 && readerOwnsScroll && !pinnedToTail()) autoScroll = false;
       else if (isNearBottom()) autoScroll = true;
-      if (shouldCancelOlderLoad() && cur > olderCancelPx) cancelOlderLoad();
+      // Cancel an in-flight older page only when the reader has moved *away*
+      // from the region it serves: downward, and beyond the prefetch margin.
+      // The page is requested while the reader is still up to two viewports from
+      // the edge, so cancelling on any scroll past a fixed 48 px throttled the
+      // load with the very gesture that asked for it — a burst/pause scroll then
+      // re-requested and re-cancelled forever while the older button (which does
+      // not cancel) still worked.
+      if (shouldCancelOlderLoad() && delta > 0 && cur > prefetchPx()) cancelOlderLoad();
       if (delta !== 0) requestPrefetch();
       syncJumpButton();
       return Object.freeze({ delta, ...snapshot() });

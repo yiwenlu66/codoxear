@@ -118,7 +118,7 @@ import * as CodoxearTranscriptPosition from "./app_transcript_position.js";
     const jumpToLatest = requireFunction(options.jumpToLatest, "jumpToLatest");
     const {
       CHAT_DOM_WINDOW, CHAT_DOM_WINDOW_WITH_HISTORY_SLACK,
-      INIT_PAGE_LIMIT, Node, OLDER_CANCEL_PX, addAppEvent, api, appConfirm,
+      INIT_PAGE_LIMIT, Node, addAppEvent, api, appConfirm,
       bottomSentinel, chat, chatInner, chatMarkdownHtmlCached,
       chatSearchAllHintEl, chatSearchBar, chatSearchBtn, chatSearchCloseBtn, chatSearchInput,
       chatSearchNextBtn, chatSearchPrevBtn, chatSearchStatus, chatTimeChip, codeBlockCopyRuntime,
@@ -559,7 +559,6 @@ const transcriptScrollRuntime = CodoxearTranscript.createTranscriptScrollRuntime
   autoLoadNewer: () => { void getHistoryController().loadNewerMessages({ auto: true }); },
   prefetchViewports: 2,
   bottomThresholdPx: 80,
-  olderCancelPx: OLDER_CANCEL_PX,
 }));
 
 const typingRowStoreProjection = createTypingRowStoreProjection({

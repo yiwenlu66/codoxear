@@ -975,6 +975,14 @@ class TestChatTranscriptRuntime(unittest.TestCase):
             runtime.handleScroll();
             chat.scrollTop = 0;
             runtime.handleScroll();
+            // Scrolling further up while a page is in flight must not cancel it:
+            // the prefetch trigger fires up to two viewports from the edge, so the
+            // load is being requested by this very gesture.
+            const afterUpwardWhileLoading = {{ cancelOlder }};
+            // Reversing away from the region (down, past the prefetch margin) does.
+            chat.scrollTop = 2000;
+            runtime.handleScroll();
+            const afterDownwardPastMargin = {{ cancelOlder }};
             const afterThresholds = {{ cancelOlder, autoLoadOlder, snapshot: runtime.snapshot(), jump: jumpButton.style.display }};
             chat.scrollTop = 400;
             runtime.handleScroll();
@@ -1009,6 +1017,8 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               detachedTime,
               searchHidden,
               afterThresholds,
+              afterUpwardWhileLoading,
+              afterDownwardPastMargin,
               afterNearBottom,
               afterWheelAwayFromTop,
               afterWheelTouchAtTop,
@@ -1037,7 +1047,8 @@ class TestChatTranscriptRuntime(unittest.TestCase):
         self.assertTrue(out["unpromptedUpScroll"]["autoScroll"])
         self.assertEqual(out["detachedTime"], {"visible": True, "text": "Day · 12:34"})
         self.assertEqual(out["searchHidden"], {"visible": False, "text": ""})
-        self.assertEqual(out["afterThresholds"]["cancelOlder"], 1)
+        self.assertEqual(out["afterUpwardWhileLoading"]["cancelOlder"], 0)
+        self.assertEqual(out["afterDownwardPastMargin"]["cancelOlder"], 1)
         # Prefetch is a margin, not a 1 px edge: every handler that observed the
         # viewport inside the margin asks for a page, and the loader owns the
         # cooldown. The count is therefore no longer exactly one.
