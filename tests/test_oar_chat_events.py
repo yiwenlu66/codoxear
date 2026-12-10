@@ -1,4 +1,7 @@
+import json
+
 from codoxear.rollout_chat_events import _single_chat_event
+from codoxear.transcript_search import session_log_paths_for_search
 from codoxear.activity_peek import scan_window_activity
 
 
@@ -13,6 +16,15 @@ def test_oar_chat_projection():
         assert _single_chat_event(row(kind)) == {"role": "system", "kind": "compaction", "ts": 123.0, "message_id": "compaction:oar-12"}
     for kind in ("tool_call_started", "reasoning", "turn_active"):
         assert _single_chat_event(row(kind)) is None
+
+
+def test_oar_history_discovers_only_logs_for_the_native_session(tmp_path):
+    root = tmp_path / "sessions" / "oar"
+    root.mkdir(parents=True)
+    for name, session_id in (("first", "native-id"), ("other", "different-id"), ("resumed", "native-id")):
+        (root / f"{name}.jsonl").write_text(json.dumps({"type": "oar_session_open", "sessionId": session_id}) + "\n")
+    current = root / "resumed.jsonl"
+    assert session_log_paths_for_search(current, agent_backend="oar", session_id="native-id") == [root / "first.jsonl", current]
 
 
 def test_oar_activity_flip_and_reasoning():
