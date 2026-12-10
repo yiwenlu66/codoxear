@@ -135,6 +135,20 @@ def test_expiry_digest_and_dismiss_routes(api):
     assert api.call("POST", "/api/rest/digest/dismiss", {"window_start": "bad"})[0] == 400
 
 
+def test_digest_route_suppressed_on_first_day_noon_and_shown_after_next_window(api, tmp_path, monkeypatch):
+    clock = [datetime(2026, 12, 10, 12).timestamp()]
+    noon_dir = tmp_path / "noon"
+    noon_dir.mkdir()
+    rest = RestMode(app_dir=noon_dir, config=RestConfig("00:00-07:00", 30, 2), clock=lambda: clock[0])
+    monkeypatch.setattr(server, "REST_MODE", rest)
+    status, hidden = api.call("GET", "/api/rest/digest")
+    assert status == 200 and hidden["show"] is False and hidden["sessions"] == [] and hidden["ledger"] == []
+    assert api.calls == []
+    clock[0] = datetime(2026, 12, 11, 7).timestamp()
+    status, digest = api.call("GET", "/api/rest/digest")
+    assert status == 200 and digest["show"] is True and len(api.calls) == 1
+
+
 def test_gate_rejects_large_upload_without_reading_body(api):
     with socket.create_connection(api.address, timeout=3) as connection:
         headers = (f"POST {api.prefix}/api/sessions/test/inject_file HTTP/1.1\r\nHost: test\r\n"

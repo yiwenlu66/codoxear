@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time as local_time, timedelta
 from pathlib import Path
+import math
 import re
 import threading
 import time
@@ -120,12 +121,20 @@ class RestMode:
         if not state["enabled"]:
             return state
         now = state["now"]
+        dirty = False
+        first_enabled = self._data.get("first_enabled_ts")
+        if not isinstance(first_enabled, (int, float)) or isinstance(first_enabled, bool) or not math.isfinite(first_enabled):
+            self._data["first_enabled_ts"] = now
+            dirty = True
         previous = self._data.get("last_seen_ts")
         if previous is not None and now < previous - 120:
             self._record("clock_back", state)
+            dirty = True
         # One checkpoint per wall-clock second, not per SSE/voice poll.
         if previous is None or int(now) != int(previous):
             self._data["last_seen_ts"] = now
+            dirty = True
+        if dirty:
             self._save()
         return state
 
@@ -192,8 +201,9 @@ class RestMode:
             window = max((w for w in self.config.windows(state["now"]) if w["end_ts"] <= state["now"]), key=lambda w: w["end_ts"])
             result["window"] = window
             # Rest endpoints are exempt from the gate; never expose session
-            # activity through the digest while access is closed or bypassed.
-            if state["phase"] not in {"open", "wind_down"}:
+            # activity through the digest while access is closed or bypassed,
+            # or for a window that ended before rest mode was ever enabled.
+            if state["phase"] not in {"open", "wind_down"} or window["end_ts"] <= self._data["first_enabled_ts"]:
                 return result
             result["show"] = window["start_ts"] not in self._data["dismissed"]
             result["ledger"] = [dict(row) for row in self._data["ledger"]

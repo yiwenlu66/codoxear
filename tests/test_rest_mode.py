@@ -189,3 +189,55 @@ def test_digest_window_rows_ledger_dismiss_and_no_closed_leak(tmp_path):
     assert restarted.digest(lambda: rows)["show"] is False
     clock[0] = ts("2026-12-11 06:45")
     assert restarted.digest(lambda: rows)["show"] is True
+
+
+def test_digest_suppressed_on_first_day_until_enforced_window_ends(tmp_path):
+    rest, clock = mode(tmp_path, "2026-12-10 12:00", "00:00-07:00")
+    first_ts = ts("2026-12-10 12:00")
+    assert json.loads((tmp_path / "rest_mode.json").read_text())["first_enabled_ts"] == first_ts
+    hidden = rest.digest(lambda: pytest.fail("pre-enablement digest must not list"))
+    assert hidden["show"] is False and hidden["sessions"] == [] and hidden["ledger"] == []
+    clock[0] = ts("2026-12-10 23:45")
+    assert rest.state()["phase"] == "wind_down"
+    hidden_wind_down = rest.digest(lambda: pytest.fail("pre-enablement wind_down digest must not list"))
+    assert hidden_wind_down["show"] is False and hidden_wind_down["sessions"] == [] and hidden_wind_down["ledger"] == []
+    restarted_day1 = RestMode(app_dir=tmp_path, config=rest.config, clock=lambda: clock[0])
+    assert json.loads((tmp_path / "rest_mode.json").read_text())["first_enabled_ts"] == first_ts
+    assert restarted_day1.digest(lambda: pytest.fail("restart must keep pre-enablement digest hidden"))["show"] is False
+    # Next window (2026-12-11 00:00-07:00) is enforced; its digest appears at 07:00 and survives restart.
+    clock[0] = ts("2026-12-11 07:00")
+    next_start = ts("2026-12-11 00:00")
+    rows = [dict(session_id="s1", display_name="s1", agent_backend="pi",
+                 updated_ts=next_start + 60, busy=False, unread_count=1, queue_len=0)]
+    shown = restarted_day1.digest(lambda: rows)
+    assert shown["show"] is True
+    assert shown["window"] == {"start_ts": next_start, "end_ts": clock[0]}
+    assert [(r["session_id"], r["state"]) for r in shown["sessions"]] == [("s1", "waiting")]
+    clock[0] = ts("2026-12-11 09:00")
+    restarted_day2 = RestMode(app_dir=tmp_path, config=rest.config, clock=lambda: clock[0])
+    assert json.loads((tmp_path / "rest_mode.json").read_text())["first_enabled_ts"] == first_ts
+    assert restarted_day2.digest(lambda: rows)["show"] is True
+
+
+def test_digest_suppressed_at_exact_window_end_on_first_enable(tmp_path):
+    rest, _ = mode(tmp_path, "2026-12-10 07:00:00", "00:00-07:00")
+    hidden = rest.digest(lambda: pytest.fail("window ending at first_enabled_ts must not list"))
+    assert hidden["show"] is False and hidden["sessions"] == [] and hidden["ledger"] == []
+
+
+def test_existing_state_file_without_first_enabled_ts_backfills_at_load(tmp_path):
+    noon = ts("2026-12-10 12:00")
+    (tmp_path / "rest_mode.json").write_text(json.dumps({
+        "unlocks": {},
+        "request": None,
+        "ledger": [{"ts": ts("2026-12-10 01:00"), "kind": "server_start", "window_start": ts("2026-12-10 00:00")}],
+        "dismissed": [],
+        "last_seen_ts": noon,
+    }))
+    clock = [noon]
+    rest = RestMode(app_dir=tmp_path, config=RestConfig("00:00-07:00", 30, 3), clock=lambda: clock[0])
+    assert json.loads((tmp_path / "rest_mode.json").read_text())["first_enabled_ts"] == noon
+    hidden = rest.digest(lambda: pytest.fail("backfilled first_enabled_ts must suppress prior ended window"))
+    assert hidden["show"] is False and hidden["sessions"] == [] and hidden["ledger"] == []
+    clock[0] = ts("2026-12-11 07:00")
+    assert rest.digest(lambda: [])["show"] is True
