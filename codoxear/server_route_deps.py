@@ -21,6 +21,7 @@ from .git_routes import GitRouteDeps
 from .hook_routes import HookRouteDeps
 from .message_routes import MessageRouteDeps
 from .queue_routes import QueueRouteDeps
+from .rest_routes import RestRouteDeps
 from .session_routes import SessionRouteDeps
 from .session_snapshot_routes import SnapshotRouteDeps
 from .source_workspace import discover_source_workspace
@@ -88,6 +89,7 @@ class ServerRouteDepsFactory:
             record_metric=server._record_metric,
             message_runtime_snapshot=self.message_runtime_snapshot,
             decode_message_cursor_target=server._decode_message_cursor_target,
+            rest_closed=server.REST_MODE.closed,
         )
 
     def queue_route_deps(self) -> QueueRouteDeps:
@@ -187,6 +189,16 @@ class ServerRouteDepsFactory:
             ),
         )
 
+    def rest_route_deps(self) -> RestRouteDeps:
+        server = self.server
+        return RestRouteDeps(
+            require_auth=server._require_auth,
+            json_response=server._json_response,
+            read_body=server._read_body,
+            read_json_body=lambda handler: handler._read_json_body(),
+            rest=server.REST_MODE,
+        )
+
     def auth_route_deps(self) -> AuthRouteDeps:
         server = self.server
         return AuthRouteDeps(
@@ -197,6 +209,7 @@ class ServerRouteDepsFactory:
             set_auth_cookie=server._set_auth_cookie,
             cookie_name=self.config.COOKIE_NAME,
             cookie_path=self.config.COOKIE_PATH,
+            rest_state=server.REST_MODE.state,
         )
 
     def session_route_deps(self) -> SessionRouteDeps:

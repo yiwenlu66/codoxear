@@ -24,6 +24,7 @@ from .message_routes import handle_messages_live_stream
 from .message_routes import handle_messages_get_route
 from .queue_routes import handle_queue_get_route
 from .queue_routes import handle_queue_post_route
+from .rest_routes import handle_rest_get_route, handle_rest_post_route
 from .server_http import BadRequestError, request_body_size
 from .session_routes import handle_session_get_route
 from .session_routes import handle_session_post_route
@@ -69,6 +70,7 @@ class ServerHandlerDeps:
     hook_route_deps: Callable[[], Any]
     update_route_deps: Callable[[], Any]
     source_workspace_route_deps: Callable[[], Any]
+    rest_route_deps: Callable[[], Any] | None = None
 
 
 class CodoxearHandler(http.server.BaseHTTPRequestHandler):
@@ -144,6 +146,26 @@ class CodoxearHandler(http.server.BaseHTTPRequestHandler):
             path = stripped
         return parsed, path
 
+    def _rest_gate(self, path: str) -> bool:
+        if (not path.startswith("/api/") or path in {
+            "/api/me", "/api/login", "/api/logout", "/api/rest", "/api/hooks/notify",
+        } or path.startswith("/api/rest/") or self.deps.rest_route_deps is None):
+            return False
+        deps = self.deps.rest_route_deps()
+        if not deps.require_auth(self):
+            return False
+        state = deps.rest.state()
+        if state["phase"] != "closed":
+            return False
+        # Drain ordinary JSON requests so HTTP/1.1 can stay alive. A rejected
+        # large upload closes instead of waiting for its body to finish.
+        if getattr(self, "_codoxear_body_remaining", 0) > 64 * 1024:
+            self.close_connection = True
+        else:
+            self.deps.read_body(self, limit=64 * 1024)
+        self.deps.json_response(self, 423, {"error": "rest", "rest": state})
+        return True
+
     def _handle_static_get(self, path: str, query: str) -> bool:
         return handle_static_get_route(
             self,
@@ -198,10 +220,16 @@ class CodoxearHandler(http.server.BaseHTTPRequestHandler):
             if parsed is None:
                 return
             url, path = parsed
+            if self._rest_gate(path):
+                return
             manager = self.deps.manager()
             if self._handle_static_get(path, url.query):
                 return
             if handle_auth_get_route(self, path=path, deps=self.deps.auth_route_deps()):
+                return
+            if self.deps.rest_route_deps is not None and handle_rest_get_route(
+                self, path=path, manager=manager, deps=self.deps.rest_route_deps(),
+            ):
                 return
             if self._handle_voice_get(path, url.query):
                 return
@@ -307,8 +335,14 @@ class CodoxearHandler(http.server.BaseHTTPRequestHandler):
             if parsed is None:
                 return
             url, path = parsed
+            if self._rest_gate(path):
+                return
             manager = self.deps.manager()
             if handle_auth_post_route(self, path=path, deps=self.deps.auth_route_deps()):
+                return
+            if self.deps.rest_route_deps is not None and handle_rest_post_route(
+                self, path=path, deps=self.deps.rest_route_deps(),
+            ):
                 return
             if self._handle_voice_post(path):
                 return
@@ -392,6 +426,8 @@ class CodoxearHandler(http.server.BaseHTTPRequestHandler):
             if parsed is None:
                 return
             _url, path = parsed
+            if self._rest_gate(path):
+                return
             manager = self.deps.manager()
             if handle_snapshot_delete_route(self, path=path, manager=manager, deps=self.deps.snapshot_route_deps()):
                 return
@@ -444,5 +480,6 @@ def make_server_handler(server: Any) -> type[CodoxearHandler]:
             hook_route_deps=lambda: server._route_deps_factory().hook_route_deps(),
             update_route_deps=lambda: server._route_deps_factory().update_route_deps(),
             source_workspace_route_deps=lambda: server._route_deps_factory().source_workspace_route_deps(),
+            rest_route_deps=lambda: server._route_deps_factory().rest_route_deps(),
         )
     )

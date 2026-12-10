@@ -188,6 +188,7 @@ from .session_runtime import broker_interrupted_idle as _runtime_broker_interrup
 from .session_runtime import broker_runtime_state as _runtime_broker_state
 from .session_runtime import resolve_runtime_status as _resolve_runtime_status
 from .session_runtime import select_runtime_token as _select_runtime_token
+from .rest_mode import RestMode
 from .server_handler import make_server_handler
 from .server_http import BadRequestError
 from .server_http import RequestPayloadTooLargeError
@@ -1687,6 +1688,7 @@ class SessionManager:
 
 
 MANAGER: Any = None
+REST_MODE: RestMode | None = None
 HMAC_SECRET: Any = None
 Handler: Any = None
 
@@ -1698,9 +1700,10 @@ def _init_runtime() -> None:
     and helper functions without triggering HMAC secret creation, SessionManager
     instantiation, or persistent-state loading.
     """
-    global MANAGER, HMAC_SECRET, Handler
+    global MANAGER, REST_MODE, HMAC_SECRET, Handler
     if MANAGER is not None:
         return
+    REST_MODE = RestMode(app_dir=APP_DIR, config=REST_CONFIG)
     HMAC_SECRET = _load_or_create_hmac_secret()
     MANAGER = SessionManager()
     Handler = make_server_handler(sys.modules[__name__])

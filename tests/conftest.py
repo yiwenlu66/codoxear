@@ -80,6 +80,10 @@ def _init_server_runtime():
     runtime this fixture builds must never touch the developer's live app dir.
     """
     from codoxear import server
+    from codoxear.rest_mode import RestConfig
+    # A developer's nightly schedule must not make unrelated route tests
+    # clock-dependent. Rest tests inject their own schedule and wall clock.
+    server.REST_CONFIG = RestConfig()
     live_app_dir = Path.home() / ".local" / "share" / "codoxear"
     for name, suffix in _ISOLATED_PATH_SUFFIXES.items():
         if not hasattr(server, name):

@@ -54,7 +54,7 @@ def test_auth_get_me_requires_auth_and_returns_ok() -> None:
     handler = _FakeHandler()
     deps, responses, _cookie_set = _deps(auth=True)
     assert handle_auth_get_route(handler, path="/api/me", deps=deps) is True
-    assert responses == [(200, {"ok": True})]
+    assert responses == [(200, {"ok": True, "rest": {"enabled": False, "phase": "off"}})]
     assert handler.unauthorized is False
 
     handler = _FakeHandler()

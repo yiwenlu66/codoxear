@@ -58,6 +58,7 @@ class MessageRouteDeps:
     record_metric: Callable[[str, float], None]
     message_runtime_snapshot: Callable[..., tuple[dict[str, Any], bool, int, Any]]
     decode_message_cursor_target: Callable[..., tuple[Path, int]] | None = None
+    rest_closed: Callable[[], bool] = lambda: False
 
 
 def _parse_bounded_query_int(
@@ -534,6 +535,9 @@ def handle_messages_live_stream(handler: Any, *, session_id: str, query: str, ma
     heartbeat_interval = 25.0
     try:
         while True:
+            if deps.rest_closed():
+                handler.close_connection = True
+                return
             now = time.monotonic()
             if now >= next_meta_refresh:
                 manager.refresh_session_meta(session_id)

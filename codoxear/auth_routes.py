@@ -17,6 +17,7 @@ class AuthRouteDeps:
     set_auth_cookie: Callable[[Any], None]
     cookie_name: str
     cookie_path: str
+    rest_state: Callable[[], dict[str, Any]] = lambda: {"enabled": False, "phase": "off"}
 
 
 def handle_auth_get_route(handler: Any, *, path: str, deps: AuthRouteDeps) -> bool:
@@ -24,7 +25,7 @@ def handle_auth_get_route(handler: Any, *, path: str, deps: AuthRouteDeps) -> bo
         return False
     if not _authorized(handler, deps):
         return True
-    deps.json_response(handler, 200, {"ok": True})
+    deps.json_response(handler, 200, {"ok": True, "rest": deps.rest_state()})
     return True
 
 
