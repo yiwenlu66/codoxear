@@ -40,3 +40,13 @@ def test_launch_defaults_publish_only_exposed_backend_metadata(tmp_path: Path):
     assert [(item["display_name"], item["logo_path"]) for item in metadata] == [
         ("Pi", "/static/logos/pi.svg"), ("Codex", "/static/logos/codex.svg"), ("Claude", "/static/logos/cc.svg")]
     assert set(defaults["backends"]) == {"pi", "codex", "cc"}
+
+
+def test_send_verdict_latch_respects_backend_capability(tmp_path: Path):
+    from codoxear.broker_turn_state import State, arm_send_latch
+
+    for backend, expected in (("pi", "send-1"), ("codex", "send-1"), ("cc", "send-1"), ("oar", None)):
+        state = State(codex_pid=1, pty_master_fd=1, cwd=str(tmp_path), start_ts=0,
+                      codex_home=tmp_path, sessions_dir=tmp_path, agent_backend=backend)
+        arm_send_latch(state, send_id="send-1", text="hello", prev_busy=False, prev_turn_open=False)
+        assert state.send_latch_id == expected

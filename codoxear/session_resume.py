@@ -5,7 +5,7 @@ import json
 import re
 from typing import Any, Callable, Iterable
 
-from .agent_backend import normalize_agent_backend
+from .agent_backend import get_agent_backend, normalize_agent_backend
 from .session_log_paths import is_pi_subagent_session_log_path
 
 
@@ -17,7 +17,8 @@ def resume_candidate_from_log(
     is_subagent_session_meta: Callable[[dict[str, Any]], bool],
 ) -> dict[str, Any] | None:
     backend_name = normalize_agent_backend(agent_backend)
-    if backend_name == "pi" and is_pi_subagent_session_log_path(log_path):
+    capabilities = get_agent_backend(backend_name).capabilities
+    if capabilities.exclude_pi_subagent_paths and is_pi_subagent_session_log_path(log_path):
         return None
     meta = read_session_meta(log_path, agent_backend=backend_name)
     if is_subagent_session_meta(meta):
@@ -36,7 +37,7 @@ def resume_candidate_from_log(
     except Exception:
         updated_ts = 0.0
     git_branch = ""
-    if backend_name in {"codex", "cc"}:
+    if capabilities.resume_has_git_metadata:
         git_info = meta.get("git")
         if isinstance(git_info, dict):
             branch_raw = git_info.get("branch")

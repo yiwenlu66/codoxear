@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, MutableMapping
 import sys
 
+from .agent_backend import get_agent_backend
 from .broker_turn_state import SEND_VERDICT_SCHEMA
 from .post_log_recovery import compose_post_log_bound_failure_record
 from .post_log_recovery import log_needs_post_log_bound_recovery
@@ -180,7 +181,7 @@ class SessionControlCoordinator:
         effort: str | None = None,
     ) -> dict[str, Any]:
         session, sock = self._session_and_sock(session_id)
-        if session.agent_backend != "codex":
+        if get_agent_backend(session.agent_backend).capabilities.settings_control != "codex_app_server":
             raise ValueError("live settings route is only available for Codex sessions")
         request: dict[str, Any] = {"cmd": "settings"}
         if model is not None:

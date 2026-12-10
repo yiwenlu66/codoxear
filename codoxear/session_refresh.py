@@ -24,9 +24,13 @@ from .sidecar_metadata import sync_send_supported as metadata_sync_send_supporte
 
 
 def broker_tail_has_session_detach_marker(agent_backend: str, tail: Any) -> bool:
-    if agent_backend != "codex" or not isinstance(tail, str):
+    if not isinstance(tail, str):
         return False
-    return "To continue this session, run " in tail
+    try:
+        marker = get_agent_backend(agent_backend).capabilities.detach_tail_marker if agent_backend else ""
+    except ValueError:
+        return False
+    return bool(marker and marker in tail)
 
 
 @dataclass(frozen=True)

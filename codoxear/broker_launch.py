@@ -127,7 +127,7 @@ def _pi_bridge_extension_path() -> Path:
 
 
 def _ensure_pi_bridge_args(*, args: list[str], marker_path: Path, agent_backend: str) -> list[str]:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.uses_pi_bridge_extension:
         return list(args)
     bridge = str(_pi_bridge_extension_path())
     out = list(args)
@@ -298,7 +298,7 @@ def _ensure_pi_approve_args(*, args: list[str], agent_backend: str, agent_bin: s
     as the value of a flag it does not know.
     """
     out = list(args)
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.approve_project_resources:
         return out
     if not _pi_supports_approve(agent_bin):
         return out
@@ -679,7 +679,7 @@ class PiActiveSessionMarkerObserver:
 
 
 def _ensure_pi_session_arg(*, args: list[str], cwd: str, sessions_dir: Path, agent_backend: str) -> list[str]:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.preallocate_session_path:
         return list(args)
     out = list(args)
     session_dir = _pi_session_dir_from_args(args=out, cwd=cwd, sessions_dir=sessions_dir)

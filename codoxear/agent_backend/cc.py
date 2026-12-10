@@ -11,6 +11,10 @@ from .base import AgentBackend
 
 
 class ClaudeCodeBackend(AgentBackend):
+    def read_session_header(self, log_path: Path, *, read_default: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        from .. import session_log_discovery
+        return session_log_discovery.read_cc_session_header(log_path)
+
     def seed_broker_log_state(self, log_path: Path, log_size: int) -> Any:
         from .. import broker_log_binding as binding
         if log_size > 0:

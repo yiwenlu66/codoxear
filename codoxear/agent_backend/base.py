@@ -37,6 +37,7 @@ class BackendCapabilities:
     compaction_signal: str = "none"
     token_model: str = "none"
     idle_source: str = "control"
+    reasoning_effort_format: str = "none"
     subagent_source: str = "none"
     send_verdict_arms: bool = False
     slash_commands_source: str = "none"
@@ -44,6 +45,12 @@ class BackendCapabilities:
     has_log_session_name: bool = False
     settings_control: str = "none"
     supports_service_tier: bool = False
+    uses_pi_bridge_extension: bool = False
+    approve_project_resources: bool = False
+    preallocate_session_path: bool = False
+    exclude_pi_subagent_paths: bool = False
+    resume_has_git_metadata: bool = False
+    detach_tail_marker: str = ""
     discover_open_log: bool = False
     coerce_main_thread_log: bool = False
     replay_busy_log_on_bind: bool = False
@@ -135,6 +142,9 @@ class AgentBackend:
 
     def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
         return None
+
+    def read_session_header(self, log_path: Path, *, read_default: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        raise NotImplementedError(f"{self.name} backend does not implement session header discovery")
 
     def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
         raise NotImplementedError(f"{self.name} backend does not implement launch defaults")

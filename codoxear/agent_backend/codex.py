@@ -8,6 +8,9 @@ from .base import AgentBackend, _SESSION_ID_RE
 
 
 class CodexBackend(AgentBackend):
+    def read_session_header(self, log_path: Path, *, read_default: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        return read_default()
+
     def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
         from ..launch_config import read_codex_launch_defaults
         return read_codex_launch_defaults(paths)

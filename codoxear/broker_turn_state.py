@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from codoxear.agent_backend import get_agent_backend
 from codoxear.cc_log import cc_apply_tool_result_to_pending as _cc_apply_tool_result_to_pending
 from codoxear.cc_log import cc_assistant_is_final_turn_end as _cc_assistant_is_final_turn_end
 from codoxear.cc_log import cc_assistant_pending_tool_use_ids as _cc_assistant_pending_tool_use_ids
@@ -286,7 +287,8 @@ def arm_send_latch(
     st.send_latch_text_sha256 = None
     st.send_latch_editor_probe_done = False
     if (
-        isinstance(send_id, str)
+        get_agent_backend(st.agent_backend or "codex").capabilities.send_verdict_arms
+        and isinstance(send_id, str)
         and bool(send_id)
         and not prev_busy
         and not prev_turn_open
