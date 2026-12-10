@@ -1,15 +1,36 @@
 import { createApplicationController, resolveAppUrl } from "./app_application.js";
 import * as CodoxearSW from "./app_sw.js";
+import * as CodoxearApi from "./app_api.js";
+import * as CodoxearRest from "./app_rest.js";
 
 /* Boot is deliberately small: application composition lives in app_application.js. */
+  let rest;
   const controller = createApplicationController({
     windowTarget: window,
     documentTarget: document,
     navigatorTarget: typeof navigator === "undefined" ? undefined : navigator,
     EventSource: typeof EventSource === "function" ? EventSource : null,
     AbortController: typeof AbortController === "function" ? AbortController : null,
+    onAppCleanup: () => rest?.stop(),
+    onAppAuthenticated: () => { void api("/api/me").then(renderAuthenticated).catch(showPostLoginBootstrapFailure); },
   });
   const { api, renderApp, renderLogin } = controller;
+  rest = CodoxearRest.createRestController({
+    document, api, isStale: CodoxearApi.apiResponseStale,
+    cleanupApp: controller.cleanupActiveApp, renderApp,
+    selectSession: controller.selectSession, resetLock: CodoxearApi.resetRestLock, claimLock: CodoxearApi.claimRestLock,
+    cacheStorage: typeof caches === "undefined" ? null : caches,
+  });
+  CodoxearApi.setRestLockHandler((state) => rest.showRest(state));
+  function renderAuthenticated(me) {
+    if (CodoxearApi.apiResponseStale(me)) {
+      const current = CodoxearRest.upcomingWindow(me.rest);
+      if (current) { rest.showRest({ ...me.rest, current }, true); return; }
+    } else if (me.rest?.phase === "closed") {
+      rest.showRest(me.rest); return;
+    }
+    rest.showApp(me.rest);
+  }
 
   function showPostLoginBootstrapFailure(error) {
     console.error("application bootstrap failed after login", error);
@@ -38,8 +59,7 @@ import * as CodoxearSW from "./app_sw.js";
   (async function boot() {
     void CodoxearSW.ensureAppServiceWorker(resolveAppUrl).catch((error) => console.warn("service worker registration failed", error));
     try {
-      await api("/api/me");
-      renderApp();
+      renderAuthenticated(await api("/api/me"));
     } catch (error) {
       if (error && error.status === 401) {
         renderLogin(async () => {
@@ -59,8 +79,7 @@ import * as CodoxearSW from "./app_sw.js";
                 window.clearTimeout(timer);
               }
             }
-            await api("/api/me");
-            renderApp();
+            renderAuthenticated(await api("/api/me"));
           } catch (bootstrapError) {
             showPostLoginBootstrapFailure(bootstrapError);
           }

@@ -128,12 +128,16 @@ import * as CodoxearWiring from "./app_wiring.js";
       isLikelyHeic, looksLikeImage, b64FromBytes, codoxearFilePicker, codoxearFileViewer,
       codoxearFileEditor, normalizeLineNumber, parseLocalFileRef,
       isPreviewableFilePath, isPreviewableFileKind, markdownPreviewHtml, chatMarkdownHtmlCached, iconSvg,
-      cleanupActiveApp, renderLogin, setActiveAppCleanup, clearActiveAppCleanup
+      cleanupActiveApp, renderLogin, setActiveAppCleanup, clearActiveAppCleanup, onAppCleanup, onAppAuthenticated
     } = deps;
     if (typeof cleanupActiveApp !== "function" || typeof setActiveAppCleanup !== "function" || typeof clearActiveAppCleanup !== "function") {
       throw new Error("Codoxear application runtime requires cleanup lifecycle dependencies");
     }
 
+      let activeSelectSession = null;
+      function selectSession(id) {
+        return activeSelectSession ? activeSelectSession(id) : Promise.resolve();
+      }
       function renderApp() {
             cleanupActiveApp();
 	        const root = $("#root");
@@ -301,6 +305,8 @@ import * as CodoxearWiring from "./app_wiring.js";
         function cleanupApp() {
           if (appDisposed) return;
           appDisposed = true;
+          if (typeof onAppCleanup === "function") onAppCleanup();
+          activeSelectSession = null;
           pollingRuntime.disable();
           stopMessagePolling();
           if (newSessionDialogController) {
@@ -355,7 +361,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         function handleAppAuthLoss() {
           if (appDisposed) return;
           cleanupApp();
-          renderLogin(renderApp);
+          renderLogin(onAppAuthenticated || renderApp);
         }
         function sessionsPollDelayMs() {
           return codoxearPolling.networkRetryDelayMs({
@@ -1343,7 +1349,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           } finally {
             if (appDisposed) return;
             cleanupApp();
-            renderLogin(renderApp);
+            renderLogin(onAppAuthenticated || renderApp);
           }
         });
 
@@ -1586,6 +1592,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         }));
         addAppEvent(window, 'keydown', handleReviewKey, true);
 
+        activeSelectSession = (id) => sessionLifecycleController.selectSession(id);
         setActiveAppCleanup(cleanupApp);
         if (typeof window.__codoxearMarkBootstrapped === "function") window.__codoxearMarkBootstrapped();
 
@@ -1679,7 +1686,7 @@ import * as CodoxearWiring from "./app_wiring.js";
 	        })();
       }
 
-    return Object.freeze({ renderApp });
+    return Object.freeze({ renderApp, selectSession });
   }
 
 const CodoxearEventBindings = { createEventBindings, createToastController, createApplicationComposition };

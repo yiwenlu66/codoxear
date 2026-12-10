@@ -51,6 +51,11 @@ const perfWindow = 200;
   // switch, a file read, or a send updates the indicator as promptly as a poll
   // tick does. This layer is the only producer of that evidence.
   let transportReporter = null;
+  let restLockHandler = null;
+  let restLockNotified = false;
+  function setRestLockHandler(handler) { restLockHandler = typeof handler === "function" ? handler : null; }
+  function resetRestLock() { restLockNotified = false; }
+  function claimRestLock() { restLockNotified = true; }
 
   function setTransportReporter(reporter) {
     transportReporter = typeof reporter === "function" ? reporter : null;
@@ -275,6 +280,10 @@ const perfWindow = 200;
         error.message = `HTTP ${res.status} · response was not JSON${snippet ? `: ${snippet}` : " (empty body)"}`;
         throw error;
       }
+      if (res.status === 423 && obj.error === "rest" && !restLockNotified && restLockHandler) {
+        restLockNotified = true;
+        try { restLockHandler(obj.rest); } catch (error) { console.error("rest lock handler failed", error); }
+      }
       if (!res.ok) throw Object.assign(new Error(obj.error || "request failed"), { status: res.status, obj });
       if (stale && obj && typeof obj === "object") Object.defineProperty(obj, API_RESPONSE_STALE, { value: true });
       const etag = cacheableSessionsRequest && !stale ? res.headers.get("ETag") : null;
@@ -295,4 +304,4 @@ const perfWindow = 200;
     }
   }
 
-export { pushSample, summarize, api, apiResponseNotModified, apiResponseStale, clearApiCache, setTransportReporter };
+export { pushSample, summarize, api, apiResponseNotModified, apiResponseStale, clearApiCache, setTransportReporter, setRestLockHandler, resetRestLock, claimRestLock };

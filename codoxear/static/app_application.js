@@ -632,6 +632,8 @@ const global = window;
         codoxearFileEditor: CodoxearFileEditor, normalizeLineNumber, parseLocalFileRef,
         isPreviewableFilePath, isPreviewableFileKind, markdownPreviewHtml, chatMarkdownHtmlCached, iconSvg,
         cleanupActiveApp, renderLogin,
+        onAppCleanup: deps.onAppCleanup,
+        onAppAuthenticated: deps.onAppAuthenticated,
         setActiveAppCleanup: (cleanup) => { activeAppCleanup = cleanup; },
         clearActiveAppCleanup: (cleanup) => { if (activeAppCleanup === cleanup) activeAppCleanup = null; },
       });
@@ -640,7 +642,7 @@ const global = window;
       }
 
 
-    return Object.freeze({ api, cleanupActiveApp, renderApp, renderLogin });
+    return Object.freeze({ api, cleanupActiveApp, renderApp, renderLogin, selectSession: applicationComposition.selectSession });
   }
 
 const appBaseHref = appBaseUrl.toString();

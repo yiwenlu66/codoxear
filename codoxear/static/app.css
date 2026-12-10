@@ -5551,3 +5551,26 @@ select {
 .imageViewerCount[hidden] {
   display: none;
 }
+
+/* Rest mode replaces the app rather than covering session data. */
+.restScreen { min-height: 100%; display: grid; place-items: center; padding: var(--space-7); box-sizing: border-box; background: var(--bg); color: var(--ink); }
+.restScreenCard { width: min(100%, 420px); padding: var(--space-7); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--paper); box-sizing: border-box; }
+.restScreenCard h1 { margin: 0 0 var(--space-4); font-size: var(--font-2xl); }
+.restScreenCard p { line-height: 1.5; }
+.restControls { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-7); }
+.restControls button, .restControls input { min-height: 44px; }
+.restReason { flex: 1 1 190px; min-width: 0; }
+.restError { color: var(--danger); }
+.restBanner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-5); background: var(--wash); border-bottom: 1px solid var(--border); font-size: var(--font-sm); }
+.restBanner[hidden], .restDigestLead[hidden] { display: none; }
+.restBanner[data-kind="urgent"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.restBanner button { min-height: 44px; }
+.restDigestLead { padding: var(--space-3); }
+.restDigest { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--paper); }
+.restDigestHead { display: flex; align-items: center; }
+.restDigestToggle, .restDigestDismiss, .restDigestSession { min-height: 44px; border: 0; background: transparent; color: var(--ink); text-align: left; }
+.restDigestToggle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restDigestDismiss { flex: 0 0 44px; text-align: center; }
+.restDigestDetails { border-top: 1px solid var(--border); padding: var(--space-2); }
+.restDigestSession { display: block; width: 100%; overflow-wrap: anywhere; }
+.restDigestLedger { padding: var(--space-2); color: var(--muted); font-size: var(--font-sm); overflow-wrap: anywhere; }

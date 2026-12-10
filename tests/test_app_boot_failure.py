@@ -48,8 +48,10 @@ def test_post_login_refresh_orders_readiness_auth_and_render_and_reports_failure
           export {createApplicationController, resolveAppUrl};
         `, {context: ctx});
         const sw = new vm.SourceTextModule('export const ensureAppServiceWorker = async () => null;', {context: ctx});
+        const apiModule = new vm.SourceTextModule('export const apiResponseStale = () => false, resetRestLock = () => {}, claimRestLock = () => {}, setRestLockHandler = () => {};', {context: ctx});
+        const restModule = new vm.SourceTextModule('export const upcomingWindow = () => null; export const createRestController = ({renderApp}) => ({showApp: () => renderApp(), showRest: () => {}, stop: () => {}});', {context: ctx});
         const boot = new vm.SourceTextModule(BOOT, {context: ctx});
-        await boot.link(specifier => specifier === './app_sw.js' ? sw : application);
+        await boot.link(specifier => specifier === './app_sw.js' ? sw : specifier === './app_api.js' ? apiModule : specifier === './app_rest.js' ? restModule : application);
         await boot.evaluate();
         await new Promise(setImmediate);
         assert.equal(typeof callback, 'function');
