@@ -178,7 +178,11 @@ class Host:
                 if "response" not in pending:
                     pending["response"] = {"error": self.error or "bridge exited", "commit_unknown": True}
                     pending["done"].set()
-            self.done.set()
+            # On error without an explicit dispose, keep the socket alive so the
+            # server can still list and delete the failed session.  dispose() will
+            # set done when the server triggers a shutdown.
+            if self.error is None or self.dispose_requested:
+                self.done.set()
 
     def read_bridge(self):
         try:
@@ -252,6 +256,9 @@ class Host:
                 self.fail(str(exc))
                 if self.proc is not None and self.proc.poll() is None:
                     self.proc.terminate()
+                else:
+                    # Bridge already dead (error-linger path); signal the serve loop to exit.
+                    self.done.set()
 
     def connection(self, conn):
         # Exactly one newline-delimited request/reply per connection, like control_socket.py.

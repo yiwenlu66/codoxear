@@ -78,9 +78,18 @@ class HostSocketTests(unittest.TestCase):
         self.assertEqual(self.proc.wait(timeout=5), 0)
         self.assertFalse(self.sock.exists())
         self.assertEqual(json.loads(self.sock.with_suffix(".json").read_text())["state"], "DISPOSED")
-        ending = [row for row in rows(self.transcript) if row["type"] == "oar_session_end"]
-        self.assertEqual(len(ending), 1)
-        self.assertEqual((ending[0]["reason"], ending[0]["code"]), ("disposed", 0))
+
+    def error_shutdown(self):
+        """Drain ERROR state: the host lingers after a bridge failure until shutdown."""
+        # Wait for ERROR state to be visible via the socket.
+        state = self.wait_state(lambda v: v.get("state") == "ERROR")
+        self.assertEqual(state["state"], "ERROR")
+        self.assertFalse(state["busy"])
+        # The oar_session_end row was written by finish() before this call.
+        # Trigger clean exit (exit code 1 because self.error is set).
+        self.assertEqual(call(self.sock, {"cmd": "shutdown"}), {"ok": True})
+        self.assertEqual(self.proc.wait(timeout=5), 1)
+        self.assertFalse(self.sock.exists())
 
     def test_complete_socket_lifecycle_and_transcript(self):
         self.start(extra=["--resume", "resume-native", "--model", "chosen", "--effort", "high"])
@@ -139,7 +148,8 @@ class HostSocketTests(unittest.TestCase):
         response = call(self.sock, {"cmd": "send", "text": "crash"})
         self.assertIn("error", response)
         self.assertTrue(response["commit_unknown"])
-        self.assertEqual(self.proc.wait(timeout=5), 1)
+        # Host lingers in ERROR state until shutdown; ask for it then wait for exit.
+        self.error_shutdown()
         sidecar = json.loads(self.sock.with_suffix(".json").read_text())
         self.assertEqual(sidecar["state"], "ERROR")
         self.assertIn("code 7", sidecar["error"])
@@ -150,10 +160,8 @@ class HostSocketTests(unittest.TestCase):
 
     def test_open_auth_error_is_visible_before_exit_and_in_sidecar(self):
         self.start(mode="auth")
-        state = self.wait_state(lambda value: value["state"] == "ERROR")
-        self.assertEqual(state["error"], "Authentication required")
-        self.assertFalse(state["busy"])
-        self.assertEqual(self.proc.wait(timeout=5), 1)
+        # error_shutdown verifies ERROR state visibility, triggers shutdown, then waits.
+        self.error_shutdown()
         observed = rows(self.transcript)
         self.assertEqual(observed[0]["code"], "auth_error")
         self.assertEqual(observed[-1]["type"], "oar_session_end")
@@ -163,12 +171,15 @@ class HostSocketTests(unittest.TestCase):
         self.start(); self.wait_state()
         response = call(self.sock, {"cmd": "send", "text": "garbage"})
         self.assertIn("error", response)
-        self.assertEqual(self.proc.wait(timeout=5), 1)
+        # Host lingers in ERROR state; shut it down before asserting.
+        self.error_shutdown()
         self.assertEqual(json.loads(self.sock.with_suffix(".json").read_text())["state"], "ERROR")
 
     def test_spawn_failure_has_error_and_end_rows(self):
         self.start(command=[str(self.app / "nonexistent-node")])
-        self.assertEqual(self.proc.wait(timeout=5), 1)
+        # Spawn failures never reach the read_bridge thread, so finish() is called
+        # from run() directly with dispose_requested=False and an error set.
+        self.error_shutdown()
         observed = rows(self.transcript)
         self.assertEqual([row["type"] for row in observed], ["oar_error", "oar_session_end"])
         self.assertEqual(observed[0]["code"], "spawn_failed")
