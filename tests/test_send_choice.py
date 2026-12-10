@@ -96,6 +96,7 @@ def test_busy_send_choice_routes_now_later_and_cancel_through_distinct_actions()
             syncSendButtonState: noop, syncAttachButtonState: noop, syncQueueSubmitState: noop, syncRecoveryUiForSession: noop,
             confirmAction: async () => false, setToast: (message) => state.toasts.push(message),
             isTranscriptRenewalCommand: () => false, nextLocalEchoId: () => 1, renderedAtLiveTail: () => true,
+            attachTail: async () => false,
             clearTranscriptDom: noop, clearRenderedTranscriptRange: noop, setOlderState: noop,
             getSessionTranscriptSlot: () => ({{ epoch: 0 }}), addPendingUser: noop, deleteTailCache: noop,
             beginTranscriptRenewal: noop, clearLiveCursor: noop, invalidateOlderLoad: noop,

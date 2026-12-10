@@ -31,10 +31,17 @@ import * as CodoxearTranscriptPosition from "./app_transcript_position.js";
       throw new TypeError("typing row projection dependency missing: typingRowRuntime");
     }
 
+    // The in-flight turn is an end-of-log row. Both bubbles may therefore only
+    // be rendered by a window whose last row is the log's end; a window showing
+    // history has no place for them, and inserting them at its bottom is what
+    // once made the working bubble follow an old message.
+    const isTailAttached = typeof options.isTailAttached === "function" ? options.isTailAttached : () => true;
+
     function syncTypingVisibility() {
       const running = Boolean(sessionState.get("running"));
-      typingRowRuntime.setVisible(running);
-      typingRowRuntime.setSubagentVisible(!running);
+      const attached = Boolean(isTailAttached());
+      typingRowRuntime.setVisible(running && attached);
+      typingRowRuntime.setSubagentVisible(!running && attached);
     }
 
     function syncSubagentState() {
@@ -43,7 +50,7 @@ import * as CodoxearTranscriptPosition from "./app_transcript_position.js";
       typingRowRuntime.updateSubagentGauge(Math.max(0, Number(sessionState.get("subagentsRunning")) || 0));
       // Detail-only changes and count changes while idle must both refresh the
       // static activity row; running changes need not accompany either.
-      typingRowRuntime.setSubagentVisible(!sessionState.get("running"));
+      typingRowRuntime.setSubagentVisible(!sessionState.get("running") && Boolean(isTailAttached()));
     }
 
     const unsubscribers = [
@@ -111,7 +118,7 @@ import * as CodoxearTranscriptPosition from "./app_transcript_position.js";
     const jumpToLatest = requireFunction(options.jumpToLatest, "jumpToLatest");
     const {
       CHAT_DOM_WINDOW, CHAT_DOM_WINDOW_WITH_HISTORY_SLACK,
-      INIT_PAGE_LIMIT, Node, OLDER_CANCEL_PX, OLDER_TOP_TRIGGER_PX, addAppEvent, api, appConfirm,
+      INIT_PAGE_LIMIT, Node, OLDER_CANCEL_PX, addAppEvent, api, appConfirm,
       bottomSentinel, chat, chatInner, chatMarkdownHtmlCached,
       chatSearchAllHintEl, chatSearchBar, chatSearchBtn, chatSearchCloseBtn, chatSearchInput,
       chatSearchNextBtn, chatSearchPrevBtn, chatSearchStatus, chatTimeChip, codeBlockCopyRuntime,
@@ -531,12 +538,6 @@ const typingRowRuntime = CodoxearTranscript.createTypingRowRuntime(wiring.create
   scheduleScrollToBottom: () => transcriptScrollRuntime.scheduleScrollToBottom(),
 }));
 
-const typingRowStoreProjection = createTypingRowStoreProjection({ sessionState, typingRowRuntime });
-
-function syncTypingRowRuntime() {
-  typingRowStoreProjection.sync();
-}
-
 const transcriptScrollRuntime = CodoxearTranscript.createTranscriptScrollRuntime(wiring.createTranscriptScrollOptions({
   chat,
   content: chatInner,
@@ -552,10 +553,24 @@ const transcriptScrollRuntime = CodoxearTranscript.createTranscriptScrollRuntime
   shouldCancelOlderLoad: () => getHistoryController().olderLoadRuntime.shouldCancelOnScroll(),
   cancelOlderLoad: invalidateOlderLoad,
   autoLoadOlder: () => { void getHistoryController().loadOlderMessages({ auto: true }); },
+  // Forward paging is what makes the bottom of a loaded window not be a wall:
+  // whenever the reader is within the prefetch margin of the window's end and
+  // the window does not already reach the log's end, the next page is requested.
+  autoLoadNewer: () => { void getHistoryController().loadNewerMessages({ auto: true }); },
+  prefetchViewports: 2,
   bottomThresholdPx: 80,
-  olderTopTriggerPx: OLDER_TOP_TRIGGER_PX,
   olderCancelPx: OLDER_CANCEL_PX,
 }));
+
+const typingRowStoreProjection = createTypingRowStoreProjection({
+  sessionState,
+  typingRowRuntime,
+  isTailAttached: () => Boolean(transcriptScrollRuntime.snapshot().renderedAtLiveTail),
+});
+
+function syncTypingRowRuntime() {
+  typingRowStoreProjection.sync();
+}
 
 // One owner for the reader's per-session viewport position (see
 // app_transcript_position.js). The lifecycle saves on switch-out and restores
@@ -596,6 +611,7 @@ const transcriptDomRuntime = CodoxearTranscript.createTranscriptDomRuntime(wirin
   el,
   ymd,
   dayLabel,
+  getViewport: () => ({ scrollTop: chat.scrollTop, clientHeight: chat.clientHeight }),
   getRenderedRows: renderedMessageRows,
   trimRenderedRowTargets: CodoxearMessageRows.trimRenderedRowTargets,
   trimRowsBeforeViewportTargets: CodoxearMessageRows.trimRowsBeforeViewportTargets,

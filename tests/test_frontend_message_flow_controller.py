@@ -62,6 +62,7 @@ def run_flow(body: str) -> dict:
             syncQueueSubmitState: noop, syncRecoveryUiForSession: noop, confirmAction: async () => false,
             setToast: (text) => state.errors.push(text), isTranscriptRenewalCommand: () => false,
             nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, clearTranscriptDom: noop,
+            attachTail: async () => false,
             clearRenderedTranscriptRange: noop, setOlderState: noop, getSessionTranscriptSlot: () => ({{ epoch: 1 }}),
             addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
             invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,

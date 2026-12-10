@@ -91,6 +91,7 @@ def test_send_now_steers_busy_session_via_confirmed_send_without_interrupting() 
           syncSendButtonState: noop, syncAttachButtonState: noop, syncQueueSubmitState: noop, syncRecoveryUiForSession: noop,
           confirmAction: async () => false, setToast: noop, isTranscriptRenewalCommand: () => false,
           nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, clearTranscriptDom: noop,
+          attachTail: async () => false,
           clearRenderedTranscriptRange: noop, setOlderState: noop, getSessionTranscriptSlot: () => ({{ epoch: 0 }}),
           addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
           invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,

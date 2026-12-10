@@ -121,6 +121,7 @@ messageFlowController = codoxearMessageFlow.createMessageFlowController(wiring.c
   isTranscriptRenewalCommand,
   nextLocalEchoId: () => transcriptEventRuntime.nextLocalEchoId(),
   renderedAtLiveTail: () => transcriptView().state().renderedAtLiveTail,
+  attachTail: () => history.attachTail(),
   getSessionTranscriptSlot,
   addPendingUser: (pending) => transcriptEventRuntime.addPendingUser(pending),
   deleteTailCache: (sessionId) => transcriptSlotRuntime.deleteTailCache(sessionId),

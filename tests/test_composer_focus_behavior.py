@@ -134,6 +134,7 @@ def test_model_command_refreshes_session_listing_again_after_backend_applies_cha
           syncSendButtonState: noop, syncAttachButtonState: noop, syncQueueSubmitState: noop, syncRecoveryUiForSession: noop,
           confirmAction: async () => false, setToast: noop, isTranscriptRenewalCommand: () => false, nextLocalEchoId: () => 1,
           renderedAtLiveTail: () => true, clearTranscriptDom: noop, clearRenderedTranscriptRange: noop, setOlderState: noop,
+          attachTail: async () => false,
           getSessionTranscriptSlot: () => ({{ epoch: 0 }}), addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop,
           clearLiveCursor: noop, invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
           visibilityState: () => "visible", navigatorValue: () => ({{ onLine: true }}), EventSource: null, AbortController: null,

@@ -102,8 +102,8 @@ def eval_jump_to_latest_forces_tail_render() -> dict:
         const transcriptHelpers = {{
           normalizeTailEvent: () => null, normalizeTranscriptState: () => null,
           normalizedTranscriptEvents: () => [], transcriptKey: () => "",
-          historyCursorFromPayload: () => null, hasUsableOlderHistory: () => false,
-          transcriptSnapshotFromData: () => null, transcriptIdentityFromData: () => null,
+          historyCursorFromPayload: () => "hc-1", hasUsableOlderHistory: () => true,
+          transcriptSnapshotFromData: () => ({{ state: "bound", key: "t1|/tmp/s1.jsonl" }}), transcriptIdentityFromData: () => null,
           tailCacheMatchesSession: () => false, rememberTailSnapshot: () => {{}},
           appendTailSnapshotEvents: () => {{}}, createTranscriptSlotRuntime: () => ({{}}),
           createTypingRowRuntime: () => ({{}}), hasHumanOriginatedUserEvent: () => false,
@@ -126,15 +126,35 @@ def eval_jump_to_latest_forces_tail_render() -> dict:
           getSendLifecycleController: () => ({{ kickPoll: (delay) => calls.push(["kick", delay]) }}),
           getAttachmentsController: () => ({{}}),
           transcript: {{
-            transcriptView: () => ({{}}),
+            transcriptView: () => ({{
+              state: () => ({{ renderedAtLiveTail: false, scrollTop: 0, state: "BROWSING" }}),
+              replaceWith: (events, options) => calls.push(["replace", events.map((event) => event.text), options]),
+              olderLoadFailed: () => {{}},
+              newerLoadFailed: () => {{}},
+            }}),
             transcriptScrollRuntime: {{
               enableAutoScroll: () => calls.push("enable-auto-scroll"),
               scheduleScrollToBottom: (options) => calls.push(["scroll-bottom", options]),
+              requestPrefetch: () => calls.push("prefetch"),
             }},
+            transcriptSlotRuntime: {{ activeSnapshot: () => ({{ state: "bound", key: "t1|/tmp/s1.jsonl" }}), setLiveCursor: (cursor) => calls.push(["live-cursor", cursor]) }},
+            updateSessionTranscriptSlot: () => calls.push(["slot"]),
+            applySessionRuntimeFromTail: () => calls.push(["runtime"]),
+            markClickFirstPaint: () => calls.push(["first-paint"]),
+            syncActiveTranscriptSlot: () => ({{ state: "bound" }}),
           }},
           wiring: {{ createOlderLoadOptions: (deps) => ({{ ...deps, AbortControllerCtor: AbortController, nowMs: () => 0, autoCooldownMs: 0 }}) }}, olderWrap: {{ style: {{}} }}, olderBtn: {{ style: {{}} }}, olderError: {{ style: {{}} }}, olderErrorText: {{ style: {{}} }},
           AbortController, performance: {{ now: () => 0 }},
-          OLDER_AUTO_COOLDOWN_MS: 0, OLDER_PAGE_LIMIT: 30, api: async () => ({{}}), handleAppAuthLoss: () => {{}},
+          OLDER_AUTO_COOLDOWN_MS: 0, OLDER_PAGE_LIMIT: 30, INIT_PAGE_LIMIT: 24,
+          api: async (path) => {{
+            calls.push(["api", path]);
+            return {{
+              transcript_state: "bound", thread_id: "t1", log_path: "/tmp/s1.jsonl",
+              live_cursor: "CUR_TAIL", history_cursor: "hc-1", has_older: true,
+              events: [{{ role: "assistant", text: "latest" }}],
+            }};
+          }},
+          handleAppAuthLoss: () => {{}},
           setStatus: () => {{}}, setContext: () => {{}}, getCurrentRunning: () => false,
           syncQueueSubmitState: () => {{}}, syncComposerSendButton: () => {{}}, updateUnattendedBtnState: () => {{}},
           updateQueueBadge: () => {{}}, sessionLaunchFailed: () => false, confirmApp: async () => false, setToast: () => {{}},
@@ -370,13 +390,21 @@ class TestChatScrollbackSource(unittest.TestCase):
         ]:
             self.assertContains(expected, result["calls"])
 
-    def test_jump_to_latest_forces_same_session_tail_render(self) -> None:
+    def test_jump_to_latest_installs_the_tail_window_without_a_session_reload(self) -> None:
         result = eval_jump_to_latest_forces_tail_render()
+        # Paging is abandoned first, then one tail fetch installs the window: the
+        # jump is an install, not a reload, and it never claims to be at the log's
+        # end before the content exists.
         self.assertIn("invalidate-older", result["calls"])
-        self.assertIn("enable-auto-scroll", result["calls"])
-        self.assertIn(["open", "sid", {"useCache": False, "fallbackToCacheOnFailure": True, "forceRender": True}], result["calls"])
-        self.assertIn(["scroll-bottom", {"syncJump": True}], result["calls"])
+        self.assertIn(["api", "/api/sessions/sid/messages/tail?limit=24"], result["calls"])
+        self.assertIn(
+            ["replace", ["latest"], {"cursor": "hc-1", "nextHasMore": True, "liveCursor": "CUR_TAIL"}],
+            result["calls"],
+        )
+        self.assertIn(["live-cursor", "CUR_TAIL"], result["calls"])
         self.assertIn(["kick", 0], result["calls"])
+        # A matching transcript identity is not a replacement boundary.
+        self.assertFalse([call for call in result["calls"] if call[0] == "open"])
 
     def test_open_session_tail_request_aborts_superseded_open(self) -> None:
         result = eval_open_session_tail_request_abort()

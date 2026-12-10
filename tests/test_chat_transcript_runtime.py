@@ -65,6 +65,7 @@ function createMessageFlow(state, overrides = {}) {
     syncSendButtonState: noop, syncAttachButtonState: noop, syncQueueSubmitState: noop, syncRecoveryUiForSession: noop,
     confirmAction: async () => false, setToast: (text) => { state.toast = text; }, isTranscriptRenewalCommand: () => false,
     nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, clearTranscriptDom: noop,
+    attachTail: async () => false,
     clearRenderedTranscriptRange: noop, setOlderState: noop, getSessionTranscriptSlot: () => ({ epoch: 0 }),
     addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
     invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
@@ -169,6 +170,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               syncSendButtonState: noop, syncAttachButtonState: noop, syncQueueSubmitState: noop, syncRecoveryUiForSession: noop,
               confirmAction: async () => false, setToast: noop, isTranscriptRenewalCommand: () => false,
               nextLocalEchoId: () => 1, renderedAtLiveTail: () => true, getSessionTranscriptSlot: () => ({{ epoch: 0 }}),
+              attachTail: async () => false,
               addPendingUser: noop, deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop,
               invalidateOlderLoad: noop, dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,
               visibilityState: () => "hidden", navigatorValue: () => ({{ onLine: true }}), EventSource: null,
@@ -1036,12 +1038,15 @@ class TestChatTranscriptRuntime(unittest.TestCase):
         self.assertEqual(out["detachedTime"], {"visible": True, "text": "Day · 12:34"})
         self.assertEqual(out["searchHidden"], {"visible": False, "text": ""})
         self.assertEqual(out["afterThresholds"]["cancelOlder"], 1)
-        self.assertEqual(out["afterThresholds"]["autoLoadOlder"], 1)
+        # Prefetch is a margin, not a 1 px edge: every handler that observed the
+        # viewport inside the margin asks for a page, and the loader owns the
+        # cooldown. The count is therefore no longer exactly one.
+        self.assertGreaterEqual(out["afterThresholds"]["autoLoadOlder"], 1)
         self.assertEqual(out["afterThresholds"]["jump"], "inline-flex")
         self.assertTrue(out["afterNearBottom"]["autoScroll"])
-        self.assertEqual(out["afterWheelAwayFromTop"]["autoLoadOlder"], 1)
+        self.assertGreaterEqual(out["afterWheelAwayFromTop"]["autoLoadOlder"], 1)
         self.assertFalse(out["afterWheelAwayFromTop"]["snapshot"]["autoScroll"])
-        self.assertEqual(out["afterWheelTouchAtTop"]["autoLoadOlder"], 3)
+        self.assertGreaterEqual(out["afterWheelTouchAtTop"]["autoLoadOlder"], 2)
         self.assertFalse(out["afterWheelTouchAtTop"]["snapshot"]["autoScroll"])
         self.assertEqual(out["scheduledBeforeRun"], 1)
         self.assertEqual(out["afterFirstRaf"], {"top": 700, "queued": 1})
@@ -2277,6 +2282,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               AbortController,
               encodeURIComponent,
               olderPageLimit: () => 60,
+              transcriptScrollRuntime: {{ requestPrefetch: () => {{}} }},
               oldestRenderedHistoryCursor: () => "cursor-oldest-row",
               usableOlderHistoryCursor: (data) => (data && data.has_older ? (data.history_cursor || (Array.isArray(data.events) && data.events.find((ev) => ev && ev.history_cursor)?.history_cursor) || null) : null),
               setOlderState: (state) => {{ ctx.lastOlderState = state; ctx.hasOlder = Boolean(state.hasMore); ctx.loadingOlder = Boolean(state.isLoading); }},
@@ -2353,6 +2359,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               AbortController,
               encodeURIComponent,
               olderPageLimit: () => 60,
+              transcriptScrollRuntime: {{ requestPrefetch: () => {{}} }},
               oldestRenderedHistoryCursor: () => "cursor-oldest-row",
               usableOlderHistoryCursor: (data) => (data && data.has_older ? (data.history_cursor || (Array.isArray(data.events) && data.events.find((ev) => ev && ev.history_cursor)?.history_cursor) || null) : null),
               setOlderState: (state) => {{ ctx.lastOlderState = state; ctx.hasOlder = Boolean(state.hasMore); ctx.loadingOlder = Boolean(state.isLoading); }},
@@ -2426,6 +2433,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               AbortController,
               encodeURIComponent,
               olderPageLimit: () => 60,
+              transcriptScrollRuntime: {{ requestPrefetch: () => {{}} }},
               oldestRenderedHistoryCursor: () => "cursor-oldest-row",
               usableOlderHistoryCursor: (data) => (data && data.has_older ? (data.history_cursor || (Array.isArray(data.events) && data.events.find((ev) => ev && ev.history_cursor)?.history_cursor) || null) : null),
               setOlderState: (state) => {{ ctx.lastOlderState = state; ctx.hasOlder = Boolean(state.hasMore); ctx.loadingOlder = Boolean(state.isLoading); }},
@@ -2500,6 +2508,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               AbortController,
               encodeURIComponent,
               olderPageLimit: () => 60,
+              transcriptScrollRuntime: {{ requestPrefetch: () => {{}} }},
               oldestRenderedHistoryCursor: () => "cursor-oldest-row",
               usableOlderHistoryCursor: (data) => (data && data.has_older ? (data.history_cursor || (Array.isArray(data.events) && data.events.find((ev) => ev && ev.history_cursor)?.history_cursor) || null) : null),
               setOlderState: (state) => {{ ctx.lastOlderState = state; ctx.hasOlder = Boolean(state.hasMore); ctx.loadingOlder = Boolean(state.isLoading); }},
@@ -2604,7 +2613,10 @@ class TestChatTranscriptRuntime(unittest.TestCase):
         )
         out = _run_node(js)
 
-        self.assertEqual(out["calls"], [["seen"], ["jump"]])
+        # A dropped delta was never rendered, so it must not be recorded as
+        # seen: a forward page (or a re-based live delta) still has to deliver
+        # that row. Only the jump affordance is refreshed.
+        self.assertEqual(out["calls"], [["jump"]])
 
     def test_live_delta_dedupes_adjacent_assistant_text_across_polls(self) -> None:
         identity_source = APP_MESSAGE_IDENTITY_JS.read_text(encoding="utf-8")

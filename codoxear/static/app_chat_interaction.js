@@ -190,6 +190,7 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       performance: options.performance,
       OLDER_AUTO_COOLDOWN_MS: options.OLDER_AUTO_COOLDOWN_MS,
       OLDER_PAGE_LIMIT: options.OLDER_PAGE_LIMIT,
+      INIT_PAGE_LIMIT: options.INIT_PAGE_LIMIT,
       api: options.api,
       handleAppAuthLoss: options.handleAppAuthLoss,
       sessionState,
