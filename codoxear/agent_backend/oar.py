@@ -9,6 +9,9 @@ from ..app_dir_runtime import resolve_default_app_dir
 from .base import AgentBackend
 
 
+OAR_DEFAULT_RUNTIME = "antigravity"
+
+
 class OarBackend(AgentBackend):
     """Headless host-backed OAR adapter."""
 
@@ -17,7 +20,7 @@ class OarBackend(AgentBackend):
         return self.fallback_launch_defaults()
 
     def fallback_launch_defaults(self) -> dict[str, Any]:
-        return {"supports_tmux": self.capabilities.supports_tmux}
+        return {"supports_tmux": self.capabilities.supports_tmux, "oar_runtime": OAR_DEFAULT_RUNTIME}
 
     def home(self, env: dict[str, str] | None = None) -> Path:
         return resolve_default_app_dir(legacy_warned=False).app_dir
@@ -55,7 +58,7 @@ class OarBackend(AgentBackend):
         return event
 
     def launch_argv(self, *, python_executable, spawn_cwd, app_dir, runtime, backend_args):
-        if runtime != "antigravity":
+        if runtime != OAR_DEFAULT_RUNTIME:
             raise ValueError("unsupported OAR runtime: " + runtime)
         return [python_executable, "-m", "codoxear.oar_host", "--session-id", uuid.uuid4().hex,
                 "--runtime", runtime, "--cwd", str(spawn_cwd), "--app-dir", str(app_dir), *backend_args]

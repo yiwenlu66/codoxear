@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .agent_backend.oar import OAR_DEFAULT_RUNTIME
 from .agent_backend import normalize_agent_backend, get_agent_backend
 from .backend_launch import apply_backend_environment
 from .backend_launch import build_backend_args
@@ -28,7 +29,7 @@ class LaunchPlanRequest:
     # re-derived from the log so its session id, cwd, and subagent exclusions
     # come from the transcript itself rather than from the caller.
     resume_row: dict[str, Any] | None = None
-    oar_runtime: str = "antigravity"
+    oar_runtime: str = OAR_DEFAULT_RUNTIME
 
 
 @dataclass(frozen=True)

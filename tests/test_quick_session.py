@@ -244,7 +244,7 @@ def test_backend_metadata_drives_launch_helpers():
 def test_oar_dialog_and_quick_launch_are_headless_and_providerless():
     run(r"""
 defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/oar-logo.svg'}];
-defaults.backends.oar = {agent_backend:'oar', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
+defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
 assert.equal(L.normalizeAgentBackendName(' OAR ',defaults),'oar');
 assert.equal(L.defaultsForAgentBackend('oar',defaults),defaults.backends.oar);
 const h=dialogHarness(); h.setResult(42); h.controller.open({cwd:'/tmp/project'});
@@ -286,7 +286,7 @@ await quick.resolve(); await starting;
 def test_oar_launch_posts_fixed_runtime_without_codex_defaults():
     run(r"""
 defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/oar-logo.svg'}];
-defaults.backends.oar = {agent_backend:'oar', supports_fast:false, supports_tmux:false};
+defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', supports_fast:false, supports_tmux:false};
 const requests=[];
 const deps={sessionCatalog:catalog, sessionState:state,
   asyncEpoch:{currentGeneration:()=>0,nextGeneration:()=>0,incrementGeneration:noop},

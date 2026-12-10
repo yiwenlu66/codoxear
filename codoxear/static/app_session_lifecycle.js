@@ -1,4 +1,3 @@
-import * as CodoxearLaunch from "./app_launch.js";
 
   function requireFunction(value, name) {
     if (typeof value !== "function") throw new TypeError(`session lifecycle dependency missing: ${name}`);
@@ -393,7 +392,7 @@ import * as CodoxearLaunch from "./app_launch.js";
         const effortName = backend === "oar" ? effort : effort.toLowerCase();
         setToast(modeLabel);
         const body = { cwd: String(cwd), agent_backend: backend };
-        if (backend === "oar") body.oar_runtime = CodoxearLaunch.OAR_RUNTIME;
+        if (backend === "oar") body.oar_runtime = defaultsSource.backends.oar.oar_runtime;
         if (resumeSessionId) body.resume_session_id = String(resumeSessionId);
         if (worktreeBranch) body.worktree_branch = String(worktreeBranch);
         if (providerSettings.model_provider) body.model_provider = providerSettings.model_provider;

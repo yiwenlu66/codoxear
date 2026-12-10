@@ -54,7 +54,7 @@ def test_oar_launch_defaults_are_headless_and_providerless(tmp_path: Path):
     assert "oar" not in defaults.get("warnings", {})
     assert defaults["backends"]["oar"] == {
         "agent_backend": "oar", "provider_choices": [], "reasoning_efforts": [],
-        "supports_fast": False, "supports_tmux": False,
+        "supports_fast": False, "supports_tmux": False, "oar_runtime": "antigravity",
     }
 
 

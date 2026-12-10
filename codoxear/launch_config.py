@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .agent_backend.oar import OAR_DEFAULT_RUNTIME
 from .agent_backend import SUPPORTED_AGENT_BACKENDS, get_agent_backend
 from .agent_backend import normalize_agent_backend
 from .cc_log import CC_SUPPORTED_REASONING_EFFORTS
@@ -47,7 +48,7 @@ class NewSessionLaunchRequest:
     reasoning_effort: str | None
     service_tier: str | None
     create_in_tmux: bool
-    oar_runtime: str = "antigravity"
+    oar_runtime: str = OAR_DEFAULT_RUNTIME
 
 
 def clean_optional_text(value: Any) -> str | None:
@@ -743,8 +744,8 @@ def parse_new_session_launch_request(
         args_list = [x for x in args if x]
     else:
         raise LaunchRequestValidationError("args must be a list of strings")
-    runtime = obj.get("oar_runtime", "antigravity")
-    if not isinstance(runtime, str) or runtime != "antigravity":
+    runtime = obj.get("oar_runtime", OAR_DEFAULT_RUNTIME)
+    if not isinstance(runtime, str) or runtime != OAR_DEFAULT_RUNTIME:
         raise LaunchRequestValidationError("unsupported OAR runtime")
     return NewSessionLaunchRequest(
         cwd=cwd,

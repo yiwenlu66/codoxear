@@ -1016,7 +1016,7 @@ function requireFunction(value, name) {
     const modelLabel = el("span", { class: "fieldLabel", text: "Provider / model" });
     const backendTabs = el("div", { class: "agentBackendTabs", id: "newSessionBackendTabs" });
     const backendName = el("span", { class: "agentBackendTabName", id: "newSessionBackendName" });
-    const runtimeLabel = el("div", { id: "newSessionOarRuntime", class: "fieldHint", text: `${CodoxearLaunch.oarRuntimeDisplayName(CodoxearLaunch.OAR_RUNTIME)} (agy)` });
+    const runtimeLabel = el("div", { id: "newSessionOarRuntime", class: "fieldHint" });
     const reasoningBtn = el("button", { id: "newSessionReasoningBtn", class: "filePickerBtn dialogPickerBtn sidePickerBtn", type: "button", "aria-label": "Choose reasoning effort", "aria-haspopup": "menu", "aria-expanded": "false" });
     const reasoningMenu = el("div", { id: "newSessionReasoningMenu", class: "filePickerMenu dialogPickerMenu" });
     const reasoningField = el("div", { class: "pickerField comboboxField pickerButtonField", id: "newSessionReasoningField" }, [el("span", { class: "cwdComboboxIcon", html: iconSvg("chevronDown"), "aria-hidden": "true" }), reasoningBtn]);
@@ -1242,7 +1242,9 @@ function requireFunction(value, name) {
       modelLabel.textContent = hasProviders ? "Provider / model" : "Model";
       const isOar = backend === "oar";
       modelInput.placeholder = hasProviders ? "provider/model or model" : isOar ? "Runtime default" : "Model";
-      runtimeLabel.style.display = isOar ? "" : "none";
+      const runtimeName = isOar ? CodoxearLaunch.oarRuntimeDisplayName(defaults.oar_runtime) : "";
+      runtimeLabel.textContent = runtimeName ? `${runtimeName} (agy)` : "";
+      runtimeLabel.style.display = runtimeName ? "" : "none";
       reasoningControl.style.display = !isOar || controller.currentReasoningChoices().length ? "" : "none";
       modelChevron.style.display = isOar ? "none" : "";
       for (const className of ["comboboxField", "cwdComboboxField"]) modelField.classList.toggle(className, !isOar);
