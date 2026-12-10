@@ -182,8 +182,6 @@ class HostSocketTests(unittest.TestCase):
 
     def test_real_two_process_pipeline_with_in_process_mock_runtime(self):
         # Both production processes run unchanged; only OAR's runtime import is replaced.
-        self.app = ROOT / "app-deterministic"
-        self.app.mkdir(exist_ok=True)
         self.session_id = "mock-pipeline-" + uuid.uuid4().hex[:8]
         command = ["node", "--experimental-loader", str(ROOT / "tests/mock_oar_loader.mjs"), str(ROOT / "codoxear/oar_bridge/oar-bridge.mjs")]
         self.start(command=command)

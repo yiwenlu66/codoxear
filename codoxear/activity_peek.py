@@ -72,6 +72,17 @@ def format_tool_label(name: str, args: Any) -> str:
 
 def _row_updates(obj: dict[str, Any]) -> Iterable[tuple[str, str | None, str]]:
     """Yield ordered (kind, call id, label) updates using backend-owned helpers."""
+    if obj.get("type") == "oar_event" and isinstance(obj.get("body"), dict):
+        body = obj["body"]
+        kind = body.get("kind")
+        call_id = body.get("callId") if isinstance(body.get("callId"), str) else None
+        if kind == "tool_call_started" and isinstance(body.get("tool"), str) and body["tool"].strip():
+            yield "call", call_id, format_tool_label(body["tool"], body.get("input"))
+        elif kind == "tool_call_ended":
+            yield "result", call_id, ""
+        elif kind == "reasoning" and isinstance(body.get("content"), dict) and body["content"].get("kind") == "text":
+            yield "thinking", None, "thinking"
+        return
     for part in pi_assistant_content_parts(obj) + cc_assistant_content_parts(obj):
         kind = part.get("type")
         if kind in ("toolCall", "tool_use"):
