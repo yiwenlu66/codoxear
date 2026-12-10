@@ -6,9 +6,9 @@
 #   function calls in app.js that no local declaration or loaded module provides.
 # - The selected/session-index/session-list state declarations are explicit
 #   regression tripwires for the renderApp closure.
-# - An authenticated browser smoke check requires a completed session-list
-#   render (zero or more cards), no application load error, and the controller
-#   globals that app.js depends on.
+# - An authenticated browser smoke check requires a clean bootstrap with a
+#   rendered session card or an API-confirmed locked rest screen, after clearing
+#   the smoke browser's retained service-worker state.
 set -euo pipefail
 
 readonly SERVICE_NAME="codoxear-server.service"
@@ -216,7 +216,8 @@ wait_for_status 401 "/api/sessions"
 # Browser smoke check: syntactic validity and global registration do not prove
 # renderApp's closure has every declaration it uses. Authenticate through the
 # deployed UI, then use the reusable command to require a visible clean app on
-# both its first load and a reload.
+# both its first load and a reload (session cards, or API-confirmed locked rest).
+# The command clears retained service-worker caches before checking each render.
 if command -v agent-browser >/dev/null && [[ "${CODOXEAR_SKIP_BOOT_CHECK:-0}" != "1" ]]; then
   BOOT_CHECK_PASSWORD="${CODOXEAR_BOOT_CHECK_PASSWORD:-${CODEX_WEB_PASSWORD:-}}"
   if [[ -z "$BOOT_CHECK_PASSWORD" ]]; then
@@ -266,7 +267,7 @@ PY
   fi
 
   if ! CODOXEAR_SMOKE_SESSION=deploy-boot CODOXEAR_SMOKE_ATTEMPTS=3 "$SOURCE_ROOT/scripts/smoke_test.sh" "$BASE_URL" "$BOOT_CHECK_PASSWORD"; then
-    echo "boot check failed: deployed app did not render a clean session list after authentication" >&2
+    echo "boot check failed: deployed app did not render session cards or an API-confirmed locked rest screen after authentication" >&2
     exit 1
   fi
 fi

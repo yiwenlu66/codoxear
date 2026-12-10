@@ -20,8 +20,9 @@ usage() {
 Usage: scripts/smoke_test.sh [base-url] [password]
 
 Runs an authenticated browser smoke test. It requires at least one rendered
-session card, a completed app bootstrap, no recorded JavaScript load error, and
-no visible server-contact/load failure caption on the initial load and reload.
+session card (or an API-confirmed locked rest screen), a completed app bootstrap,
+no recorded JavaScript load error, and no visible server-contact/load failure
+caption on the initial load and reload.
 EOF
 }
 
@@ -51,7 +52,19 @@ trap cleanup EXIT
 check_rendered_app() {
   local phase="$1"
   local result
-  result="$(browser eval '(() => {
+  # This browser session can retain a previous deploy's worker and cached shell
+  # or API responses. Observe the current server, not that retained snapshot.
+  browser eval '(async () => {
+    await Promise.all([
+      caches.keys().then((names) => Promise.all(names.map((name) => caches.delete(name)))),
+      navigator.serviceWorker.getRegistrations().then((registrations) =>
+        Promise.all(registrations.map((registration) => registration.unregister()))),
+    ]);
+  })()' >/dev/null 2>&1 || true
+  browser reload >/dev/null 2>&1 || true
+  browser wait "$SETTLE_MS" >/dev/null 2>&1 || true
+
+  result="$(browser eval '(async () => {
     const bodyText = String(document.body && (document.body.innerText || document.body.textContent) || "").toLowerCase();
     const visibleErrorCaption = ["error: unable to contact server", "codoxear failed to load"]
       .find((caption) => bodyText.includes(caption));
@@ -67,17 +80,31 @@ check_rendered_app() {
       sessionListRendered,
       sessionCardsRendered: cards > 0,
     };
-    const failures = Object.entries(checks).filter(([, passed]) => !passed).map(([name]) => name);
+    let restLocked = false;
+    if (document.querySelector(".restScreen")) {
+      try {
+        const response = await fetch(new URL("api/me", location.href), { cache: "no-store", credentials: "same-origin" });
+        restLocked = response.ok && (await response.json()).rest?.phase === "closed";
+      } catch (_) { /* An uncorroborated rest screen cannot replace session cards. */ }
+    }
+    const restReplaces = new Set(["sessionListRendered", "sessionCardsRendered"]);
+    const failures = Object.entries(checks)
+      .filter(([name, passed]) => !passed && !(restLocked && restReplaces.has(name)))
+      .map(([name]) => name);
     if (visibleErrorCaption) failures.push(`visible-caption=${visibleErrorCaption}`);
-    return failures.length === 0 ? "OK" : `FAIL: ${failures.join(",")}; cards=${cards}`;
+    return failures.length === 0 ? (restLocked ? "OK_REST" : "OK") : `FAIL: ${failures.join(",")}; cards=${cards}`;
   })()' --json 2>&1)" || {
     echo "smoke test failed during ${phase} check: ${result}" >&2
     return 1
   }
-  if [[ "$result" != *'"OK"'* ]]; then
-    echo "smoke test failed during ${phase} check: ${result}" >&2
-    return 1
-  fi
+  case "$result" in
+    *'"OK_REST"'*) rest_screen_rendered=true ;;
+    *'"OK"'*) rest_screen_rendered=false ;;
+    *)
+      echo "smoke test failed during ${phase} check: ${result}" >&2
+      return 1
+      ;;
+  esac
 }
 
 for attempt in $(seq 1 "$SMOKE_ATTEMPTS"); do
@@ -90,7 +117,11 @@ for attempt in $(seq 1 "$SMOKE_ATTEMPTS"); do
     browser reload >/dev/null 2>&1 || true
     browser wait "$SETTLE_MS" >/dev/null 2>&1 || true
     if check_rendered_app "reload (attempt ${attempt})"; then
-      echo "smoke test passed: initial load and reload rendered a session card"
+      if [[ "$rest_screen_rendered" == true ]]; then
+        echo "smoke test passed: rest mode is locked; app renders the rest screen"
+      else
+        echo "smoke test passed: initial load and reload rendered a session card"
+      fi
       exit 0
     fi
   fi
