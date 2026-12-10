@@ -208,6 +208,7 @@ def _clean_ledger(raw: Any) -> dict[str, dict[str, Any]]:
             "created_ts": float(row.get("created_ts") or time.time()),
             "updated_ts": float(row.get("updated_ts") or time.time()),
             "last_error": str(row.get("last_error") or "").strip(),
+            "skip_reason": str(row.get("skip_reason") or "").strip(),
         }
     return cleaned
 

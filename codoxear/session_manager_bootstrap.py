@@ -29,6 +29,7 @@ def create_voice_push_coordinator(
     subscriptions_path: Path,
     delivery_ledger_path: Path,
     vapid_private_key_path: Path,
+    rest_closed: Callable[[], bool] = lambda: False,
 ) -> Any:
     return voice_push_factory(
         app_dir=app_dir,
@@ -37,6 +38,7 @@ def create_voice_push_coordinator(
         subscriptions_path=subscriptions_path,
         delivery_ledger_path=delivery_ledger_path,
         vapid_private_key_path=vapid_private_key_path,
+        rest_closed=rest_closed,
     )
 
 

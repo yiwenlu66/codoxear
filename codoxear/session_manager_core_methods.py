@@ -48,6 +48,7 @@ def init_for_manager(manager: Any, server: Any, *, coordinator_deps: Any = None)
         subscriptions_path=server.PUSH_SUBSCRIPTIONS_PATH,
         delivery_ledger_path=server.DELIVERY_LEDGER_PATH,
         vapid_private_key_path=server.VAPID_PRIVATE_KEY_PATH,
+        rest_closed=lambda: server.REST_MODE is not None and server.REST_MODE.closed(),
     )
     manager._discover_existing(force=True)
     manager._prune_missing_commit_unknown_sends()

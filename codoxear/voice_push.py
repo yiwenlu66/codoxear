@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .voice_persistence import load_subscription_records
 from .voice_persistence import load_voice_delivery_ledger
@@ -98,7 +98,9 @@ class VoicePushCoordinator:
         subscriptions_path: Path,
         delivery_ledger_path: Path,
         vapid_private_key_path: Path,
+        rest_closed: Callable[[], bool] = lambda: False,
     ) -> None:
+        self._rest_closed = rest_closed
         self._app_dir = Path(app_dir)
         self._stop = stop_event
         self._settings_path = Path(settings_path)
@@ -300,6 +302,8 @@ class VoicePushCoordinator:
                 }
                 self._trim_locked()
             self._save_delivery_ledger()
+            if self._skip_for_rest((msg.message_id,)):
+                continue
             if msg.message_class == "final_response":
                 task = self._prepare_final_response(
                     message=msg,
@@ -374,7 +378,37 @@ class VoicePushCoordinator:
                 self._hls.set_last_error(str(e))
             self._stop.wait(1.0)
 
+    def _skip_for_rest(self, message_ids: tuple[str, ...]) -> bool:
+        if not self._rest_closed():
+            return False
+        self._set_ledger_fields_many(message_ids, {
+            "summary_status": "skipped", "push_status": "skipped", "narrated_status": "skipped",
+            "skip_reason": "rest", "notification_text": "", "summary_text": "",
+        })
+        return True
+
     def _keepalive_sweep(self) -> None:
+        if self._rest_closed():
+            with self._lock:
+                tasks = list(self._queue)
+                if self._prepared is not None:
+                    tasks.append(self._prepared.task)
+                if self._generating_task is not None:
+                    tasks.append(self._generating_task)
+                if self._playing_task is not None:
+                    tasks.append(self._playing_task)
+                self._queue = []
+                self._prepared = None
+                self._generating_task = None
+                self._playing_task = None
+                self._playing_until_monotonic = 0.0
+                if tasks:
+                    self._listener_epoch += 1
+                self._queue_ready.notify_all()
+            if tasks:
+                self._skip_for_rest(tuple(mid for task in tasks for mid in task.source_message_ids))
+                self._hls.reset()
+            return
         with self._lock:
             listener_count = self._active_listener_count_locked(now_ts=time.time())
             should_keepalive = (
@@ -448,6 +482,8 @@ class VoicePushCoordinator:
                     self._queue_ready.notify_all()
 
     def _process_task(self, task: AnnouncementTask) -> None:
+        if self._skip_for_rest(task.source_message_ids):
+            return
         settings = self.settings_snapshot()
         self._set_task_ledger_fields(task, {"voice": task.voice})
         spoken_text = task.spoken_text
@@ -458,6 +494,8 @@ class VoicePushCoordinator:
                 self._set_task_ledger_fields(task, {"summary_status": "skipped", "summary_text": ""})
                 spoken_text = f"From {task.session_display_name}. {compact_source}"
             else:
+                if self._skip_for_rest(task.source_message_ids):
+                    return
                 summary_text = self._client.summarize(
                     base_url=settings["tts_base_url"],
                     api_key=settings["tts_api_key"],
@@ -478,6 +516,8 @@ class VoicePushCoordinator:
         if stale:
             self._mark_tasks_skipped_no_listener([task])
             return
+        if self._skip_for_rest(task.source_message_ids):
+            return
         audio = self._client.synthesize(
             base_url=settings["tts_base_url"],
             api_key=settings["tts_api_key"],
@@ -485,6 +525,8 @@ class VoicePushCoordinator:
             voice=task.voice,
             text=_sanitize_spoken_text(spoken_text),
         )
+        if self._skip_for_rest(task.source_message_ids):
+            return
         with self._lock:
             if task.listener_epoch != self._listener_epoch or self._active_listener_count_locked(now_ts=time.time()) <= 0:
                 self._queue_ready.notify_all()
@@ -498,6 +540,8 @@ class VoicePushCoordinator:
             return
 
     def _append_prepared(self, prepared: GeneratedAnnouncement) -> None:
+        if self._skip_for_rest(prepared.task.source_message_ids):
+            return
         with self._lock:
             if prepared.task.listener_epoch != self._listener_epoch or self._active_listener_count_locked(now_ts=time.time()) <= 0:
                 stale = True
@@ -522,11 +566,15 @@ class VoicePushCoordinator:
         session_display_name: str,
         listener_epoch: int,
     ) -> AnnouncementTask | None:
+        if self._skip_for_rest((message.message_id,)):
+            return None
         source_text = _compact_text(message.text)
         settings = self.settings_snapshot()
         summary_text = ""
         notification_text = _clip_text(source_text, limit=120)
         if settings.get("tts_api_key"):
+            if self._skip_for_rest((message.message_id,)):
+                return None
             try:
                 summary_text = self._client.summarize(
                     base_url=settings["tts_base_url"],
@@ -567,6 +615,8 @@ class VoicePushCoordinator:
                     "notification_text": notification_text,
                 },
             )
+        if self._skip_for_rest((message.message_id,)):
+            return None
         self._send_push_notifications(
             session_id=session_id,
             session_display_name=session_display_name,
@@ -603,6 +653,8 @@ class VoicePushCoordinator:
         )
 
     def _send_push_notifications(self, *, session_id: str, session_display_name: str, message_id: str, notification_text: str, timestamp: float | None) -> None:
+        if self._skip_for_rest((message_id,)):
+            return
         with self._lock:
             subscriptions = [
                 dict(item)
