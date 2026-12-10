@@ -80,6 +80,7 @@ class TestCodexBrowserModelPicker(unittest.TestCase):
                 setToast: noop, handleAppAuthLoss: noop, refreshSessions: async () => [], sendText: async () => true,
                 setPollFastUntilMs: noop, kickPoll: noop, isTranscriptRenewalCommand: () => false,
                 nextLocalEchoId: () => "local", renderedAtLiveTail: () => true, clearTranscriptDom: noop,
+                attachTail: async () => false,
                 clearRenderedTranscriptRange: noop, setOlderState: noop, getSessionTranscriptSlot: () => ({ epoch: 0 }),
                 addPendingUser: noop, appendEvent: noop, deleteTailCache: noop, beginTranscriptRenewal: noop,
                 clearLiveCursor: noop, invalidateOlderLoad: noop, renderPendingTranscriptSlot: noop,

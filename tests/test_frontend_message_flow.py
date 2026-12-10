@@ -120,6 +120,7 @@ def _run_node(body: str) -> dict:
             isTranscriptRenewalCommand: () => false,
             nextLocalEchoId: () => 7,
             renderedAtLiveTail: () => true,
+            attachTail: async () => false,
             clearTranscriptDom: noop,
             clearRenderedTranscriptRange: noop,
             setOlderState: noop,
@@ -193,6 +194,33 @@ def test_confirmed_send_resets_idle_typing_window_but_preserves_steer_counts() -
         "steer": {"ok": True, "resets": 0, "tools": 4, "running": True, "toast": "sent"},
     }
 
+
+
+def test_send_from_history_installs_the_tail_before_the_prompt_echo() -> None:
+    out = _run_node(
+        """
+        async function run(attached) {
+          const order = [];
+          const harness = createHarness({
+            api: async () => ({ queued: false, queue_len: 0 }),
+            renderedAtLiveTail: () => attached,
+            attachTail: async () => { order.push("attach"); return true; },
+            appendEvents: (events) => { order.push(["echo", events.map((event) => event.pending === true)]); },
+          });
+          const controller = harness.create();
+          const ok = await controller.sendText("hello from history");
+          return { ok, order };
+        }
+        Promise.all([run(false), run(true)]).then(([detached, attached]) => {
+          process.stdout.write(JSON.stringify({ detached, attached }));
+        });
+        """
+    )
+    # A window showing history installs the tail first: the prompt echo and the
+    # answer that follows are end-of-log rows and cannot be spliced into an old
+    # page. A window already at the end sends straight through.
+    assert out["detached"] == {"ok": True, "order": ["attach", ["echo", [True]]]}
+    assert out["attached"] == {"ok": True, "order": [["echo", [True]]]}
 
 
 def test_control_slash_commands_do_not_open_a_conversation_turn_and_model_rechecks_sessions() -> None:

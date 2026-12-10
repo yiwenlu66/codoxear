@@ -764,19 +764,26 @@
         return false;
       }
       const pending = Boolean(ev.pending);
+      // Every row that belongs to the log's end — live deltas and the reader's
+      // own prompt echo alike — may only be rendered by a window whose last row
+      // *is* the log's end. A detached window holds the middle of the
+      // conversation; appending an end-of-log row there is what once put the
+      // working bubble (and the sent prompt) after an old message.
+      const atTail = scrollRuntime.snapshot().renderedAtLiveTail;
+      if (!atTail) {
+        // Dropped is not rendered: do not mark the event seen. A forward page or
+        // a re-based live delta must still be able to deliver this row, and a
+        // pending echo must survive to be restored with the next tail install.
+        scrollRuntime.syncJumpButton();
+        return false;
+      }
       if (pending) {
         // Sending is the reader asking to be at the log's end: a pending echo
         // releases a placement hold and re-arms following, exactly as the
         // composer's "scroll to bottom on send" contract promises.
         scrollRuntime.enableAutoScroll();
       }
-      const atTail = scrollRuntime.snapshot().renderedAtLiveTail;
       const stick = pending || scrollRuntime.shouldStickToBottom();
-      if (!pending && !atTail) {
-        markEventSeen(ev);
-        scrollRuntime.syncJumpButton();
-        return false;
-      }
       const ts = typeof ev.ts === "number" && Number.isFinite(ev.ts) ? ev.ts : ev.pending ? Date.now() / 1000 : null;
       const { row } = safeMakeRow(ev, { ts, pending });
       root.insertBefore(row, typingRowRuntime.anchor());
@@ -817,10 +824,13 @@
       return true;
     }
 
-    function renderDetachedTranscriptWindow(events, { hasMore = false } = {}) {
+    function renderDetachedTranscriptWindow(events, { hasMore = false, hasNewer = true } = {}) {
       const msgs = normalizeEvents(events, { consumePending: false });
       scrollRuntime.disableAutoScroll();
-      scrollRuntime.setRenderedAtLiveTail(false);
+      // A window installed at a cursor is only "detached" while rows exist below
+      // it; one that already reaches the log's end hosts the live tail like any
+      // other attached window.
+      scrollRuntime.setRenderedAtLiveTail(!hasNewer);
       domRuntime.clear();
       setOlderState({ hasMore: Boolean(hasMore), isLoading: false });
       if (!msgs.length) {
@@ -835,22 +845,31 @@
       return true;
     }
 
-    function prependOlderEvents(allEvents, { preserveViewport = false } = {}) {
+    // A page fetch may overlap what is already rendered (a forward page repeats
+    // its anchor row, a re-fetched range repeats everything). Dedupe by the
+    // server-assigned message id, which is the only identity stable across
+    // windows.
+    function eventsNotRendered(allEvents) {
       const renderedMessageIds = new Set();
       const renderedRows = typeof root.querySelectorAll === "function" ? Array.from(root.querySelectorAll(".msg-row[data-message-id]")) : [];
       for (const row of renderedRows) {
         const messageId = typeof row.dataset?.messageId === "string" ? row.dataset.messageId : "";
         if (messageId) renderedMessageIds.add(messageId);
       }
-      const prependedMessageIds = new Set();
+      const batchMessageIds = new Set();
       const msgs = [];
       for (const ev of allEvents || []) {
         if (!isTranscriptEvent(ev)) continue;
         const messageId = typeof ev.message_id === "string" ? ev.message_id : "";
-        if (messageId && (renderedMessageIds.has(messageId) || prependedMessageIds.has(messageId))) continue;
-        if (messageId) prependedMessageIds.add(messageId);
+        if (messageId && (renderedMessageIds.has(messageId) || batchMessageIds.has(messageId))) continue;
+        if (messageId) batchMessageIds.add(messageId);
         msgs.push(ev);
       }
+      return msgs;
+    }
+
+    function prependOlderEvents(allEvents, { preserveViewport = false } = {}) {
+      const msgs = eventsNotRendered(allEvents);
       if (!msgs.length) return false;
       scrollRuntime.disableAutoScroll();
       const frag = fragmentFor(msgs, { markSeen: false, pending: false });
@@ -874,8 +893,34 @@
       return true;
     }
 
+    // Older pages are prepended above the viewport; newer pages are appended
+    // below it. Both are invisible: appending below moves nothing, and the
+    // prepend path restores the anchor row it measured. `hasNewer` is the
+    // server's statement about the *log* — when it is false the rendered window
+    // now ends where the conversation ends, which is what re-enables live
+    // appends and the in-flight turn.
+    function appendNewerEvents(allEvents, { hasNewer = false } = {}) {
+      const msgs = eventsNotRendered(allEvents);
+      if (!msgs.length) {
+        scrollRuntime.setRenderedAtLiveTail(!hasNewer);
+        scrollRuntime.syncJumpButton();
+        return false;
+      }
+      const frag = fragmentFor(msgs, { markSeen: true, pending: false });
+      root.insertBefore(frag, typingRowRuntime.anchor());
+      // Bound the DOM from the side the reader has already passed. Removing rows
+      // above the viewport never moves what is on screen.
+      domRuntime.trimRenderedRows({ fromTop: true, maxRows: historySlackRows, claimLiveTail: false });
+      domRuntime.rebuildDecorations({ preserveScroll: false });
+      scrollRuntime.setRenderedAtLiveTail(!hasNewer);
+      markFirstPaint();
+      scrollRuntime.syncJumpButton();
+      return true;
+    }
+
     return Object.freeze({
       appendEvent,
+      appendNewerEvents,
       prependOlderEvents,
       renderDetachedTranscriptWindow,
       renderTranscript,
@@ -905,6 +950,22 @@
     requireFunction(scrollRuntime.syncJumpButton, "scrollRuntime.syncJumpButton");
     requireFunction(scrollRuntime.setRenderedAtLiveTail, "scrollRuntime.setRenderedAtLiveTail");
     const defaultWindowRows = Math.max(1, Math.floor(Number(options.defaultWindowRows) || 1));
+    // Optional viewport probe. When present, trimming only ever removes rows
+    // that are entirely outside the viewport, so a bounded DOM can never take
+    // away the paragraph the reader is looking at.
+    const getViewport = typeof options.getViewport === "function" ? options.getViewport : null;
+
+    function offscreenRows(targets) {
+      if (!getViewport) return targets;
+      const view = getViewport() || {};
+      const top = Number(view.scrollTop) || 0;
+      const bottom = top + (Number(view.clientHeight) || 0);
+      return targets.filter((row) => {
+        const rowTop = Number(row.offsetTop) || 0;
+        const rowBottom = rowTop + (Number(row.offsetHeight) || 0);
+        return rowBottom <= top || rowTop >= bottom;
+      });
+    }
 
     function clear() {
       root.innerHTML = "";
@@ -942,7 +1003,7 @@
     }
 
     function trimRenderedRows({ fromTop, maxRows = defaultWindowRows, claimLiveTail = Boolean(fromTop) } = {}) {
-      const targets = trimRenderedRowTargets(getRenderedRows(), fromTop, maxRows, defaultWindowRows);
+      const targets = offscreenRows(trimRenderedRowTargets(getRenderedRows(), fromTop, maxRows, defaultWindowRows));
       if (!targets.length) return 0;
       for (const row of targets) row.remove();
       // Trimming is how a window stops reaching the log's end, so the caller
@@ -982,9 +1043,17 @@
     const shouldCancelOlderLoad = requireFunction(options.shouldCancelOlderLoad, "shouldCancelOlderLoad");
     const cancelOlderLoad = requireFunction(options.cancelOlderLoad, "cancelOlderLoad");
     const autoLoadOlder = requireFunction(options.autoLoadOlder, "autoLoadOlder");
+    // Forward paging is the mirror of older paging: the reader moving down must
+    // meet new content before reaching the rendered window's edge. Optional so a
+    // harness without the lane still constructs a runtime.
+    const autoLoadNewer = typeof options.autoLoadNewer === "function" ? options.autoLoadNewer : null;
     const bottomThresholdPx = Math.max(0, Number(options.bottomThresholdPx) || 80);
-    const olderTopTriggerPx = Math.max(0, Number(options.olderTopTriggerPx) || 0);
-    const olderCancelPx = Math.max(0, Number(options.olderCancelPx) || 0);
+    // Prefetch is measured in viewport heights, not in "distance from the
+    // scroll extremes": a page must be requested while the reader still has a
+    // screen or two of content ahead of them, so the fetch completes before they
+    // arrive. Triggering at the edge (the old 1 px rule) guarantees a visible
+    // stop on every page.
+    const prefetchViewports = Math.max(0.25, Number(options.prefetchViewports) || 2);
     // Content box whose height changes when the transcript grows (a new row, a
     // day separator, or an image whose ratio arrives after paint). Watching it
     // is what makes "follow the tail" an invariant instead of a single write.
@@ -1246,10 +1315,40 @@
       return snapshot();
     }
 
+    function prefetchPx() {
+      return Math.max(0, Number(chat.clientHeight) || 0) * prefetchViewports;
+    }
+
+    function distanceToTop() {
+      return Math.max(0, Number(chat.scrollTop) || 0);
+    }
+
+    function distanceToBottom() {
+      const scrollHeight = Number(chat.scrollHeight) || 0;
+      const scrollTop = Number(chat.scrollTop) || 0;
+      const clientHeight = Number(chat.clientHeight) || 0;
+      return Math.max(0, scrollHeight - (scrollTop + clientHeight));
+    }
+
     function maybeAutoLoadOlder() {
-      if ((Number(chat.scrollTop) || 0) > olderTopTriggerPx) return false;
+      if (distanceToTop() > prefetchPx()) return false;
       autoLoadOlder();
       return true;
+    }
+
+    // Nothing to page forward when the rendered window already ends at the log's
+    // end; the loader itself owns the "already loading" and cooldown gates.
+    function maybeAutoLoadNewer() {
+      if (!autoLoadNewer || renderedAtLiveTail) return false;
+      if (distanceToBottom() > prefetchPx()) return false;
+      autoLoadNewer();
+      return true;
+    }
+
+    function requestPrefetch() {
+      const older = maybeAutoLoadOlder();
+      const newer = maybeAutoLoadNewer();
+      return Boolean(older || newer);
     }
 
     function handleScroll() {
@@ -1267,8 +1366,15 @@
       // like an upward move but lands exactly at the tail.
       if (delta < 0 && readerOwnsScroll && !pinnedToTail()) autoScroll = false;
       else if (isNearBottom()) autoScroll = true;
-      if (shouldCancelOlderLoad() && cur > olderCancelPx) cancelOlderLoad();
-      if (cur <= olderTopTriggerPx && delta <= 0) maybeAutoLoadOlder();
+      // Cancel an in-flight older page only when the reader has moved *away*
+      // from the region it serves: downward, and beyond the prefetch margin.
+      // The page is requested while the reader is still up to two viewports from
+      // the edge, so cancelling on any scroll past a fixed 48 px throttled the
+      // load with the very gesture that asked for it — a burst/pause scroll then
+      // re-requested and re-cancelled forever while the older button (which does
+      // not cancel) still worked.
+      if (shouldCancelOlderLoad() && delta > 0 && cur > prefetchPx()) cancelOlderLoad();
+      if (delta !== 0) requestPrefetch();
       syncJumpButton();
       return Object.freeze({ delta, ...snapshot() });
     }
@@ -1278,8 +1384,8 @@
       if (event && Number(event.deltaY) < 0) {
         autoScroll = false;
         syncJumpButton();
-        maybeAutoLoadOlder();
       }
+      requestPrefetch();
       return snapshot();
     }
 
@@ -1300,8 +1406,8 @@
       if (deltaY > 0) {
         autoScroll = false;
         syncJumpButton();
-        maybeAutoLoadOlder();
       }
+      requestPrefetch();
       return snapshot();
     }
 
@@ -1333,7 +1439,11 @@
       isViewportHeld,
       markDetachedWindow,
       markLiveTail,
+      maybeAutoLoadNewer,
       maybeAutoLoadOlder,
+      distanceToBottom,
+      distanceToTop,
+      requestPrefetch,
       noteUserScroll,
       preserveScrollFrom,
       releaseViewport,

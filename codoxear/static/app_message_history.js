@@ -136,7 +136,7 @@ import * as CodoxearTranscript from "./app_transcript.js";
       throw new TypeError("message history dependency missing: sessionState");
     }
     const { wiring, olderWrap, olderBtn, olderError, olderErrorText, AbortController, performance,
-      OLDER_AUTO_COOLDOWN_MS, OLDER_PAGE_LIMIT, api, handleAppAuthLoss,
+      OLDER_AUTO_COOLDOWN_MS, OLDER_PAGE_LIMIT, INIT_PAGE_LIMIT, api, handleAppAuthLoss,
       sessionLaunchFailed, confirmApp, setToast, codoxearDisplay, redactedLaunchErrorText,
       sessionIdFromHash, sessionSelectable } = options;
     const { transcriptSlotRuntime, transcriptScrollRuntime, setOlderState,
@@ -148,14 +148,33 @@ import * as CodoxearTranscript from "./app_transcript.js";
     const kickPoll = (delay = 0) => getSendLifecycleController().kickPoll(delay);
     let pendingHashSessionId = "";
     let pendingHashSessionSelectInFlight = false;
+    // Forward paging lane. One request in flight; failures back off so a broken
+    // link cannot be hammered by scroll events, while a successful page never
+    // pays a cooldown (the page it just inserted is what restores the prefetch
+    // margin).
+    let newerLoad = null;
+    let newerRequestId = 0;
+    let newerFailUntilMs = 0;
     const olderLoadRuntime = createOlderLoadRuntime(wiring.createOlderLoadOptions({
       olderWrap, olderButton: olderBtn, olderError, olderErrorText, AbortControllerCtor: AbortController,
       nowMs: () => performance.now(), autoCooldownMs: OLDER_AUTO_COOLDOWN_MS,
     }));
     function invalidateOlderLoad() {
       olderLoadRuntime.invalidate();
+      // Forward paging belongs to the same window: a session switch, a
+      // transcript renewal or an explicit reset must abandon both lanes and
+      // leave whichever loading state the view was in.
+      newerRequestId += 1;
+      if (newerLoad) {
+        const controller = newerLoad.controller;
+        newerLoad = null;
+        try {
+          controller.abort();
+        } catch (_error) {}
+      }
       const view = typeof transcriptView === "function" ? transcriptView() : null;
       if (view && typeof view.olderLoadFailed === "function") view.olderLoadFailed();
+      if (view && typeof view.newerLoadFailed === "function") view.newerLoadFailed();
     }
 
     function usableOlderHistoryCursor(data) {
@@ -192,7 +211,16 @@ async function loadTranscriptWindowAtCursor(cursor, { before = 30, after = 30 } 
     if (sessionState.get("selected") !== sid || currentGeneration() !== gen) return null;
     const events = Array.isArray(data.events) ? data.events : [];
     const nextCursor = usableOlderHistoryCursor(data);
-    transcriptView().replaceWith(events, { detached: true, cursor: nextCursor, nextHasMore: Boolean(nextCursor) });
+    const hasNewer = data ? data.has_newer !== false : true;
+    const liveCursor = data && typeof data.live_cursor === "string" ? data.live_cursor : null;
+    transcriptView().replaceWith(events, {
+      detached: true,
+      cursor: nextCursor,
+      nextHasMore: Boolean(nextCursor),
+      hasNewer,
+      liveCursor,
+    });
+    if (!hasNewer && liveCursor) transcriptSlotRuntime.setLiveCursor(liveCursor);
     return data;
   } catch (error) {
     if (error && error.status === 401) handleAppAuthLoss();
@@ -259,6 +287,147 @@ async function loadOlderMessages({ auto = false, cancelOnScroll = true, forcePre
     return false;
   } finally {
     olderLoadRuntime.finishLoad(load);
+    // A page restores the prefetch margin it consumed; re-evaluate both edges so
+    // a fast reader never arrives at an edge the loader has not refilled.
+    if (transcriptScrollRuntime && typeof transcriptScrollRuntime.requestPrefetch === "function") transcriptScrollRuntime.requestPrefetch();
+  }
+}
+
+function lastRenderedHistoryCursor() {
+  const rows = transcriptView().renderedMessageRows();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    const cursor = row && row.dataset ? row.dataset.historyCursor : "";
+    if (cursor) return String(cursor);
+  }
+  return "";
+}
+
+// Forward paging: the mirror of loadOlderMessages. It is what makes the
+// transcript one continuous conversation instead of a document whose end is the
+// last thing that happened to be loaded. The server page carries `has_newer`
+// (does the log continue past this page?) and, when it does not, the `live_cursor`
+// of that edge, so the live stream can be re-based onto the tail without a
+// second request and without losing rows written during the fetch.
+async function loadNewerMessages({ auto = false } = {}) {
+  if (!sessionState.get("selected")) return false;
+  const view = typeof transcriptView === "function" ? transcriptView() : null;
+  if (!view || typeof view.beginNewerLoad !== "function") return false;
+  if (view.state().renderedAtLiveTail) return false;
+  if (newerLoad) return false;
+  if (auto && performance.now() < newerFailUntilMs) return false;
+  const sid = sessionState.get("selected");
+  const gen = currentGeneration();
+  const cursor = lastRenderedHistoryCursor();
+  if (!cursor) return false;
+  if (!view.beginNewerLoad()) return false;
+  newerRequestId += 1;
+  const requestId = newerRequestId;
+  const controller = new AbortController();
+  newerLoad = { requestId, controller };
+  try {
+    const data = await api(`/api/sessions/${sid}/messages/newer?cursor=${encodeURIComponent(cursor)}&limit=${olderPageLimit()}`, {
+      signal: controller.signal,
+    });
+    if (sessionState.get("selected") !== sid || currentGeneration() !== gen || newerRequestId !== requestId) return false;
+    newerFailUntilMs = 0;
+    const events = Array.isArray(data.events) ? data.events : [];
+    const hasNewer = Boolean(data.has_newer);
+    if (!events.length && hasNewer) {
+      // The page reached the end of a rotated log file whose session continues
+      // elsewhere: no row can be appended here, so asking again would spin. Back
+      // off like a failure; the jump control still installs the bound tail.
+      newerFailUntilMs = performance.now() + OLDER_AUTO_COOLDOWN_MS;
+      return false;
+    }
+    const liveCursor = typeof data.live_cursor === "string" && data.live_cursor ? data.live_cursor : null;
+    view.appendNewerEvents(events, { hasNewer, liveCursor });
+    if (!hasNewer && liveCursor) transcriptSlotRuntime.setLiveCursor(liveCursor);
+    return true;
+  } catch (error) {
+    if (sessionState.get("selected") !== sid || currentGeneration() !== gen || newerRequestId !== requestId) return false;
+    if (error && error.status === 401) {
+      handleAppAuthLoss();
+      return false;
+    }
+    if (error && error.status === 409) {
+      await getSessionLifecycleController().openSession(sid, { useCache: false });
+      return false;
+    }
+    newerFailUntilMs = performance.now() + OLDER_AUTO_COOLDOWN_MS;
+    return false;
+  } finally {
+    if (newerRequestId === requestId) {
+      newerLoad = null;
+      view.newerLoadFailed();
+    }
+    if (transcriptScrollRuntime && typeof transcriptScrollRuntime.requestPrefetch === "function") transcriptScrollRuntime.requestPrefetch();
+  }
+}
+
+// Install the transcript's live tail. This is the one operation behind the jump
+// control, `G`, and "sending follows your own message": it fetches, verifies the
+// transcript identity, installs the window, and re-bases the live stream. It
+// cannot leave the view claiming to be at the end when it is not, because the
+// only thing that sets that claim is the installed window itself.
+async function attachTail({ force = false } = {}) {
+  const sid = sessionState.get("selected");
+  if (!sid) return false;
+  const gen = currentGeneration();
+  const view = typeof transcriptView === "function" ? transcriptView() : null;
+  if (!view) return false;
+  if (!force && view.state().renderedAtLiveTail) return true;
+  invalidateOlderLoad();
+  try {
+    const data = await api(`/api/sessions/${sid}/messages/tail?limit=${initPageLimit()}`);
+    if (sessionState.get("selected") !== sid || currentGeneration() !== gen) return false;
+    const listed = CodoxearTranscript.transcriptSnapshotFromData(data);
+    const current = typeof transcriptSlotRuntime.activeSnapshot === "function" ? transcriptSlotRuntime.activeSnapshot() : null;
+    if (
+      current &&
+      current.state === "bound" &&
+      listed.state === "bound" &&
+      current.key &&
+      listed.key &&
+      current.key !== listed.key
+    ) {
+      // The backend replaced the working context; only openSession owns that
+      // replacement boundary.
+      await getSessionLifecycleController().openSession(sid, { useCache: false, forceRender: true });
+      return true;
+    }
+    if (listed.state === "pending_bind") {
+      await getSessionLifecycleController().openSession(sid, { useCache: false });
+      return false;
+    }
+    if (listed.state !== "bound") {
+      // A failed or unknown tail has no content to install; clearing the visible
+      // transcript because a fetch went wrong is the one thing this operation
+      // must never do.
+      return false;
+    }
+    updateSessionTranscriptSlot(sid, data);
+    const events = Array.isArray(data.events) ? data.events : [];
+    const cursor = usableOlderHistoryCursor(data);
+    view.replaceWith(events, {
+      cursor,
+      nextHasMore: Boolean(cursor),
+      liveCursor: typeof data.live_cursor === "string" ? data.live_cursor : null,
+    });
+    applySessionRuntimeFromTail(sid, data);
+    markClickFirstPaint();
+    kickPoll(0);
+    return true;
+  } catch (error) {
+    if (error && error.status === 401) {
+      handleAppAuthLoss();
+      return false;
+    }
+    if (error && error.status === 409) {
+      await getSessionLifecycleController().openSession(sid, { useCache: false });
+      return true;
+    }
+    return false;
   }
 }
 
@@ -451,32 +620,9 @@ async function jumpToLatest() {
   if (!sessionState.get("selected")) return;
   const sid = sessionState.get("selected");
   invalidateOlderLoad();
-  const view = typeof transcriptView === "function" ? transcriptView() : null;
-  const isRenderedAtLiveTail = () => {
-    if (view && typeof view.state === "function") return Boolean(view.state().renderedAtLiveTail);
-    if (transcriptScrollRuntime && typeof transcriptScrollRuntime.snapshot === "function") {
-      return Boolean(transcriptScrollRuntime.snapshot().renderedAtLiveTail);
-    }
-    return true;
-  };
-  if (view && typeof view.scrollToBottom === "function") {
-    if (isRenderedAtLiveTail()) view.scrollToBottom({ force: true });
-  } else if (isRenderedAtLiveTail()) {
-    transcriptScrollRuntime.enableAutoScroll();
-  }
-  try {
-    await getSessionLifecycleController().openSession(sid, {
-      useCache: false,
-      fallbackToCacheOnFailure: true,
-      forceRender: true,
-    });
-  } catch (e) {
-    if (sessionState.get("selected") !== sid) return;
-    setToast(`jump error: ${e && e.message ? e.message : "unknown error"}`);
-  }
+  const ok = await attachTail({ force: true });
   if (sessionState.get("selected") !== sid) return;
-  if (view && typeof view.scrollToBottom === "function") view.scrollToBottom();
-  else if (isRenderedAtLiveTail()) transcriptScrollRuntime.scheduleScrollToBottom({ syncJump: true });
+  if (!ok) setToast("Could not load the latest messages");
   kickPoll(0);
 }
 
@@ -510,7 +656,8 @@ function maybeSelectPendingHashSession() {
 }
     return Object.freeze({
       olderLoadRuntime, invalidateOlderLoad, clearOlderLoadError, showOlderLoadError, setOlderState,
-      loadTranscriptWindowAtCursor, loadOlderMessages, maybeAutoLoadOlder, clearRenderedTranscriptRange,
+      loadTranscriptWindowAtCursor, loadOlderMessages, loadNewerMessages, attachTail,
+      maybeAutoLoadOlder, clearRenderedTranscriptRange,
       applySessionRuntimeFromTail, renderSessionTail, recoveryDetailsText,
       renderPendingTranscriptSlot, renderTranscriptLoading, renderTranscriptLoadError, applyCachedTail,
       applyLiveMessageData, pollMessages, jumpToLatest, rememberPendingHashSession, maybeSelectPendingHashSession,

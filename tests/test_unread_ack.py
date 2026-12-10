@@ -1000,6 +1000,7 @@ def test_lifecycle_and_message_flow_live_cursor_commit_boundaries() -> None:
           isTranscriptRenewalCommand: () => false,
           nextLocalEchoId: () => "e1",
           renderedAtLiveTail: () => true,
+          attachTail: async () => false,
           getSessionTranscriptSlot: () => null,
           addPendingUser: () => {{}},
           deleteTailCache: () => {{}},
@@ -1530,7 +1531,7 @@ def test_detached_jump_to_latest_holds_and_fails_tail_without_false_ack() -> Non
           performance: {{ now: () => 1000 }},
           OLDER_AUTO_COOLDOWN_MS: 450,
           OLDER_PAGE_LIMIT: 60,
-          api: async () => ({{ events: [] }}),
+          api: async (path) => (String(path).includes("/messages/tail") ? nextTailPromise() : {{ events: [] }}),
           handleAppAuthLoss: () => {{}},
           sessionLaunchFailed: () => false,
           confirmApp: async () => true,
@@ -1695,7 +1696,7 @@ def test_detached_jump_to_latest_holds_and_fails_tail_without_false_ack() -> Non
         "ackPostsLen": 0,
     }
     assert out["afterTailFailed"] == {
-        "loadErrors": 1,
+        "loadErrors": 0,
         "viewState": "BROWSING",
         "renderedAtLiveTail": False,
         "renderedTexts": ["OLD_HISTORY"],

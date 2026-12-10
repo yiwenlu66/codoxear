@@ -82,6 +82,7 @@ def run_transport_failure_flow() -> dict:
           syncQueueSubmitState: noop, syncRecoveryUiForSession: noop, confirmAction: async () => false,
           setToast: noop, isTranscriptRenewalCommand: () => false, nextLocalEchoId: () => 1,
           renderedAtLiveTail: () => true, clearTranscriptDom: noop, clearRenderedTranscriptRange: noop,
+          attachTail: async () => false,
           setOlderState: noop, getSessionTranscriptSlot: () => ({{ epoch: 1 }}), addPendingUser: noop,
           deleteTailCache: noop, beginTranscriptRenewal: noop, clearLiveCursor: noop, invalidateOlderLoad: noop,
           dropPendingUser: noop, removePendingUserRow: noop, hasPendingForSession: () => false, markPendingUserUnconfirmed: noop, restoreUndeliveredDraft: () => false,

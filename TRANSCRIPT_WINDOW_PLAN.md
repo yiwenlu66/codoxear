@@ -11,10 +11,11 @@ Requirement (from the user, and the only thing this plan optimizes for):
 > except for the unavoidable "loading" delay. Even that should be minimized by
 > prefetching.
 
-Status: **proposal only, nothing implemented.** (Supersedes an earlier draft that
+Status: **implemented** on branch `transcript-continuous-scroll` (see §14 for what
+shipped and where it differs from this design). Supersedes an earlier draft that
 framed "the tail is not loaded" as a UI mode with a jump affordance and a hidden
 working bubble. That framing was wrong: it makes the boundary the user is not
-supposed to perceive into a feature.)
+supposed to perceive into a feature.
 
 ---
 
@@ -326,3 +327,58 @@ document rather than a load-on-demand list.
   acceptance script as the arbiter. I have verified the mechanisms above by
   running the real modules in a Node VM with a stub DOM (no layout engine), which
   proves row identity/order, not geometry.
+
+---
+
+## 14. What shipped (deviations from the design above)
+
+Implemented in this branch, with the requirement as the acceptance boundary.
+
+**Server.** `GET /api/sessions/<id>/messages/newer?cursor&limit` (mirror of
+`history`; skips the anchor row, reports `has_newer`, and mints `live_cursor` at
+the bound log's end). `GET /messages/window` now also returns `live_cursor` when
+its right edge is that end. Cursor decode is lenient like history/window, but
+EOF of a *rotated* file never claims the tail: it reports `has_newer: true` and
+no live cursor.
+
+**Client.** The forward lane (`beginNewerLoad` / `appendNewerEvents`) appends
+below the viewport, dedupes by message id, bounds the DOM from the side the
+reader already passed, and sets the tail fact from `has_newer`.
+`renderedAtLiveTail` remains the fact (renaming it would collide with
+`committedHorizon`/`app_unread_ack` work that landed while this was being
+written); it is now written only by content operations. `trimRenderedRows` only
+ever removes rows entirely outside the viewport. Prefetch triggers are
+`2 × clientHeight` from each edge, with a chain after every page. The in-flight
+turn (working bubble, subagent bubble, peek) and the prompt echo are gated on the
+fact. `attachTail()` is the one "go to the end" operation behind the jump
+control, `G`, and send-from-history.
+
+**Deviations from §§3–8, and why.**
+
+1. *The two edge booleans* collapsed to the existing `renderedAtLiveTail`:
+   `hasMore`/`historyCursor` already carried the older edge, and a second
+   attachment flag would have duplicated a fact the unread-ack horizon also
+   reads. Same semantics, less surface.
+2. *The `LIVE`/`BROWSING` states were kept* and `LOADING_NEWER` was added beside
+   `LOADING_OLDER`; deleting them would have churned the committed-horizon and
+   unread-ack logic for no behavioural gain.
+3. *Off-screen-only trimming replaced pixel keep-margins.* Stronger and simpler:
+   a row that intersects the viewport is never removed, whatever the cap says.
+4. *Forward paging stops at a rotated file's end* (empty page with
+   `has_newer: true`) instead of continuing across files; the log projection has
+   no multi-file paging primitive. The jump control still installs the bound
+   tail. Recorded as a known limit rather than faked.
+
+**Verification.** `tests/test_transcript_forward_paging.py` (prefetch margins,
+append-below geometry, attach transition, in-flight-turn gating; plus the
+integrated path: paging past the window cap detaches the tail and removes the
+in-flight turn, and the page that ends the log brings it back),
+`tests/test_messages_newer.py` (route contract incl. the rotated-file rule),
+send-from-history ordering, and `scripts/docker_transcript_paging_verify.sh`:
+a 700-message synthetic Pi session driven in a real browser, asserting
+`A.start-at-live-tail`, `A.tail-out-of-dom`, `A.no-visual-jump` (≤3 px residual),
+`A.no-working-row-at-depth`, `B.reaches-last-message`, `B.working-row-last`,
+`B.no-visual-jump`, `api.messages-newer`, `jump.starts-detached`,
+`jump.lands-on-live-tail`, and no page/console/HTTP errors. Measured on the
+shipped tree: 0.38 px residual in both directions, downward scroll reaches `m700`
+from a detached window, working row present only at the end.

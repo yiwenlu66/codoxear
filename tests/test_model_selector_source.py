@@ -96,6 +96,7 @@ class TestComposerModelPicker(unittest.TestCase):
               sendText: async (text) => {{ state.sent.push(text); return true; }},
               setPollFastUntilMs: noop, kickPoll: noop, isTranscriptRenewalCommand: () => false,
               nextLocalEchoId: () => "local", renderedAtLiveTail: () => true,
+              attachTail: async () => false,
               clearTranscriptDom: noop, clearRenderedTranscriptRange: noop, setOlderState: noop,
               getSessionTranscriptSlot: () => ({{ epoch: 0 }}), addPendingUser: noop,
               appendEvent: noop, deleteTailCache: noop, beginTranscriptRenewal: noop,

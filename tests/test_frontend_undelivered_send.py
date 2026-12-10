@@ -69,6 +69,7 @@ def run_flow(body: str) -> dict:
             setSelectedSessionPendingAttachment: noop, confirmAction: async () => false,
             setToast: (text) => log.toasts.push(text), isTranscriptRenewalCommand: () => false,
             nextLocalEchoId: () => `local-${{++echoCounter}}`, renderedAtLiveTail: () => true,
+            attachTail: async () => false,
             getSessionTranscriptSlot: () => ({{ epoch: 1 }}), addPendingUser: noop, deleteTailCache: noop,
             beginTranscriptRenewal: noop, clearLiveCursor: noop, invalidateOlderLoad: noop,
             dropPendingUser: (sessionId, localId) => log.dropped.push([sessionId, localId]),

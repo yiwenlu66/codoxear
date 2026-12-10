@@ -128,6 +128,10 @@ import * as CodoxearTranscript from "./app_transcript.js";
     const isTranscriptRenewalCommand = requireFunction(options.isTranscriptRenewalCommand, "isTranscriptRenewalCommand");
     const nextLocalEchoId = requireFunction(options.nextLocalEchoId, "nextLocalEchoId");
     const renderedAtLiveTail = requireFunction(options.renderedAtLiveTail, "renderedAtLiveTail");
+    // Sending is the reader asking to see their own message, which lives at the
+    // log's end. When the transcript is showing history, the tail is installed
+    // first instead of splicing the echo into an old page.
+    const attachTail = requireFunction(options.attachTail, "attachTail");
     const getSessionTranscriptSlot = requireFunction(options.getSessionTranscriptSlot, "getSessionTranscriptSlot");
     const addPendingUser = requireFunction(options.addPendingUser, "addPendingUser");
     const deleteTailCache = requireFunction(options.deleteTailCache, "deleteTailCache");
@@ -818,6 +822,13 @@ import * as CodoxearTranscript from "./app_transcript.js";
       if (renderHere && !renewsTranscript && !isControlSlashCommand) {
         // NEVER clear the transcript on send. Just scroll to bottom
         // so the user sees the new message and the response.
+        //
+        // "Scroll to bottom" only means anything when the bottom *is* the log's
+        // end. A reader who sent from the middle of the history gets the tail
+        // installed first (one fetch), because the pending echo and the answer
+        // that follows are end-of-log rows: appending them to a detached window
+        // is what used to strand the working bubble after an old message.
+        if (!renderedAtLiveTail()) await attachTail();
         const slot = getSessionTranscriptSlot(sessionId);
         // Public staged entries have no paths. Show a nonempty pending row;
         // the backend transcript supplies the real attachment refs on commit.

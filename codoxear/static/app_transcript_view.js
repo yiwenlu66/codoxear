@@ -3,6 +3,7 @@
     LIVE: "LIVE",
     BROWSING: "BROWSING",
     LOADING_OLDER: "LOADING_OLDER",
+    LOADING_NEWER: "LOADING_NEWER",
     REPLACING: "REPLACING",
   });
 
@@ -172,6 +173,17 @@
       return state;
     }
 
+    // Whether the rendered window ends at the log's end is the fact that decides
+    // if the in-flight turn may be drawn, so every mutation that can change it
+    // must let the projection owner re-read it. Containers that never change it
+    // pass through here without firing.
+    function reprojectIfAttachmentChanged(wasAttached) {
+      const isAttached = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
+      if (isAttached === wasAttached) return false;
+      if (typeof afterReplace === "function") afterReplace();
+      return true;
+    }
+
     function appendNow(events) {
       let changed = false;
       let appendedFinal = false;
@@ -193,7 +205,7 @@
       // Its horizon queues with the events and commits only on flush.
       // Detached older windows do not host the live tail, so they must never
       // enqueue live deltas or cursors while loading older pages.
-      if (currentState === VIEW_STATES.LOADING_OLDER) {
+      if (currentState === VIEW_STATES.LOADING_OLDER || currentState === VIEW_STATES.LOADING_NEWER) {
         if (!scrollRuntime.snapshot().renderedAtLiveTail) {
           clearCommittedHorizon();
           return false;
@@ -208,9 +220,11 @@
         clearCommittedHorizon();
         return changed;
       }
+      const attachedBefore = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
       const { changed, appendedFinal } = list.length ? appendNow(list) : { changed: false, appendedFinal: false };
       if (!scrollRuntime.snapshot().renderedAtLiveTail) clearCommittedHorizon();
       else if (nextCursor) commitLiveHorizon(nextCursor, { sawFinal: appendedFinal });
+      reprojectIfAttachmentChanged(attachedBefore);
       return changed;
     }
 
@@ -245,12 +259,51 @@
 
     function prependEvents(events, { cursor = historyCursor, nextHasMore = hasMore, preserveViewport = true } = {}) {
       if (currentState !== VIEW_STATES.LOADING_OLDER) return false;
+      const attachedBefore = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
       const changed = renderRuntime.prependOlderEvents(events, { preserveViewport });
       enter(VIEW_STATES.BROWSING);
       setHistory({ cursor, nextHasMore });
       if (!scrollRuntime.snapshot().renderedAtLiveTail) clearCommittedHorizon();
       flushQueuedLiveEvents();
+      reprojectIfAttachmentChanged(attachedBefore);
       return changed;
+    }
+
+    // Forward paging. A forward page is appended below the viewport, so it never
+    // moves what the reader is looking at, and the page's `hasNewer` flag is
+    // what re-establishes the tail: the window now ends at the log's end, the
+    // live transport is re-based onto that edge, and the in-flight turn becomes
+    // renderable again.
+    function beginNewerLoad() {
+      if (currentState === VIEW_STATES.REPLACING || currentState === VIEW_STATES.LOADING_OLDER || currentState === VIEW_STATES.LOADING_NEWER) return false;
+      if (scrollRuntime.snapshot().renderedAtLiveTail) return false;
+      enter(VIEW_STATES.LOADING_NEWER);
+      return true;
+    }
+
+    function appendNewerEvents(events, { hasNewer = true, liveCursor = null } = {}) {
+      if (currentState !== VIEW_STATES.LOADING_NEWER) return false;
+      const attachedBefore = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
+      const changed = renderRuntime.appendNewerEvents(events, { hasNewer: Boolean(hasNewer) });
+      const attached = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
+      enter(attached ? VIEW_STATES.LIVE : VIEW_STATES.BROWSING);
+      if (attached) {
+        const nextCursor = normalizeLiveCursor(liveCursor);
+        if (nextCursor) commitLiveHorizon(nextCursor, { sawFinal: false, resetFinal: false });
+        else clearCommittedHorizon();
+      } else {
+        clearCommittedHorizon();
+      }
+      flushQueuedLiveEvents();
+      reprojectIfAttachmentChanged(attachedBefore);
+      return changed;
+    }
+
+    function newerLoadFailed() {
+      if (currentState !== VIEW_STATES.LOADING_NEWER) return false;
+      enter(VIEW_STATES.BROWSING);
+      flushQueuedLiveEvents();
+      return true;
     }
 
     function olderLoadFailed() {
@@ -260,22 +313,23 @@
       return true;
     }
 
-    function replaceWith(events, { cursor = null, nextHasMore = false, preserveScroll = false, detached = false, liveCursor = null } = {}) {
+    function replaceWith(events, { cursor = null, nextHasMore = false, preserveScroll = false, detached = false, liveCursor = null, hasNewer = true } = {}) {
       enter(VIEW_STATES.REPLACING);
       queuedLiveEvents = [];
       queuedLiveCursor = null;
       setHistory({ cursor, nextHasMore });
       const changed = detached
-        ? renderRuntime.renderDetachedTranscriptWindow(events, { hasMore: Boolean(nextHasMore && cursor) })
+        ? renderRuntime.renderDetachedTranscriptWindow(events, { hasMore: Boolean(nextHasMore && cursor), hasNewer: Boolean(hasNewer) })
         : renderRuntime.renderTranscript(events, { preserveScroll });
       if (!detached) {
         scrollRuntime.enableAutoScroll();
         scrollRuntime.markLiveTail();
         scrollRuntime.scheduleScrollToBottom({ double: true, reason: "attach" });
       }
-      enter(detached ? VIEW_STATES.BROWSING : VIEW_STATES.LIVE);
-      const nextCursor = detached ? null : normalizeLiveCursor(liveCursor);
-      if (nextCursor) commitLiveHorizon(nextCursor, { sawFinal: false, resetFinal: true });
+      const attached = Boolean(scrollRuntime.snapshot().renderedAtLiveTail);
+      enter(attached ? VIEW_STATES.LIVE : VIEW_STATES.BROWSING);
+      const nextCursor = normalizeLiveCursor(liveCursor);
+      if (attached && nextCursor) commitLiveHorizon(nextCursor, { sawFinal: false, resetFinal: true });
       else clearCommittedHorizon();
       // DOM replacement detaches store-projected rows (typing/subagent activity);
       // their owner re-projects from the state authority after every rebuild.
@@ -383,7 +437,10 @@
       oldestRenderedHistoryCursor: () => messageRows.oldestRenderedHistoryCursor(renderedMessageRows()),
       firstVisibleMessageRow: (scrollTop) => messageRows.firstVisibleMessageRow(renderedMessageRows(), scrollTop),
       appendEvents,
+      appendNewerEvents,
+      beginNewerLoad,
       beginOlderLoad,
+      newerLoadFailed,
       olderLoadFailed,
       prependEvents,
       replaceWith,

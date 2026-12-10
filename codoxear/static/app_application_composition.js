@@ -223,8 +223,6 @@ import * as CodoxearWiring from "./app_wiring.js";
         const OLDER_PAGE_LIMIT = 60;
         const CHAT_DOM_WINDOW = 260;
         const CHAT_DOM_WINDOW_WITH_HISTORY_SLACK = CHAT_DOM_WINDOW + OLDER_PAGE_LIMIT;
-        const OLDER_TOP_TRIGGER_PX = 1;
-        const OLDER_CANCEL_PX = 48;
         const OLDER_AUTO_COOLDOWN_MS = 450;
         // Epoch is intentionally separate from polling: every async consumer
         // may compare it, while only this composition owns scheduling powers.
@@ -790,9 +788,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           INIT_PAGE_LIMIT: INIT_PAGE_LIMIT,
           Node: window.Node,
           OLDER_AUTO_COOLDOWN_MS: OLDER_AUTO_COOLDOWN_MS,
-          OLDER_CANCEL_PX: OLDER_CANCEL_PX,
           OLDER_PAGE_LIMIT: OLDER_PAGE_LIMIT,
-          OLDER_TOP_TRIGGER_PX: OLDER_TOP_TRIGGER_PX,
           addAppEvent: addAppEvent,
           appConfirm: appConfirm,
           attachBtn: attachBtn,
