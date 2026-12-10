@@ -26,9 +26,13 @@ class Node {
  replaceChildren(...cs){this.children.forEach(c=>c.parentNode=null);this.children=[];this.append(...cs);}
  insertBefore(c,ref){c.parentNode=this;let i=this.children.indexOf(ref);if(i<0)i=this.children.length;this.children.splice(i,0,c);}
  setAttribute(k,v){this.attrs[k]=v;} get firstChild(){return this.children[0]||null;}
+ get nextSibling(){if(!this.parentNode)return null;const i=this.parentNode.children.indexOf(this);return i>=0?this.parentNode.children[i+1]||null:null;}
 }
 let t=100, interval, calls=[], selected=[], cleaned=0, rendered=0, deleted=0, locked=0, reset=0;
-const root=new Node('root'), main=new Node('main'), sidebar=new Node('sidebar'), sessions=new Node('sessions'); sidebar.appendChild(sessions);
+const root=new Node('root'), main=new Node('main'), topbar=new Node('div'), chatWrap=new Node('div'), sidebar=new Node('sidebar'), sessions=new Node('sessions');
+topbar.className='topbar'; chatWrap.className='chatWrap'; main.append(topbar, chatWrap);
+main.querySelector=q=>q==='.topbar'?topbar:null;
+sidebar.appendChild(sessions);
 const document={body:root,createElement:t=>new Node(t),getElementById:id=>id==='root'?root:id==='sessions'?sessions:null,querySelector:q=>q==='.main'?main:null};
 let rest={enabled:true,phase:'closed',current:{start_ts:0,end_ts:200},next:{start_ts:1000,end_ts:1100},upcoming:[[0,200],[1000,1100]],request:null};
 let digest={show:true,window:{start_ts:0,end_ts:99},sessions:[{session_id:'s1',display_name:'Alpha',state:'waiting',updated_ts:80}],ledger:[{kind:'unlock',reason:'urgent',ts:50}]};
@@ -45,10 +49,10 @@ const flush=()=>new Promise(r=>setImmediate(r));
  t=105; await interval(); assert.equal(controls.children[0].tagName,'input'); let input=controls.children[0]; input.value='ok';input.oninput(); assert.equal(controls.children[1].disabled,true);
  input.value='urgent';input.oninput(); assert.equal(controls.children[1].disabled,false); await interval(); assert.strictEqual(controls.children[0],input);
  await controls.children[1].onclick();await flush();assert.equal(rendered,1);assert.equal(reset,1);
- let banner=main.children[0];assert.match(banner.children[0].textContent,/urgent/);
+ let banner=main.children[1];assert.strictEqual(main.children[0],topbar);assert.match(banner.children[0].textContent,/urgent/);
  let lead=sidebar.children[0];assert.equal(lead.hidden,false);let head=lead.children[0].children[0];head.children[0].onclick();lead.children[0].children[1].children[0].onclick();assert.deepEqual(selected,['s1']);
  await lead.children[0].children[0].children[1].onclick();assert.equal(lead.hidden,true);assert.equal(calls.at(-1)[0],'/api/rest/digest/dismiss');
- await main.children[0].children[1].onclick();assert.equal(cleaned,2);assert.equal(root.children[0].className,'restScreen');
+ await main.children[1].children[1].onclick();assert.equal(cleaned,2);assert.equal(root.children[0].className,'restScreen');
  await root.children[0].children[0].children[2].children[0].onclick();t=116;await interval();assert.match(root.children[0].children[0].children[3].textContent,/expired/);
  ctl.showRest({...rest,current:{start_ts:100,end_ts:200}},true); assert.equal(root.children[0].children[0].children[2].children[0].textContent,'Reconnect to unlock.');
  t=201;rest={enabled:true,phase:'open'};await interval();assert.equal(rendered,2);

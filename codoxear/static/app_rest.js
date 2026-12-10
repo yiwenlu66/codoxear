@@ -198,7 +198,9 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
   function mount() {
     const sessions = document.getElementById("sessions"); const main = document.querySelector(".main");
     if (!sessions?.parentNode || !main) return;
-    mounted = true; banner = node("div", "restBanner"); banner.hidden = true; main.insertBefore(banner, main.firstChild);
+    mounted = true; banner = node("div", "restBanner"); banner.hidden = true;
+    const topbar = typeof main.querySelector === "function" ? main.querySelector(".topbar") : null;
+    main.insertBefore(banner, topbar ? topbar.nextSibling : main.firstChild);
     digestHost = node("div", "restDigestLead"); digestHost.hidden = true; sessions.parentNode.insertBefore(digestHost, sessions);
     renderBanner(); void refreshDigest(); lastRefresh = now();
     timer = every(() => {
