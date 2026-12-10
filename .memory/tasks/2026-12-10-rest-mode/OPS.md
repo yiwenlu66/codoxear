@@ -1,0 +1,15 @@
+# OPS
+
+- 2026-12-10 11:35 CST: Host tz Asia/Shanghai. Live unit loads EnvironmentFile=/home/yiwen/codoxear/.env -> CODOXEAR_REST_WINDOW goes there at deploy time.
+- 2026-12-10 11:36: Spawned server executor 1ea5cd25 and client executor 93b78c57 in parallel against CONTRACT.md.
+- 2026-12-10: Decision (server executor ask): /api/rest/digest returns empty sessions/ledger while closed/unlocked (it is gate-exempt; full data would leak during rest).
+
+- 2026-12-10 11:45 CST: Client commit 0b37fef0; Docker frontend/API/theme tests (37 passed) and wiring guard. Isolated Docker + Chromium login -> rest screen -> 2 s countdown -> reason -> unlocked banner -> rearm confirmed. Phone 390x844 rest card 358 px wide, no horizontal overflow; /tmp/codoxear-rest-client-phone.png. Digest/offline/boundary full-browser scenarios remain for integrated verifier.
+- 2026-12-10: client executor 93b78c57 done, commit 0b37fef0 (app_rest.js, banner, digest, 423 hook). Server partially committed 699b892d, rest in-flight.
+- 2026-12-10 11:43 CST (server): Docker image codoxear-verify:b0d407e1c14c, repository mounted read-only at /workspace, ran pytest rest-mode/auth/config/voice/SW suites: 102 passed in 2.05 s. Domain committed/pushed 699b892d. No live server/runtime touched.
+- 2026-12-10 11:45 CST (server): Supervisor approved preserving native SW POST/SSE/no-store/Range passthrough; network-first API reads purge codoxear-api-v1 on 423, page-level 423 handling covers mutations/native requests. Extended real-handler/SSE/voice suppression suites started in dedicated tmux, output /tmp/codoxear-rest-server-tests.log.
+- 2026-12-10 11:49 CST (server): Extended Docker suite finished: 231 passed in 38.73 s. Broader regression (test_rest*.py, test_server*.py, test_session_manager*.py, test_*routes*.py, test_voice*.py, test_sse*.py, test_service_worker_offline.py, test_http_request_lifecycle.py): 576 passed + 25 subtests in 46.06 s. Real-handler behavior exercised root and /companion prefix; GET/POST/DELETE 423 drained ordinary bodies on the same socket; 100 MB rejected body closed immediately without sending bytes; prior SSE ended at rest boundary. Full server scope committed/pushed 699b892d, 3c9b6e8d, 67726510, ae2a6002.
+- 2026-12-10: server executor done: 699b892d 3c9b6e8d 67726510 ae2a6002; Docker regression 576 passed. Next: e2e browser verifier.
+- 2026-12-10 12:29: added CODOXEAR_REST_WINDOW=00:00-07:00 to .env; deployed e06e4ea2 via scripts/deploy.sh; smoke passed on retry; server env confirmed.
+- 2026-12-10 12:41: deploy HEAD(0c1f8730) reported boot-check failure (cards=0) but landed: worktree at 0c1f8730, service active, /api/me rest phase open, /api/sessions lists broker-1228953. Re-ran scripts/smoke_test.sh with a fresh smoke session => PASSED. Cause: persistent agent-browser smoke profile's service-worker cache serving a stale empty session list. Also identified: a deploy during the rest window would always fail the gate (gate blocks /api/sessions for authenticated browsers).
+- 2026-12-10 13:0x: deployed ef69cf4 (smoke gate fix); smoke passed on attempt 2; env + rest_mode.json intact.
