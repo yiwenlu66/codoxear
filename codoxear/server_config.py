@@ -9,6 +9,7 @@ from typing import Any
 from . import quick_workspace
 from .agent_backend import get_agent_backend, normalize_agent_backend
 from .launch_path_runtime import load_env_file
+from .rest_mode import RestConfig
 from .server_routing import normalize_url_prefix
 from .session_snapshot import snapshot_path as session_snapshot_path
 from .util import default_app_dir, launch_attempts_path
@@ -16,6 +17,7 @@ from .util import default_app_dir, launch_attempts_path
 
 SERVER_CONFIG_EXPORT_NAMES = (
     "APP_DIR",
+    "REST_CONFIG",
     "PROC_ROOT",
     "SOCK_DIR",
     "STATE_PATH",
@@ -103,6 +105,7 @@ SERVER_CONFIG_EXPORT_NAMES = (
 
 @dataclass(frozen=True)
 class ServerConfig:
+    REST_CONFIG: RestConfig
     APP_DIR: Path
     PROC_ROOT: Path
     SOCK_DIR: Path
@@ -272,6 +275,7 @@ def build_server_config(
     queue_sweep_max_attempts = max(queue_sweep_max_drains, _env_int(env, "CODEX_WEB_QUEUE_SWEEP_MAX_ATTEMPTS", "16"))
 
     return ServerConfig(
+        REST_CONFIG=RestConfig.from_env(env),
         APP_DIR=app_dir,
         PROC_ROOT=Path("/proc"),
         SOCK_DIR=app_dir / "socks",
