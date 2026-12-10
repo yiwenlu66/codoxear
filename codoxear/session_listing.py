@@ -94,6 +94,7 @@ class ActiveSessionRowFacts:
     blocked: bool
     snoozed: bool
     oar_runtime: str | None = None
+    runtime_error: str | None = None
     review_comments_rev: float = 0.0
     snoozed_indefinitely: bool = False
     lost: bool = False
@@ -319,6 +320,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "commit_unknown_send_text": _commit_unknown_text(commit_unknown),
         "commit_unknown_send_ts": _commit_unknown_created_ts(commit_unknown),
         "send_verdict": facts.send_verdict,
+        **({"error": facts.runtime_error} if facts.runtime_error else {}),
         "token": facts.token,
         "thinking": facts.thinking,
         "thinking_tokens": facts.thinking_tokens,
@@ -513,6 +515,7 @@ def build_active_session_rows_snapshot(
                     staged_attachments=store.staged_attachments_for_session(s.session_id),
                     commit_unknown_send=s.commit_unknown_send if isinstance(s.commit_unknown_send, dict) else None,
                     send_verdict=s.send_verdict,
+                    runtime_error=s.runtime_error,
                     token=s.token,
                     thinking=int(s.meta_thinking),
                     thinking_tokens=int(s.meta_thinking_tokens),

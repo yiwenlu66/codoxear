@@ -116,6 +116,9 @@ class SessionControlCoordinator:
                 current.queue_len = queue_len
                 set_session_interrupted_idle(current, interrupted_idle)
                 set_session_send_verdict(current, send_verdict)
+                runtime_error = response.get("error")
+                if isinstance(runtime_error, str) and runtime_error:
+                    current.runtime_error = runtime_error
                 if "token" in response:
                     token = response.get("token")
                     if isinstance(token, dict) or token is None:

@@ -69,6 +69,9 @@ class Session:
     service_tier: str | None = None
     transport: str | None = None
     oar_runtime: str | None = None
+    # Terminal runtime error reported by a control-socket state response
+    # (OAR hosts: auth_error, spawn failure). None while the runtime is healthy.
+    runtime_error: str | None = None
     tmux_session: str | None = None
     tmux_window: str | None = None
     launch_id: str | None = None
