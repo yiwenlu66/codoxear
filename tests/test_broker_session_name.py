@@ -183,6 +183,30 @@ def test_pi_bridge_failure_is_a_transport_reason(monkeypatch: pytest.MonkeyPatch
     assert response["detail"] == "bridge pid mismatch"
 
 
+def test_pi_bridge_timeout_is_pending_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bridge that cannot answer is unsettled, not failed (sessiond parity)."""
+    state = _state(backend="pi")
+    state.session_name_control = True
+    broker = _broker(state)
+
+    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "pi")
+    monkeypatch.setattr(
+        broker_module,
+        "set_bridge_session_name",
+        lambda *_args, **_kwargs: {"ok": False, "unsettled": True, "error": "TimeoutError: timed out"},
+    )
+
+    response = broker._set_session_name(name="Alpha", thread_id="thread-1")
+
+    assert response["pending"] is True
+    assert response["reason"] == "pending"
+    assert response["backend"] == "pi"
+    assert response["thread_id"] == "thread-1"
+    # Never confirmed, so the snapshot must not claim the name was written.
+    assert state.backend_session_name == ""
+    assert broker.meta_writes == 0
+
+
 def test_codex_rename_uses_the_typed_app_server_call(monkeypatch: pytest.MonkeyPatch) -> None:
     state = _state(backend="codex")
     state.session_name_control = True

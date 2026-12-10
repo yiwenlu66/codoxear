@@ -37,6 +37,7 @@ from .broker_turn_state import _update_busy_from_pty_text
 from .broker_turn_state import apply_pi_prompt_receipt
 from .broker_turn_state import mark_backend_ready
 from .control_socket import handle_control_socket_connection as _handle_control_socket_connection
+from .pi_bridge_control import pi_session_name_control_reply
 from .pi_bridge_control import set_bridge_session_name
 from . import pty_util as _pty_util
 from .sessiond_control import SessiondControlDeps
@@ -373,20 +374,16 @@ class Sessiond:
         if not control:
             return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
         if AGENT_BACKEND == "pi":
+            # Same single normalizer as the broker: an unsettled bridge is a
+            # retryable ``pending``, never a reported failure (sessiond parity).
             reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
-            if reply.get("ok") is not True:
-                return {
-                    "ok": False,
-                    "backend": "pi",
-                    "reason": "transport",
-                    "detail": str(reply.get("error") or "bridge unavailable"),
-                }
-            effective = reply.get("name") if isinstance(reply.get("name"), str) else name
-            with self._lock:
-                if self.state is not None:
-                    self.state.backend_session_name = effective
-            self._write_meta()
-            return {"ok": True, "backend": "pi", "name": effective, "thread_id": current_thread}
+            result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
+            if result.get("ok") is True:
+                with self._lock:
+                    if self.state is not None:
+                        self.state.backend_session_name = result["name"]
+                self._write_meta()
+            return result
         if AGENT_BACKEND == "cc":
             if not name:
                 return {"ok": False, "backend": "cc", "reason": "unsupported-clear"}

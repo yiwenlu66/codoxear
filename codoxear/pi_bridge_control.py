@@ -11,6 +11,7 @@ never a session failure.
 
 import json
 import socket
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -85,14 +86,58 @@ def set_bridge_session_name(
     the bridge answers in single-digit milliseconds when Pi's loop is free. A
     bridge still booting (extension load, model catalog, MCP) is not a failure
     worth waiting on — the caller retries the projection on a later listing.
+
+    This never raises for a transport failure: a bridge that cannot answer in
+    time returns ``{"ok": False, "unsettled": True, ...}``. The distinction
+    between "not confirmed yet" and "the write failed" lives here, in one place,
+    so no caller can forget it and report a busy agent as a failure. The three
+    outcomes are mapped to a control reply by :func:`pi_session_name_control_reply`.
     """
-    reply = call_bridge(marker_path, {"op": "set_session_name", "name": name}, timeout_s=timeout_s)
+    try:
+        reply = call_bridge(marker_path, {"op": "set_session_name", "name": name}, timeout_s=timeout_s)
+    except Exception as exc:
+        return {"ok": False, "unsettled": True, "error": f"{type(exc).__name__}: {exc}"}
     if expected_pid is not None and reply.get("pid") != expected_pid:
         return {"ok": False, "error": "bridge pid mismatch"}
     if reply.get("ok") is not True:
         return {"ok": False, "error": str(reply.get("error") or "bridge rejected the request")}
     effective = reply.get("name")
     return {"ok": True, "name": effective if isinstance(effective, str) else ""}
+
+
+def pi_session_name_control_reply(
+    reply: Mapping[str, Any],
+    *,
+    name: str,
+    thread_id: str,
+) -> dict[str, Any]:
+    """Normalize a :func:`set_bridge_session_name` reply into a control reply.
+
+    One place decides the three outcomes so broker and sessiond cannot disagree:
+
+    - an unsettled attempt (bridge busy or absent) is ``pending`` -- the alias is
+      already saved and the projection retries it, so it is never a failure;
+    - a bridge that answered *no* (pid mismatch, rejection) is a real transport
+      failure the user should hear about;
+    - otherwise the write applied and the effective name is returned.
+    """
+    if reply.get("unsettled") is True:
+        return {
+            "pending": True,
+            "backend": "pi",
+            "reason": "pending",
+            "detail": str(reply.get("error") or "the bridge did not answer"),
+            "thread_id": thread_id,
+        }
+    if reply.get("ok") is not True:
+        return {
+            "ok": False,
+            "backend": "pi",
+            "reason": "transport",
+            "detail": str(reply.get("error") or "bridge unavailable"),
+        }
+    effective = reply.get("name") if isinstance(reply.get("name"), str) else name
+    return {"ok": True, "backend": "pi", "name": effective, "thread_id": thread_id}
 
 
 @dataclass(frozen=True)

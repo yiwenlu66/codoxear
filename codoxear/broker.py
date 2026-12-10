@@ -83,6 +83,7 @@ from codoxear.broker_terminal import _reply_to_terminal_queries
 from codoxear.backend_session_name import read_last_backend_session_name
 from codoxear.pi_bridge_control import bridge_input_state
 from codoxear.pi_bridge_control import PiInputState
+from codoxear.pi_bridge_control import pi_session_name_control_reply
 from codoxear.pi_bridge_control import set_bridge_session_name
 from codoxear.broker_turn_state import INTERRUPT_HINT_TAIL_MAX
 from codoxear.broker_turn_state import State
@@ -479,35 +480,20 @@ class Broker:
         if not session_control:
             return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
         if AGENT_BACKEND == "pi":
-            try:
-                reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
-            except Exception as exc:
-                # A bridge that cannot answer inside its short deadline is not a
-                # broken rename: Pi is still starting up, or its loop is busy.
-                # The alias is already saved, and the server retries the
-                # projection, so report the attempt as unsettled rather than
-                # failed.
-                return {
-                    "pending": True,
-                    "backend": "pi",
-                    "reason": "pending",
-                    "detail": f"{type(exc).__name__}: {exc}",
-                    "thread_id": current_thread,
-                }
-            if reply.get("ok") is not True:
-                return {
-                    "ok": False,
-                    "backend": "pi",
-                    "reason": "transport",
-                    "detail": str(reply.get("error") or "bridge unavailable"),
-                }
-            effective = reply.get("name") if isinstance(reply.get("name"), str) else name
-            with self._lock:
-                st_name = self.state
-                if st_name is not None:
-                    st_name.backend_session_name = effective
-            self._write_meta()
-            return {"ok": True, "backend": "pi", "name": effective, "thread_id": current_thread}
+            # ``set_bridge_session_name`` never raises: a bridge that cannot answer
+            # inside its short deadline comes back unsettled, and the one
+            # normalizer below turns that into a retryable ``pending`` -- the same
+            # call sessiond makes, so a busy agent is never reported as a failed
+            # write on either path.
+            reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
+            result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
+            if result.get("ok") is True:
+                with self._lock:
+                    st_name = self.state
+                    if st_name is not None:
+                        st_name.backend_session_name = result["name"]
+                self._write_meta()
+            return result
         if AGENT_BACKEND == "codex":
             server = self._codex_app_server
             if server is None:

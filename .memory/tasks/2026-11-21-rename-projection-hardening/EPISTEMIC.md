@@ -75,25 +75,30 @@ is under enough load that these budgets are routinely exceeded.
   (second producer / renumbering).
 
 ## Residual / open
-- The 2.0 s server budget vs the 1.5 s bridge budget leaves almost no margin for
-  scheduler/lock latency; the timeout shapes flip depending on which deadline
-  fires first.
-- `retry-later` is a *benign* outcome rendered as a failure toast.
-- The boot-window race is not covered by any verifier (Docker's Pi boots too
-  fast); it must be made deterministic (stall the Pi process) to be tested.
+- ~~The 2.0 s server budget vs the 1.5 s bridge budget~~ — resolved: the bridge
+  budget is 0.5 s inside the 2.0 s broker call, and an unanswered write is
+  `pending`, not a failure (`09e5c9fe`).
+- ~~`retry-later` rendered as a failure toast~~ — the failure path a cold-session
+  rename used to hit no longer fires (pending is silent); `retry-later` now only
+  follows a genuine failure backoff.
+- ~~The boot-window race is not covered by any verifier~~ —
+  `scripts/docker_session_name_stall_verify.sh` SIGSTOPs the agent and asserts the
+  answered-in-<1.2 s `pending` + self-settling contract.
+- The write is still synchronous on the request path (now <= ~0.5 s) and a
+  pending converges on the next reconcile trigger (sidecar refresh / read),
+  never a timer — a documented design boundary, not a defect.
 - Whether the Pi event-loop block is codoxear's own doing (two bridge copies
-  loaded: the injected `pi_active_session_bridge.ts` and the global
-  `codoxear-bridge.ts` loader) or third-party extensions is unproven.
+  loaded) or third-party extensions is unproven; it no longer matters, because
+  the block now yields a retryable pending instead of a failure.
 
 ## Current claim
-The user-visible "rename fails" / "new session gets no name" is the projection
-timing out against a busy Pi (boot is the most common busy window). The write is
-*in doubt*, not failed: it reaches the agent's socket and is applied later, while
-the broker reports a timeout and the client toasts a failure. `session_name_
-projection` then holds a `failed` record that disagrees with both the sidebar and
-the agent. Confidence: high — reproduced deterministically (Steps 1–3 above); the
-timing and error strings match the live incident exactly. The precise blocking
-extension at boot is not identified and is not required for the fix.
+The rename-reliability work is done: an unanswered write is `pending` (retryable), a
+bridge that answers *no* is a real `transport` failure, the classifier lives in one
+place (`pi_bridge_control`), broker and sessiond share it, the flip-to-default bug is
+fixed, and the `pending`/`applied` convergence is documented and behaviorally pinned
+(unit + two Docker verifiers). Confidence: high. The remaining shape — a bounded
+synchronous push that converges on a later trigger — is an accepted design choice,
+not an open defect.
 
 ## Question that would most change the model
 Does a name push issued during the Pi boot window reproducibly produce

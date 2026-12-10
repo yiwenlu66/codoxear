@@ -171,3 +171,54 @@ Follow-up (not done): `_handle_rename` returns the alias captured before the
 reconcile, so a genuine adoption (terminal title over a default) can still make
 the response disagree with the store. With this fix the normal rename path is
 consistent; the response could be re-read after the projection for full honesty.
+
+## 2026-12-09 — residual cleanup (broker/sessiond parity, module-owned classification)
+
+Context: a later session (`09e5c9fe`, 2026-12-08) fixed the in-doubt failure —
+the broker catches a bridge timeout and returns `{pending: true}`, the projection
+retries a pending after 2 s, `_RETRY_DELAYS` starts at 2 s, and the bridge budget
+dropped to 0.5 s. That landed the core architecture but not the parity: the
+catch lived in `broker._set_session_name` only, `sessiond._set_session_name`
+still called `set_bridge_session_name` unguarded, and `set_bridge_session_name`
+still raised.
+
+Fixed here:
+- `pi_bridge_control.set_bridge_session_name` no longer raises on a transport
+  failure; it returns `{"ok": False, "unsettled": True, "error": ...}`. A pid
+  mismatch or a bridge that answered *no* still returns `{"ok": False, "error"}`
+  (not unsettled) — those are real refusals, not "cannot confirm yet".
+- New `pi_bridge_control.pi_session_name_control_reply(reply, name, thread_id)`
+  is the single classifier: unsettled -> `{pending: true, reason: "pending"}`
+  (retryable), refused -> `{ok: false, reason: "transport"}` (a real failure),
+  else applied. `broker._set_session_name` and `sessiond._set_session_name`
+  now both call it, so the Pi name branch is one implementation (sessiond
+  parity by construction, not by remembering).
+- `control_routes._handle_rename` / `_handle_edit` re-read `manager.alias_get`
+  **after** `_propagate_session_name`, so the response reports the alias the
+  store actually holds; previously it echoed the requested alias captured before
+  the projection, which an adoption could overturn.
+
+Evidence:
+- `tests/test_pi_bridge_control.py` (new): a real Unix socket that accepts and
+  never answers -> `set_bridge_session_name` returns unsettled (no raise); a
+  missing socket likewise; the classifier's three outcomes; and
+  `Sessiond._set_session_name` bound to a fake self for the unsettled / refused /
+  applied cases (sessiond parity).
+- `tests/test_broker_session_name.py`: `test_pi_bridge_timeout_is_pending_not_a_failure`
+  (broker returns pending, snapshot untouched, no meta write).
+- `tests/test_control_routes.py`: `test_rename_route_reports_the_alias_the_store_holds_after_adoption`.
+- Naming suites 96 passed. Full suite: the naming tests pass; the ~10–14
+  failures are pre-existing/environmental — confirmed by stashing only the four
+  product files and observing the identical failures
+  (`test_form_typography_roles`, flaky `test_pi_model_registry`,
+  `test_frontend_sw`, `test_hint_mode_coverage::draftUndoBtn`,
+  `test_pi_prompt_receipt`, and subprocess/smoke tests; a concurrent session has
+  uncommitted `scripts/smoke_test.sh` / `scripts/deploy.sh` edits).
+- Docker: `scripts/docker_session_name_stall_verify.sh` PASS (frozen agent ->
+  0.505 s, `pending`, settles to `applied` on its own retry, no failure log);
+  `scripts/docker_session_name_flip_verify.sh` PASS (chosen name survives).
+- AGENTS.md naming contract updated (classification ownership + alias re-read).
+
+Not changed (deliberate): the push is still synchronous on the request path
+(now <= ~0.5 s) and a pending still converges on a later reconcile trigger
+(sidecar refresh / read), never a timer — the documented design.

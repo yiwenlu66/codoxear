@@ -37,6 +37,7 @@ class Manager:
     def __init__(self):
         self.calls = []
         self.ready = True
+        self.alias = ""
 
     def get_session(self, session_id):
         return None
@@ -47,21 +48,22 @@ class Manager:
 
     def edit_session(self, session_id, **kwargs):
         self.calls.append(("edit", session_id, kwargs))
-        return "alias", {"priority_offset": 0.25, "snooze_until": None, "dependency_session_id": None}
+        self.alias = str(kwargs.get("name", "")).strip()
+        return self.alias, {"priority_offset": 0.25, "snooze_until": None, "dependency_session_id": None}
 
     def alias_set(self, session_id, name):
         self.calls.append(("rename", session_id, name))
-        return name.strip()
+        self.alias = name.strip()
+        return self.alias
+
+    # The route re-reads the store after the projection, so the alias a response
+    # reports is what the store holds then, not what the request asked for.
+    def alias_get(self, session_id):
+        return self.alias
 
     def reconcile_session_name(self, session_id):
         self.calls.append(("reconcile_name", session_id))
-        return {"ok": True, "backend": "pi", "reason": "applied", "name": self.get_alias(session_id)}
-
-    def get_alias(self, session_id):
-        for call in reversed(self.calls):
-            if call[0] == "rename" and call[1] == session_id:
-                return call[2].strip()
-        return ""
+        return {"ok": True, "backend": "pi", "reason": "applied", "name": self.alias}
 
     def clear_pending_attachment(self, session_id):
         self.calls.append(("clear_pending", session_id))
@@ -788,3 +790,31 @@ def test_rename_succeeds_even_when_the_title_projection_raises() -> None:
     assert body["name_propagation"]["ok"] is False
     assert body["name_propagation"]["reason"] == "error"
     assert "broker down" in body["name_propagation"]["detail"]
+
+
+def test_rename_route_reports_the_alias_the_store_holds_after_adoption() -> None:
+    """The projection can adopt a terminal title; the response must say so.
+
+    The route used to echo the requested alias captured before the projection
+    ran, so a rename that the projection then overturned reported the name the
+    user asked for while the store held a different one.
+    """
+
+    class AdoptingManager(Manager):
+        def reconcile_session_name(self, session_id):
+            self.alias = "typed in the terminal"
+            return {"ok": True, "backend": "pi", "reason": "adopted", "name": self.alias}
+
+    responses = []
+    manager = AdoptingManager()
+    handle_control_post_route(
+        Handler({"name": "mine"}),
+        path="/api/sessions/s1/rename",
+        manager=manager,
+        deps=_deps(responses),
+        match_session_route=_match_session_route,
+    )
+    status, body = responses[-1]
+    assert status == 200
+    assert body["alias"] == "typed in the terminal"
+    assert body["name_propagation"]["reason"] == "adopted"

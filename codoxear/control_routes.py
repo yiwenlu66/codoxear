@@ -175,7 +175,7 @@ def _handle_edit(handler: Any, *, session_id: str, manager: Any, deps: ControlRo
         deps.json_response(handler, 400, {"error": "name required"})
         return
     try:
-        alias, sidebar_meta = manager.edit_session(
+        _requested_alias, sidebar_meta = manager.edit_session(
             session_id,
             name=name,
             priority_offset=obj.get("priority_offset"),
@@ -189,10 +189,14 @@ def _handle_edit(handler: Any, *, session_id: str, manager: Any, deps: ControlRo
     except ValueError as e:
         deps.json_response(handler, 400, {"error": str(e)})
         return
+    propagation = _propagate_session_name(manager, session_id)
+    # The projection can adopt a terminal title (rule 3), so the alias the store
+    # holds after it ran is the truth, not the one requested.
+    alias = manager.alias_get(session_id)
     deps.json_response(
         handler,
         200,
-        {"ok": True, "alias": alias, **sidebar_meta, "name_propagation": _propagate_session_name(manager, session_id)},
+        {"ok": True, "alias": alias, **sidebar_meta, "name_propagation": propagation},
     )
 
 
@@ -236,17 +240,21 @@ def _handle_rename(handler: Any, *, session_id: str, manager: Any, deps: Control
         deps.json_response(handler, 400, {"error": "name required"})
         return
     try:
-        alias = manager.alias_set(session_id, name)
+        manager.alias_set(session_id, name)
     except KeyError:
         deps.json_response(handler, 404, {"error": "unknown session"})
         return
+    propagation = _propagate_session_name(manager, session_id)
+    # The projection can adopt a terminal title (rule 3), so the alias the store
+    # holds after it ran is the truth, not the one requested.
+    alias = manager.alias_get(session_id)
     deps.json_response(
         handler,
         200,
         {
             "ok": True,
             "alias": alias,
-            "name_propagation": _propagate_session_name(manager, session_id),
+            "name_propagation": propagation,
         },
     )
 
