@@ -20,7 +20,7 @@ cleanup() {
   "${docker[@]}" exec "$container" cat /tmp/rest-off.log > "$artifacts/off-server.log" 2>&1 || true
   "${docker[@]}" exec "$container" cat /tmp/rest-default.log > "$artifacts/default-server.log" 2>&1 || true
   "${docker[@]}" rm -f "$container" >/dev/null 2>&1 || true
-  rm -rf "$root"
+  /bin/rm -rf "$root"
 }
 trap cleanup EXIT
 playwright="$(python3 - <<'PY'

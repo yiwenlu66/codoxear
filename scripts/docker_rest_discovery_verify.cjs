@@ -18,17 +18,21 @@ async function shot(page, name) {
   await page.screenshot({ path: file }); report.screenshots.push(file);
 }
 async function sidebar(page, phone) {
-  if (phone && !await page.evaluate(() => document.body.classList.contains("sidebar-open"))) await page.click("#toggleSidebarBtn");
+  if (!phone) return;
+  if (!await page.evaluate(() => document.body.classList.contains("sidebar-open"))) await page.click("#toggleSidebarBtn");
+  // A click commits intent before the drawer's 140ms transform has settled.
+  // Measure the surface only after it has actually reached the viewport.
+  await page.waitForFunction(() => Math.abs(document.querySelector(".sidebar").getBoundingClientRect().left) < 0.1);
 }
 async function layout(page, selector) {
   return page.locator(selector).evaluate(el => {
     const r = el.getBoundingClientRect();
-    return { width: r.width, left: r.left, right: r.right, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
-      viewport: innerWidth, pageWidth: document.documentElement.scrollWidth, color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor };
+    return { width: r.width, left: r.left, right: r.right, top: r.top, bottom: r.bottom, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+      viewport: innerWidth, viewportHeight: innerHeight, pageWidth: document.documentElement.scrollWidth, color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor };
   });
 }
 function fits(g, label) {
-  assert.ok(g.left >= -1 && g.right <= g.viewport + 1 && g.scrollWidth <= g.clientWidth + 1 && g.pageWidth <= g.viewport + 1, `${label}: ${JSON.stringify(g)}`);
+  assert.ok(g.left >= -1 && g.right <= g.viewport + 1 && g.top >= -1 && g.bottom <= g.viewportHeight + 1 && g.scrollWidth <= g.clientWidth + 1 && g.pageWidth <= g.viewport + 1, `${label}: ${JSON.stringify(g)}`);
 }
 async function main() {
   browser = await chromium.launch({ headless: true });
