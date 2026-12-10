@@ -93,6 +93,7 @@ class ActiveSessionRowFacts:
     final_priority: float
     blocked: bool
     snoozed: bool
+    oar_runtime: str | None = None
     review_comments_rev: float = 0.0
     snoozed_indefinitely: bool = False
     lost: bool = False
@@ -287,6 +288,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "pid": facts.pid,
         "broker_pid": facts.broker_pid,
         "agent_backend": facts.agent_backend,
+        **({"oar_runtime": facts.oar_runtime} if facts.oar_runtime else {}),
         "pi_thinking_command": bool(get_agent_backend(facts.agent_backend).capabilities.settings_control == "pi_bridge" and facts.pi_thinking_command),
         "session_name_control": bool(facts.session_name_control),
         "backend_session_name": facts.backend_session_name,
@@ -488,6 +490,7 @@ def build_active_session_rows_snapshot(
                     pid=s.codex_pid,
                     broker_pid=s.broker_pid,
                     agent_backend=s.agent_backend,
+                    oar_runtime=s.oar_runtime,
                     owned=s.owned,
                     transport=s.transport,
                     cwd=s.cwd,

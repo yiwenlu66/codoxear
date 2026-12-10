@@ -179,6 +179,7 @@ function requireFunction(value, name) {
 
     function parseNewSessionProviderModelInput(value = modelInput.value) {
       const raw = String(value || "").trim();
+      if (backend() === "oar") return { providerChoice: "", model: raw, providerError: "", providerAbsent: false };
       const choices = newSessionProviderChoices();
       const allowCustomProvider = newSessionAllowsCustomProvider();
       const hasProviders = choices.length > 0 || allowCustomProvider;
@@ -310,7 +311,7 @@ function requireFunction(value, name) {
         if (CodoxearLaunch.sessionAgentBackend(item, defaultsSource()) !== currentBackend) continue;
         const model = typeof item.model === "string" ? item.model.trim() : "";
         if (!model) continue;
-        const prov = CodoxearLaunch.sessionProviderChoice(item);
+        const prov = CodoxearLaunch.sessionProviderChoice(item, defaultsSource());
         const providerChoice = providerChoices.includes(prov) ? prov : "";
         if (!isConfiguredProviderModel(providerChoice, model)) continue;
         addNewSessionModelOption(out, seen, model, { providerChoice, recent: true });
@@ -379,14 +380,14 @@ function requireFunction(value, name) {
       const choices = currentReasoningChoices();
       const next = String(value || "").trim().toLowerCase();
       const fallback = String(CodoxearLaunch.defaultsForAgentBackend(backend(), defaultsSource()).reasoning_effort || "").trim().toLowerCase();
-      const resolved = choices.includes(next) ? next : choices.includes(fallback) ? fallback : choices[0] || "high";
+      const resolved = choices.includes(next) ? next : choices.includes(fallback) ? fallback : choices[0] || (backend() === "oar" ? "" : "high");
       assignReasoningEffort(resolved);
       setPickerButtonContent(reasoningBtn, resolved);
     }
 
     function setNewSessionProvider(value) {
       const currentBackend = backend();
-      const options = CodoxearLaunch.providerChoicesForBackend(currentBackend);
+      const options = CodoxearLaunch.providerChoicesForBackend(currentBackend, defaultsSource());
       const fallback = String(CodoxearLaunch.defaultsForAgentBackend(currentBackend, defaultsSource()).provider_choice || "").trim();
       const next = String(value || "").trim();
       const resolved = options.includes(next) || (next && newSessionAllowsCustomProvider()) ? next : (fallback && options.includes(fallback) ? fallback : options[0] || "");
@@ -427,7 +428,7 @@ function requireFunction(value, name) {
       const backendValue = CodoxearLaunch.sessionAgentBackend(s, defaultsSource());
       const prov = typeof s.model_provider === "string" ? s.model_provider.trim() : "";
       if (backendValue === "pi") return prov;
-      if (backendValue === "cc") return "";
+      if (backendValue === "cc" || backendValue === "oar") return "";
       const explicit = typeof s.provider_choice === "string" ? s.provider_choice.trim() : "";
       if (explicit) return explicit;
       if (!prov) return "";
@@ -451,7 +452,8 @@ function requireFunction(value, name) {
       const providerAbsent = backendValue === "pi" && !prov;
       assignLiteralModelInputValue("");
       assignLaunchPresetProviderAbsent(false);
-      if (model || providerAbsent || acceptsProvider) {
+      if (backendValue === "oar") modelInput.value = model;
+      else if (model || providerAbsent || acceptsProvider) {
         modelInput.value = newSessionProviderModelDisplay(model || "default", acceptsProvider ? prov : "");
         if (!acceptsProvider) {
           assignLiteralModelInputValue(modelInput.value);
@@ -861,8 +863,10 @@ function requireFunction(value, name) {
     // ---- Worktree / tmux UI sync ----
 
     function syncNewSessionTmuxUi() {
+      const supportsTmux = CodoxearLaunch.defaultsForAgentBackend(backend(), defaultsSource()).supports_tmux !== false;
       if (!tmuxAvailable()) tmuxToggle.checked = false;
-      tmuxToggle.disabled = !tmuxAvailable();
+      tmuxToggle.disabled = !supportsTmux || !tmuxAvailable();
+      tmuxField.style.display = supportsTmux ? "" : "none";
       tmuxField.style.opacity = tmuxAvailable() ? "1" : "0.58";
     }
 
@@ -1007,13 +1011,16 @@ function requireFunction(value, name) {
     const nameInput = el("input", { id: "newSessionNameInput", type: "text", placeholder: "session-name", autocomplete: "off", spellcheck: "false", autocorrect: "off", autocapitalize: "off" });
     const modelInput = el("input", { id: "newSessionModelInput", type: "text", placeholder: "Provider/model", autocomplete: "off", spellcheck: "false", autocorrect: "off", autocapitalize: "off", role: "combobox", "aria-autocomplete": "list", "aria-controls": "newSessionModelMenu", "aria-expanded": "false" });
     const modelMenu = el("div", { id: "newSessionModelMenu", class: "filePickerMenu dialogPickerMenu cwdSuggestionMenu", role: "listbox" });
-    const modelField = el("div", { class: "pickerField comboboxField cwdComboboxField", id: "newSessionModelField" }, [el("span", { class: "cwdComboboxIcon", html: iconSvg("chevronDown"), "aria-hidden": "true" }), modelInput, modelMenu]);
+    const modelChevron = el("span", { class: "cwdComboboxIcon", html: iconSvg("chevronDown"), "aria-hidden": "true" });
+    const modelField = el("div", { class: "pickerField comboboxField cwdComboboxField", id: "newSessionModelField" }, [modelChevron, modelInput, modelMenu]);
     const modelLabel = el("span", { class: "fieldLabel", text: "Provider / model" });
     const backendTabs = el("div", { class: "agentBackendTabs", id: "newSessionBackendTabs" });
     const backendName = el("span", { class: "agentBackendTabName", id: "newSessionBackendName" });
+    const runtimeLabel = el("div", { id: "newSessionOarRuntime", class: "fieldHint", text: `${CodoxearLaunch.oarRuntimeDisplayName(CodoxearLaunch.OAR_RUNTIME)} (agy)` });
     const reasoningBtn = el("button", { id: "newSessionReasoningBtn", class: "filePickerBtn dialogPickerBtn sidePickerBtn", type: "button", "aria-label": "Choose reasoning effort", "aria-haspopup": "menu", "aria-expanded": "false" });
     const reasoningMenu = el("div", { id: "newSessionReasoningMenu", class: "filePickerMenu dialogPickerMenu" });
     const reasoningField = el("div", { class: "pickerField comboboxField pickerButtonField", id: "newSessionReasoningField" }, [el("span", { class: "cwdComboboxIcon", html: iconSvg("chevronDown"), "aria-hidden": "true" }), reasoningBtn]);
+    const reasoningControl = el("label", { class: "field" }, [el("span", { class: "fieldLabel", text: "Reasoning effort" }), reasoningField]);
     const resumeBtn = el("button", { id: "newSessionResumeBtn", class: "filePickerBtn dialogPickerBtn sidePickerBtn", type: "button", "aria-label": "Choose a conversation to resume", "aria-haspopup": "menu", "aria-expanded": "false" });
     const resumeMenu = el("div", { id: "newSessionResumeMenu", class: "filePickerMenu dialogPickerMenu" });
     const tmuxToggle = el("input", { id: "newSessionTmuxToggle", type: "checkbox" });
@@ -1029,9 +1036,10 @@ function requireFunction(value, name) {
       el("div", { class: "queueHeader" }, [el("div", { class: "newSessionHeaderLead" }, [el("div", { class: "title", text: "New session" }), backendTabs, backendName]), el("div", { class: "actions" }, [closeBtn])]),
       status,
       el("div", { class: "formBody" }, [
+        runtimeLabel,
         el("div", { class: "field" }, [el("div", { class: "sourceWorkspaceHeading" }, [el("label", { class: "fieldLabel", for: "newSessionCwdInput", text: "Working directory" }), sourceButton]), cwdField, cwdHint, sourceContext, sourceStatus, sourceSetup]),
         el("label", { class: "field" }, [el("span", { class: "fieldLabel", text: "Session name" }), nameInput]),
-        el("div", { class: "formGrid newSessionRunConfigRow" }, [el("label", { class: "field" }, [modelLabel, modelField]), el("label", { class: "field" }, [el("span", { class: "fieldLabel", text: "Reasoning effort" }), reasoningField]), fastField]),
+        el("div", { class: "formGrid newSessionRunConfigRow" }, [el("label", { class: "field" }, [modelLabel, modelField]), reasoningControl, fastField]),
         el("label", { class: "field" }, [el("span", { class: "fieldLabel", text: "Resume conversation" }), resumeBtn]),
         el("div", { class: "formGrid newSessionOptionsRow" }, [tmuxField]),
         worktreeField,
@@ -1167,6 +1175,7 @@ function requireFunction(value, name) {
 
     function renderModelMenu() {
       modelMenu.innerHTML = "";
+      if (backend === "oar") return [];
       const items = controller.filteredNewSessionModelOptions();
       const raw = String(modelInput.value || "").trim();
       const configured = String(CodoxearLaunch.defaultsForAgentBackend(backend, defaultsSource()).model || "").trim();
@@ -1231,7 +1240,22 @@ function requireFunction(value, name) {
       const defaults = CodoxearLaunch.defaultsForAgentBackend(backend, defaultsSource());
       const hasProviders = controller.newSessionHasProviderChoices() || controller.newSessionAllowsCustomProvider();
       modelLabel.textContent = hasProviders ? "Provider / model" : "Model";
-      modelInput.placeholder = hasProviders ? "provider/model or model" : "Model";
+      const isOar = backend === "oar";
+      modelInput.placeholder = hasProviders ? "provider/model or model" : isOar ? "Runtime default" : "Model";
+      runtimeLabel.style.display = isOar ? "" : "none";
+      reasoningControl.style.display = !isOar || controller.currentReasoningChoices().length ? "" : "none";
+      modelChevron.style.display = isOar ? "none" : "";
+      for (const className of ["comboboxField", "cwdComboboxField"]) modelField.classList.toggle(className, !isOar);
+      for (const [key, value] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": "newSessionModelMenu" })) {
+        if (isOar) modelInput.removeAttribute(key);
+        else modelInput.setAttribute(key, value);
+      }
+      if (isOar) {
+        dismissModelPicker();
+        modelInput.removeAttribute("aria-expanded");
+        modelInput.removeAttribute("aria-activedescendant");
+      } else modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
+      controller.syncNewSessionTmuxUi();
       fastField.style.display = defaults.supports_fast ? "" : "none";
       if (!defaults.supports_fast) { fast = false; fastToggle.checked = false; }
     }
@@ -1251,7 +1275,7 @@ function requireFunction(value, name) {
         const remembered = controller.rememberedNewSessionProviderModelChoice();
         const pair = remembered || controller.parseNewSessionProviderModelInput(controller.newSessionProviderModelDisplay(modelDefault || "default", provider));
         if (pair.providerChoice && (providers.includes(pair.providerChoice) || controller.newSessionAllowsCustomProvider())) controller.setNewSessionProvider(pair.providerChoice);
-        modelInput.value = controller.newSessionProviderModelDisplay(pair.model || modelDefault || "default", pair.providerAbsent ? "" : pair.providerChoice || provider);
+        modelInput.value = next === "oar" ? remembered?.model || modelDefault : controller.newSessionProviderModelDisplay(pair.model || modelDefault || "default", pair.providerAbsent ? "" : pair.providerChoice || provider);
         literalModelInputValue = pair.providerAbsent ? modelInput.value : "";
         launchPresetProviderAbsent = Boolean(pair.providerAbsent);
         browseRestoreText = null;
@@ -1269,7 +1293,8 @@ function requireFunction(value, name) {
       syncSourceContext();
       cwdMenu.classList.toggle("open", cwdMenuOpen); cwdField.classList.toggle("active", cwdMenuOpen); modelMenu.classList.toggle("open", modelMenuOpen); reasoningMenu.classList.toggle("open", reasoningMenuOpen); resumeMenu.classList.toggle("open", resumeMenuOpen);
       cwdInput.setAttribute("aria-expanded", cwdMenuOpen ? "true" : "false"); if (!cwdMenuOpen && cwdMenuFocus < 0) cwdInput.removeAttribute("aria-activedescendant");
-      modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false"); if (!modelMenuOpen && modelMenuFocus < 0) modelInput.removeAttribute("aria-activedescendant");
+      if (backend !== "oar") modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
+      if (!modelMenuOpen && modelMenuFocus < 0) modelInput.removeAttribute("aria-activedescendant");
       reasoningBtn.setAttribute("aria-expanded", reasoningMenuOpen ? "true" : "false"); resumeBtn.setAttribute("aria-expanded", resumeMenuOpen ? "true" : "false");
       if (cwdMenuOpen) positionDialogMenu(cwdMenu, cwdInput); if (modelMenuOpen) positionDialogMenu(modelMenu, modelInput); if (reasoningMenuOpen) positionDialogMenu(reasoningMenu, reasoningBtn); if (resumeMenuOpen) positionDialogMenu(resumeMenu, resumeBtn);
     }
@@ -1296,7 +1321,7 @@ function requireFunction(value, name) {
       tmuxToggle.checked = tmuxAvailable(); worktreeToggle.checked = false; worktreeInput.value = ""; worktreeInput.disabled = true; worktreeInput.style.display = "none"; worktreeField.style.display = "none"; closeMenus(); controller.renderRecentCwdMenu(); setBackend(initialBackend, { resetSelections: true }); if (like) controller.applyNewSessionLaunchPreset(like); controller.renderNewSessionResumeMenu();
       if (launchPreset) {
         controller.setNewSessionProvider(launchPreset.providerAbsent ? "" : launchPreset.providerChoice);
-        modelInput.value = controller.newSessionProviderModelDisplay(launchPreset.model, launchPreset.providerAbsent ? "" : launchPreset.providerChoice);
+        modelInput.value = backend === "oar" ? launchPreset.model : controller.newSessionProviderModelDisplay(launchPreset.model, launchPreset.providerAbsent ? "" : launchPreset.providerChoice);
         literalModelInputValue = launchPreset.providerAbsent ? modelInput.value : "";
         launchPresetProviderAbsent = !!launchPreset.providerAbsent;
         controller.setNewSessionReasoningEffort(launchPreset.reasoningEffort);
@@ -1356,9 +1381,9 @@ function requireFunction(value, name) {
       restoreBrowseModelSelection();
       const parsed = controller.syncNewSessionProviderFromModelInput();
       if (parsed.providerError) { status.textContent = parsed.providerError; return; }
-      const providerChoice = String(parsed.providerAbsent ? "" : parsed.providerChoice || provider || "").trim(); const model = String(parsed.model || "default").trim() || "default";
+      const providerChoice = String(parsed.providerAbsent ? "" : parsed.providerChoice || provider || "").trim(); const model = parsed.model;
       CodoxearLaunch.rememberProviderModelChoice(agentBackend, providerChoice, model, { providerAbsent: Boolean(parsed.providerAbsent), defaultsSource: defaultsSource() });
-      const resumeSessionId = (controller.currentResumeSelection() || {}).session_id || null; const createInTmux = !!tmuxToggle.checked; const worktreeBranch = !resumeSessionId && worktreeToggle.checked ? String(worktreeInput.value || "").trim() : null;
+      const resumeSessionId = (controller.currentResumeSelection() || {}).session_id || null; const createInTmux = !tmuxToggle.disabled && !!tmuxToggle.checked; const worktreeBranch = !resumeSessionId && worktreeToggle.checked ? String(worktreeInput.value || "").trim() : null;
       if (worktreeToggle.checked && !worktreeBranch) { status.textContent = "Branch name is required."; return; }
       const launchRecord = { backend: agentBackend, providerChoice, model, providerAbsent: Boolean(parsed.providerAbsent), reasoningEffort, fast, tmux: createInTmux };
       status.textContent = resumeSessionId ? "Resuming..." : worktreeBranch ? "Creating worktree..." : createInTmux ? "Starting in tmux..." : "Starting...";
@@ -1386,20 +1411,21 @@ function requireFunction(value, name) {
     cwdInput.oninput = () => { cwdEditSeq += 1; syncSourceContext(); cwdTabSeq += 1; cwdMenuFocusMoved = false; controller.setCwdArrowPending(false); cwdQueryDirty = true; cwdBrowseRestore = null; cwdMenuFocus = -1; controller.setNewSessionCwdError(""); controller.syncNewSessionNamePlaceholder(); controller.renderRecentCwdMenu(); cwdMenuOpen = true; dismissModelPicker(); controller.scheduleNewSessionResumeLoad(); applyDialogMenus(); };
     cwdInput.onblur = () => { cwdTabSeq += 1; win.requestAnimationFrame(() => { if (!cwdField.contains(doc.activeElement)) { dismissCwdPicker(); applyDialogMenus(); } }); };
     cwdInput.onkeydown = (event) => { const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !cwdMenuOpen) beginCwdBrowse(); const items = controller.renderRecentCwdMenu(); if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) { event.preventDefault(); const typedRaw = String(cwdInput.value || ""); const typed = typedRaw.trim(); const seq = ++cwdTabSeq; const stillCurrent = () => seq === cwdTabSeq && String(cwdInput.value || "") === typedRaw; const advance = () => { if (!stillCurrent() || doc.activeElement !== cwdInput) return; if (cwdMenuOpen) { dismissCwdPicker(); applyDialogMenus(); } try { nameInput.focus(); } catch (_) { CodoxearPathCompletion.focusNextControl(cwdInput, { container: root }); } }; const applyPlan = (plan) => { if (!stillCurrent()) return; if (plan && typeof plan.apply === "string") { try { applyCwdCompletionValue(plan.apply, { fromRow: Boolean(plan.fromRow) }); return; } catch (_) {} } advance(); }; void controller.resolveCwdTab(typed).then(applyPlan, advance); return; } if (arrow) { if (!items.length) { controller.setCwdArrowPending(true); cwdMenuFocusMoved = true; cwdMenuOpen = true; controller.flushFilesystemCwdLoad(); applyDialogMenus(); return; } event.preventDefault(); cwdTabSeq += 1; cwdMenuFocusMoved = true; cwdMenuOpen = true; dismissModelPicker(); resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; cwdMenuFocus = cwdMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (cwdMenuFocus + delta + items.length) % items.length; controller.renderRecentCwdMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionCwdOption-${cwdMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && cwdMenuOpen && cwdMenuFocus >= 0 && items[cwdMenuFocus]) { event.preventDefault(); controller.applyNewSessionCwdSuggestion(items[cwdMenuFocus].cwd); return; } if (event.key === "Escape" && cwdMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissCwdPicker(); applyDialogMenus(); } };
-    modelInput.onclick = () => { beginModelBrowse(); renderModelMenu(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; applyDialogMenus(); };
+    modelInput.onclick = () => { if (backend === "oar") return; beginModelBrowse(); renderModelMenu(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; applyDialogMenus(); };
     // The first edit of a committed pair replaces it: clearing here means the
     // typed character or paste lands in an empty field instead of appending to
     // "model · provider" (which parsed to a garbage model id).
     modelInput.onbeforeinput = (event) => {
+      if (backend === "oar") return;
       const inputType = String(event && event.inputType || "");
       if (!inputType.startsWith("insert") && !inputType.startsWith("delete")) return;
       if (modelFieldHoldsCommittedSelection()) modelInput.value = "";
       browseRestoreText = null;
       modelQueryDirty = true;
     };
-    modelInput.oninput = () => { modelQueryDirty = true; browseRestoreText = null; literalModelInputValue = ""; launchPresetProviderAbsent = false; modelMenuFocus = -1; controller.syncNewSessionProviderFromModelInput(); renderModelMenu(); controller.setNewSessionReasoningEffort(reasoningEffort); renderReasoningMenu(); modelMenuOpen = true; reasoningMenuOpen = false; applyDialogMenus(); };
+    modelInput.oninput = () => { if (backend === "oar") return; modelQueryDirty = true; browseRestoreText = null; literalModelInputValue = ""; launchPresetProviderAbsent = false; modelMenuFocus = -1; controller.syncNewSessionProviderFromModelInput(); renderModelMenu(); controller.setNewSessionReasoningEffort(reasoningEffort); renderReasoningMenu(); modelMenuOpen = true; reasoningMenuOpen = false; applyDialogMenus(); };
     modelInput.onblur = () => win.requestAnimationFrame(() => { if (!modelField.contains(doc.activeElement)) { dismissModelPicker(); applyDialogMenus(); } });
-    modelInput.onkeydown = (event) => { const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !modelMenuOpen) beginModelBrowse(); const items = renderModelMenu(); if (arrow) { if (!items.length) return; event.preventDefault(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; modelMenuFocus = modelMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (modelMenuFocus + delta + items.length) % items.length; renderModelMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionModelOption-${modelMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && modelMenuOpen && modelMenuFocus >= 0 && items[modelMenuFocus]) { event.preventDefault(); chooseModel(items[modelMenuFocus]); return; } if (event.key === "Escape" && modelMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); applyDialogMenus(); } else if (event.key === "Tab" && modelMenuOpen) { dismissModelPicker(); applyDialogMenus(); } };
+    modelInput.onkeydown = (event) => { if (backend === "oar") return; const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !modelMenuOpen) beginModelBrowse(); const items = renderModelMenu(); if (arrow) { if (!items.length) return; event.preventDefault(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; modelMenuFocus = modelMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (modelMenuFocus + delta + items.length) % items.length; renderModelMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionModelOption-${modelMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && modelMenuOpen && modelMenuFocus >= 0 && items[modelMenuFocus]) { event.preventDefault(); chooseModel(items[modelMenuFocus]); return; } if (event.key === "Escape" && modelMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); applyDialogMenus(); } else if (event.key === "Tab" && modelMenuOpen) { dismissModelPicker(); applyDialogMenus(); } };
     worktreeToggle.onchange = () => { controller.syncNewSessionWorktreeUi(); if (worktreeToggle.checked) worktreeInput.focus(); }; worktreeInput.oninput = () => controller.syncNewSessionWorktreeUi(); fastToggle.onchange = () => { fast = !!fastToggle.checked; };
     reasoningBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); dismissCwdPicker(); renderReasoningMenu(); reasoningMenuOpen = !reasoningMenuOpen; resumeMenuOpen = false; applyDialogMenus(); };
     startBtn.onclick = start;
@@ -1416,7 +1442,6 @@ function requireFunction(value, name) {
     function refreshDefaults() {
       if (!isModalTargetOpen(viewer)) return;
       const text = String(status.textContent || "").trim();
-      controller.syncNewSessionTmuxUi();
       if (JSON.stringify(CodoxearLaunch.backendMetadata(defaultsSource())) !== renderedBackendMetadata) renderBackendTabs();
       renderModelMenu();
       renderReasoningMenu();

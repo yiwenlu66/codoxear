@@ -23,7 +23,7 @@ function createQuickSessionController(options = {}) {
 
   const launchChoice = () => CodoxearLaunch.loadLastLaunch(sessionCatalog.get("newSessionDefaults"), sessionCatalog.get("tmuxAvailable"));
   function description(record) {
-    return `${CodoxearLaunch.agentBackendDisplayName(record.backend, sessionCatalog.get("newSessionDefaults"))} · ${record.model} · ${record.reasoningEffort}`;
+    return [CodoxearLaunch.agentBackendDisplayName(record.backend, sessionCatalog.get("newSessionDefaults")), record.model, record.reasoningEffort].filter(Boolean).join(" · ");
   }
   function pendingWorkspaceName(run) {
     return run && run.reserved && run.reserved.name ? run.reserved.name : "a fresh workspace";

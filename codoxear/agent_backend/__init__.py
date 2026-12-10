@@ -118,7 +118,10 @@ OAR_BACKEND = OarBackend(
     capabilities=BackendCapabilities(
         transcript_row_types=("oar_event",),
         reasoning_effort_format="native",
+        supports_headless=True,
+        exposed_in_ui=True,
         display_name="OAR",
+        logo_path="/static/oar-logo.svg",
     ),
 )
 

@@ -1,4 +1,5 @@
 
+import * as CodoxearLaunch from "./app_launch.js";
 import * as CodoxearSidebarDrag from "./app_sidebar_drag.js";
 
   function requireFunction(value, name) {
@@ -535,11 +536,14 @@ import * as CodoxearSidebarDrag from "./app_sidebar_drag.js";
           ].filter(Boolean));
           const badgesWrap = el("div", { class: "sessionBadges" }, badges);
           const backend = sessionAgentBackend(session);
+          const backendName = agentBackendDisplayName(backend);
+          const runtimeName = backend === "oar" ? CodoxearLaunch.oarRuntimeDisplayName(session.oar_runtime) : "";
           const metaItems = [
-            el("img", { class: "sessionBackendStatusIcon", src: agentBackendLogoPath(backend), alt: `${agentBackendDisplayName(backend)} logo`, width: "12", height: "12" }),
+            el("img", { class: "sessionBackendStatusIcon", src: agentBackendLogoPath(backend), alt: `${backendName} logo`, width: "12", height: "12" }),
             el("span", { class: `ownerBadge ownerIconBadge ${session.transport === "tmux" ? "owner-tmux" : session.owned ? "owner-web" : "owner-terminal"}`, html: iconSvg(sessionLaunchIcon(session)), title: sessionLaunchLabel(session) }),
           ];
           const metadataSegments = [
+            runtimeName ? el("span", { class: "sidebarMetaLabel", text: `${backendName} · ${runtimeName}` }) : null,
             el("span", { class: "sidebarMetaLabel", text: stateText }),
             modelText
               ? el("span", { class: "sidebarMetaData" }, [

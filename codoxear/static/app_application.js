@@ -365,14 +365,14 @@ const global = window;
       function normalizeAgentBackendName(value, defaultsSource = null) {
         return CodoxearLaunch.normalizeAgentBackendName(value, defaultsSource);
       }
-      function agentBackendDisplayName(value) {
-        return CodoxearLaunch.agentBackendDisplayName(value);
+      function agentBackendDisplayName(value, defaultsSource = null) {
+        return CodoxearLaunch.agentBackendDisplayName(value, defaultsSource);
       }
-      function agentBackendLogoPath(value) {
-        return CodoxearLaunch.agentBackendLogoPath(value);
+      function agentBackendLogoPath(value, defaultsSource = null) {
+        return CodoxearLaunch.agentBackendLogoPath(value, defaultsSource);
       }
-      function sessionAgentBackend(session) {
-        return CodoxearLaunch.sessionAgentBackend(session);
+      function sessionAgentBackend(session, defaultsSource = null) {
+        return CodoxearLaunch.sessionAgentBackend(session, defaultsSource);
       }
       function legacyCodexLaunchDefaults(seed = {}) {
         return CodoxearLaunch.legacyCodexLaunchDefaults(seed);
@@ -398,11 +398,11 @@ const global = window;
         return CodoxearSessionHelpers.sessionIsFast(s);
       }
 
-      function providerChoiceToSettings(choice, agentBackend = "codex") {
-        return CodoxearLaunch.providerChoiceToSettings(choice, agentBackend);
+      function providerChoiceToSettings(choice, agentBackend = "codex", defaultsSource = null) {
+        return CodoxearLaunch.providerChoiceToSettings(choice, agentBackend, defaultsSource);
       }
-      function sessionProviderChoice(session) {
-        return CodoxearLaunch.sessionProviderChoice(session);
+      function sessionProviderChoice(session, defaultsSource = null) {
+        return CodoxearLaunch.sessionProviderChoice(session, defaultsSource);
       }
       function modelOptionMatches(option, query) {
         return CodoxearLaunch.modelOptionMatches(option, query);

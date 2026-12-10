@@ -68,6 +68,7 @@ class Session:
     reasoning_effort: str | None = None
     service_tier: str | None = None
     transport: str | None = None
+    oar_runtime: str | None = None
     tmux_session: str | None = None
     tmux_window: str | None = None
     launch_id: str | None = None

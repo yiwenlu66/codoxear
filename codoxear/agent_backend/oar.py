@@ -12,6 +12,13 @@ from .base import AgentBackend
 class OarBackend(AgentBackend):
     """Headless host-backed OAR adapter."""
 
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        # Antigravity chooses its own model and effort unless the user supplies one.
+        return self.fallback_launch_defaults()
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        return {"supports_tmux": self.capabilities.supports_tmux}
+
     def home(self, env: dict[str, str] | None = None) -> Path:
         return resolve_default_app_dir(legacy_warned=False).app_dir
 
