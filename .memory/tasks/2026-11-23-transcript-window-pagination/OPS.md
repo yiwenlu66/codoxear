@@ -71,3 +71,42 @@
   OLDER_AUTO_COOLDOWN_MS=450, OLDER_PAGE_LIMIT=60, CHAT_DOM_WINDOW=260,
   history slack 320, INIT_PAGE_LIMIT=24; endpoint maxima: history limit 200,
   window before/after 100 (right_limit = after+1).
+- 2026-12-10T10:55Z: Branch `transcript-continuous-scroll` created from main
+  `0c1f8730` in a separate worktree `/tmp/codoxear-paging-wt` (the shared checkout
+  is being edited by other sessions). Implementation split into a server half and
+  a client half.
+- 2026-12-10T11:05Z: Server half (delegated, reviewed): `GET
+  /api/sessions/<id>/messages/newer?cursor&limit` — forward read via
+  `iter_positioned_chat_events_forward`, skips the anchor row, reports
+  `has_newer`, mints `live_cursor` when the chunk reaches the bound log's end;
+  `messages/window` now also returns `live_cursor` at that edge. Cursor decode is
+  lenient like history/window; EOF of a *rotated* file reports `has_newer: true`
+  and no live cursor (the bound log continues elsewhere) — added because the
+  strict decode would have 409'd forward paging from a search hit in an older
+  file. Tests: tests/test_messages_newer.py (13).
+- 2026-12-10T11:20Z: Client half: `beginNewerLoad`/`appendNewerEvents` in the view
+  (append below, dedupe by message id, trim above the viewport, tail fact from
+  `has_newer`), `loadNewerMessages` + `attachTail` in message history, prefetch
+  triggers at `2 × clientHeight` on both edges with a chain after every page,
+  `trimRenderedRows` now removes only rows entirely outside the viewport, the
+  in-flight turn and pending echo gated on the tail fact, dropped live events no
+  longer marked seen, `sendText` installs the tail before the echo, `jumpToLatest`
+  became `attachTail` (no claim-then-reload). Kept `renderedAtLiveTail` as the
+  fact and `LIVE`/`BROWSING` as states to avoid colliding with the unread-ack /
+  position-controller work that landed in the same files.
+- 2026-12-10T11:45Z: Browser verification harness built against the pre-fix tree
+  and then the fixed tree (delegated): `tests/fixtures/paging_broker.py` (700-message
+  synthetic Pi log, turn left open by an unanswered final user row) +
+  `scripts/docker_transcript_paging_verify.sh` (real browser, port 19681, rAF
+  sampler with per-frame residual accounting). RED at `0c1f8730`: downward
+  scrolling stuck at m576 after 21 812 px, working row present with the tail out
+  of the DOM, `messages/newer` 404. GREEN at `4d7fc9a9`: 12/12 checks, last row
+  m700 by scrolling and by the jump control, max unexplained viewport movement
+  0.38 px each direction.
+- 2026-12-10T11:50Z: Harness found a real stall the unit tests could not: in a
+  burst/pause scroll the auto older loader requested and then immediately
+  cancelled (50 px in flight vs a 48 px cancel rule), repeated for 2400 frames,
+  while the manual Load-older button still worked. Fixed by cancelling only on
+  movement *away* from the region (downward, past the prefetch margin) and
+  removing the 48 px / 1 px constants that no longer had a reader.
+  tests/test_chat_transcript_runtime.py pins both directions.

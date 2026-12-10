@@ -370,10 +370,15 @@ control, `G`, and send-from-history.
    tail. Recorded as a known limit rather than faked.
 
 **Verification.** `tests/test_transcript_forward_paging.py` (prefetch margins,
-append-below geometry, attach transition, in-flight-turn gating),
+append-below geometry, attach transition, in-flight-turn gating; plus the
+integrated path: paging past the window cap detaches the tail and removes the
+in-flight turn, and the page that ends the log brings it back),
 `tests/test_messages_newer.py` (route contract incl. the rotated-file rule),
 send-from-history ordering, and `scripts/docker_transcript_paging_verify.sh`:
-a 700-message fixture driven in a real browser, asserting ≤3 px residual viewport
-movement across every chunk, a working row absent while the tail is out of the
-DOM and present as the last row at the end, and continuous downward scrolling
-from 380 rows deep reaching `m700`.
+a 700-message synthetic Pi session driven in a real browser, asserting
+`A.start-at-live-tail`, `A.tail-out-of-dom`, `A.no-visual-jump` (≤3 px residual),
+`A.no-working-row-at-depth`, `B.reaches-last-message`, `B.working-row-last`,
+`B.no-visual-jump`, `api.messages-newer`, `jump.starts-detached`,
+`jump.lands-on-live-tail`, and no page/console/HTTP errors. Measured on the
+shipped tree: 0.38 px residual in both directions, downward scroll reaches `m700`
+from a detached window, working row present only at the end.

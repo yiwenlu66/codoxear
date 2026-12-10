@@ -52,10 +52,25 @@ being tail-anchored, not a feature.
 - Placing the working bubble by row choice — no row in an end-less slice means
   "the agent is working here".
 
+## What shipped
+Forward paging + prefetch + off-screen-only trimming + an end-of-log gate for
+every tail-owned row (`renderedAtLiveTail` kept as the fact), and one
+`attachTail()` behind jump/G/send. The requirement's acceptance boundary is the
+browser harness: no viewport jump across chunks (0.38 px measured), a working row
+only where the conversation ends, and downward scrolling that reaches the last
+message from 380 rows deep. Two deviations from the design are recorded in
+TRANSCRIPT_WINDOW_PLAN.md §14 (one bool instead of two edge flags; states kept).
+
 ## Residual uncertainty (ranked)
-1. Browser behaviour of trimming during momentum scrolling (iOS) and whether the
-   compensation is exact under late image layout — M3, arbitrated by the Docker
-   acceptance script; only row identity/order is proven so far (stub DOM, no layout).
+1. Browser behaviour of trimming during momentum scrolling (iOS) and late image
+   layout re-anchoring: desktop Chromium is now covered by the harness (0.38 px
+   residual); mobile momentum scrolling is not.
 2. Pixel margins/chunk sizes — tuning, measured in the acceptance script.
 3. Scrollbar thumb motion when chunks are added (inherent to windowed rendering
    without height estimation); accepted, to be eyeballed in the browser.
+4. The prefetch margin (2 viewports) and page size (60 rows) are tuned only
+   against the 700-message fixture at 1280×800; a much taller viewport or a slow
+   link changes where the margin sits, though not the correctness argument.
+5. A rotated-log forward page stops paging (backoff) instead of continuing across
+   files; the jump control still installs the bound tail. Multi-file paging has no
+   server primitive yet.
