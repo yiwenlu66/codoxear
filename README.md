@@ -329,6 +329,28 @@ Keep `piox` or web launch for the full integration. The broker owns a PTY: it ca
 - **Slash-command completion.** Type `/` in the composer to browse and filter the browser-safe commands advertised for the selected backend.
 - **Markdown rendering.** Assistant messages render with the `marked` library, preserve single line breaks, support clickable file-reference links (bare paths, `./relative` paths, and `file://` URLs to this machine, with `#L73-L82` / `:73` line anchors) and KaTeX math, and include per-code-block copy buttons. Rendered image dimensions are cached locally to prevent layout jumps on later renders.
 - **Paper design language.** A square, high-contrast warm-charcoal/paper interface (`#2f2b26` ink, paper white, warm wash) with ink-on-paper primaries, square state dots, transparent backdrops without dimming, and no decorative shadows. Chrome controls stay visually compact while touch hit areas reach 44px; composer and dialog controls grow to 44px on touch screens.
+- **Rest mode.** An opt-in nightly window during which the browser cannot use Codoxear while every broker, agent, queue and unattended session keeps running. See [Rest mode](#rest-mode).
+
+## Rest mode
+
+Codoxear can remove *your* access for a configured nightly window without touching your agents. It exists because this is a turn-based tool built for exactly the hours you should be asleep: the compulsion is the check-in loop (send → wait → check the sidebar → send), not minutes on screen.
+
+The schedule is **environment-only, by design**. A boundary you can edit from the app is not a boundary, so there is no UI to change it, shorten it or disable it. It is **off until you configure it** — an unattended update never starts locking you out.
+
+```sh
+# ~/.env, then restart the server
+CODOXEAR_REST_WINDOW=00:00-07:00     # or `default` (= 00:00-07:00)
+CODOXEAR_REST_WARN_MINUTES=30        # wind-down notice; 30 is the floor
+CODOXEAR_REST_UNLOCK_DELAY_SECONDS=180
+```
+
+Times are server local time, and a window may wrap midnight (`23:30-06:45`). Unset or empty disables the feature; a malformed value stops the server at startup instead of silently disabling it. While unconfigured, the app shows a one-time notice and a read-only Rest mode row in Settings naming the variable to set.
+
+**What you see.** 30 minutes before the window a quiet strip appears under the top bar; at 5 minutes it turns urgent (`send your last instruction`). At the boundary, any open page switches to a rest screen without a reload — no session list, no transcripts, no notifications, no voice, and open live streams end. At the end of the window the app reopens by itself. The next morning, one dismissible card above the session list summarizes what ran overnight and lists the previous night's unlocks, with no prompt sent to any agent.
+
+**Emergency bypass.** Tap *Emergency unlock*, wait, then type why. The wait (default 3 minutes) is enforced by the server, so reloading, opening another device, or restarting the page does not reset it. A 3 a.m. impulse rarely survives three minutes; a production incident does. Unlocks are logged, and the app then offers *Back to rest* in one tap — leaving costs minutes, returning costs nothing.
+
+**What it does not stop.** Anyone with shell access can stop the server, edit `~/.local/share/codoxear/rest_mode.json`, or move the system clock. Rest mode records those instead of pretending to prevent them: a server start inside a closed window and a backward clock jump appear in the next morning's summary. If you want a firmer wall, enforce it below this app (router schedule, DNS block, or the host's firewall) — Codoxear is one layer, not the only one.
 
 ## Keyboard shortcuts
 
@@ -404,6 +426,9 @@ Set these in `.env` (or in the process environment):
 - `CODEX_WEB_GIT_CHANGED_FILES_MAX` (default `400`)
 - `CODEX_WEB_FD_POLL_SECONDS` (default `1.0`) - how often the broker scans `/proc` to detect the active `rollout-*.jsonl`
 - `CODOXEAR_UPDATE_COMMAND` (default empty) — shell command the server runs to apply a self-update (see [Self-update](#self-update) below)
+- `CODOXEAR_REST_WINDOW` (default empty = disabled) — nightly rest window in server local time, `HH:MM-HH:MM`, may wrap midnight; `default` means `00:00-07:00` (see [Rest mode](#rest-mode))
+- `CODOXEAR_REST_WARN_MINUTES` (default `30`, minimum `30`) — how long before the window the wind-down notice appears
+- `CODOXEAR_REST_UNLOCK_DELAY_SECONDS` (default `180`) — server-enforced wait before an emergency unlock can be confirmed
 
 Runtime state is stored under `~/.local/share/codoxear` (legacy `~/.local/share/codex-web` is no longer used).
 
