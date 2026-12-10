@@ -225,3 +225,16 @@ await scenario('browse','/source');
 await scenario('type','/typed');
 await scenario('select','/other');
 """)
+
+
+def test_backend_metadata_drives_launch_helpers():
+    run(r"""
+      const source={backend_metadata:[{name:'pi',display_name:'Pi',logo_path:'/static/pi.svg'},
+        {name:'future',display_name:'Future agent',logo_path:'/static/future.svg'}],
+        backends:{future:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
+      assert.equal(L.normalizeAgentBackendName('future',source),'future');
+      assert.equal(L.agentBackendDisplayName('future',source),'Future agent');
+      assert.equal(L.agentBackendLogoPath('future',source),'/static/future.svg');
+      assert.equal(L.defaultsForAgentBackend('future',source).model,'m');
+      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','codex','cc']);
+    """)

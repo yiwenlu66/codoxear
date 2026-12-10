@@ -362,8 +362,8 @@ const global = window;
         return transcriptExportTooLargeCopyMessage(err) || `copy failed: ${err && err.message ? err.message : "unknown error"}`;
       }
 
-      function normalizeAgentBackendName(value) {
-        return CodoxearLaunch.normalizeAgentBackendName(value);
+      function normalizeAgentBackendName(value, defaultsSource = null) {
+        return CodoxearLaunch.normalizeAgentBackendName(value, defaultsSource);
       }
       function agentBackendDisplayName(value) {
         return CodoxearLaunch.agentBackendDisplayName(value);

@@ -380,7 +380,7 @@
         return null;
       }
       try {
-        const backend = normalizeAgentBackendName(agentBackend);
+        const backend = normalizeAgentBackendName(agentBackend, sessionCatalog.get("newSessionDefaults"));
         const modeLabel = resumeSessionId ? "resuming..." : worktreeBranch ? "creating worktree..." : createInTmux ? "starting in tmux..." : "starting...";
         const alias = String(sessionName || "").trim();
         const providerName = String(providerChoice || "").trim();

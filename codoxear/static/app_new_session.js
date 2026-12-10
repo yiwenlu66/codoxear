@@ -161,7 +161,7 @@ function requireFunction(value, name) {
       if (!choices.length) return "";
       const defaults = CodoxearLaunch.defaultsForAgentBackend(backend(), defaultsSource());
       const configured = typeof defaults.provider_choice === "string" ? defaults.provider_choice.trim() : "";
-      const remembered = CodoxearLaunch.loadRememberedProviderChoice(backend());
+      const remembered = CodoxearLaunch.loadRememberedProviderChoice(backend(), defaultsSource());
       if (remembered && choices.includes(remembered)) return remembered;
       if (configured && choices.includes(configured)) return configured;
       const currentProvider = provider();
@@ -208,7 +208,7 @@ function requireFunction(value, name) {
     }
 
     function rememberedNewSessionProviderModelChoice() {
-      const remembered = CodoxearLaunch.loadRememberedProviderModelChoice(backend());
+      const remembered = CodoxearLaunch.loadRememberedProviderModelChoice(backend(), defaultsSource());
       if (!remembered) return null;
       const absent = CodoxearLaunch.rememberedProviderModelAbsentChoice(remembered);
       if (absent) return absent;
@@ -223,7 +223,7 @@ function requireFunction(value, name) {
       const defaults = defaultsSource();
       const warnings = defaults && typeof defaults === "object" && defaults.warnings && typeof defaults.warnings === "object" ? defaults.warnings : null;
       if (!warnings) return "";
-      const names = Object.keys(warnings).map(CodoxearLaunch.agentBackendDisplayName).filter(Boolean);
+      const names = Object.keys(warnings).map((name) => CodoxearLaunch.agentBackendDisplayName(name, defaultsSource())).filter(Boolean);
       if (!names.length) return "";
       return `Launch defaults degraded for ${names.join(", ")}; using safe defaults.`;
     }
@@ -307,7 +307,7 @@ function requireFunction(value, name) {
       };
       if (configuredDefault && configuredDefaultBelongsToProvider) addNewSessionModelOption(out, seen, configuredDefault, { providerChoice: activeProvider, configured: true });
       for (const item of latestSessions()) {
-        if (CodoxearLaunch.sessionAgentBackend(item) !== currentBackend) continue;
+        if (CodoxearLaunch.sessionAgentBackend(item, defaultsSource()) !== currentBackend) continue;
         const model = typeof item.model === "string" ? item.model.trim() : "";
         if (!model) continue;
         const prov = CodoxearLaunch.sessionProviderChoice(item);
@@ -391,7 +391,7 @@ function requireFunction(value, name) {
       const next = String(value || "").trim();
       const resolved = options.includes(next) || (next && newSessionAllowsCustomProvider()) ? next : (fallback && options.includes(fallback) ? fallback : options[0] || "");
       assignProvider(resolved);
-      CodoxearLaunch.rememberProviderChoice(currentBackend, resolved);
+      CodoxearLaunch.rememberProviderChoice(currentBackend, resolved, defaultsSource());
       setNewSessionReasoningEffort(reasoningEffort());
       renderReasoningMenu();
     }
@@ -409,7 +409,7 @@ function requireFunction(value, name) {
         assignLiteralModelInputValue(modelInput.value);
         assignLaunchPresetProviderAbsent(true);
       }
-      CodoxearLaunch.rememberProviderModelChoice(backend(), selectedProvider, item.model || "default", { providerAbsent: Boolean(item.providerAbsent) });
+      CodoxearLaunch.rememberProviderModelChoice(backend(), selectedProvider, item.model || "default", { providerAbsent: Boolean(item.providerAbsent), defaultsSource: defaultsSource() });
       modelField.classList.remove("error");
       closeModelMenu();
       setNewSessionReasoningEffort(reasoningEffort());
@@ -424,7 +424,7 @@ function requireFunction(value, name) {
 
     function launchPresetProviderChoice(s) {
       if (!s || typeof s !== "object") return "";
-      const backendValue = CodoxearLaunch.sessionAgentBackend(s);
+      const backendValue = CodoxearLaunch.sessionAgentBackend(s, defaultsSource());
       const prov = typeof s.model_provider === "string" ? s.model_provider.trim() : "";
       if (backendValue === "pi") return prov;
       if (backendValue === "cc") return "";
@@ -441,7 +441,7 @@ function requireFunction(value, name) {
     function applyNewSessionLaunchPreset(sessionInfo) {
       const s = sessionInfo && typeof sessionInfo === "object" ? sessionInfo : null;
       if (!s) return false;
-      const backendValue = CodoxearLaunch.sessionAgentBackend(s);
+      const backendValue = CodoxearLaunch.sessionAgentBackend(s, defaultsSource());
       if (backendValue !== backend()) setBackend(backendValue, { resetSelections: true });
       const prov = launchPresetProviderChoice(s);
       const providerChoices = newSessionProviderChoices();
@@ -1212,16 +1212,19 @@ function requireFunction(value, name) {
       tmuxToggle, tmuxField, worktreeToggle, worktreeInput, worktreeField, startBtn,
     });
 
+    let renderedBackendMetadata = "";
     function renderBackendTabs() {
+      renderedBackendMetadata = JSON.stringify(CodoxearLaunch.backendMetadata(defaultsSource()));
       backendTabs.innerHTML = "";
-      for (const value of ["pi", "codex", "cc"]) {
+      for (const item of CodoxearLaunch.backendMetadata(defaultsSource())) {
+        const value = item.name;
         const active = backend === value;
-        const label = CodoxearLaunch.agentBackendDisplayName(value);
-        const btn = el("button", { class: `agentBackendTab${active ? " active" : ""}`, type: "button", title: label, "aria-label": label }, [el("img", { class: "agentBackendTabLogo", src: CodoxearLaunch.agentBackendLogoPath(value), alt: `${label} logo`, width: "20", height: "20" })]);
+        const label = CodoxearLaunch.agentBackendDisplayName(value, defaultsSource());
+        const btn = el("button", { class: `agentBackendTab${active ? " active" : ""}`, type: "button", title: label, "aria-label": label }, [el("img", { class: "agentBackendTabLogo", src: CodoxearLaunch.agentBackendLogoPath(value, defaultsSource()), alt: `${label} logo`, width: "20", height: "20" })]);
         btn.onclick = () => setBackend(value, { resetSelections: true });
         backendTabs.appendChild(btn);
       }
-      backendName.textContent = CodoxearLaunch.agentBackendDisplayName(backend);
+      backendName.textContent = CodoxearLaunch.agentBackendDisplayName(backend, defaultsSource());
     }
 
     function syncRunConfigUi() {
@@ -1234,14 +1237,14 @@ function requireFunction(value, name) {
     }
 
     function setBackend(value, { resetSelections = false } = {}) {
-      const next = CodoxearLaunch.normalizeAgentBackendName(value);
+      const next = CodoxearLaunch.normalizeAgentBackendName(value, defaultsSource());
       const previous = backend;
       backend = next;
-      CodoxearLaunch.rememberBackendChoice(next);
+      CodoxearLaunch.rememberBackendChoice(next, defaultsSource());
       const defaults = CodoxearLaunch.defaultsForAgentBackend(next, defaultsSource());
       const providers = CodoxearLaunch.providerChoicesForBackend(next, defaultsSource());
       const defaultProvider = String(defaults.provider_choice || "").trim();
-      const rememberedProvider = CodoxearLaunch.loadRememberedProviderChoice(next);
+      const rememberedProvider = CodoxearLaunch.loadRememberedProviderChoice(next, defaultsSource());
       controller.setNewSessionProvider((resetSelections || previous !== next || !providers.includes(provider)) ? ((rememberedProvider && providers.includes(rememberedProvider) ? rememberedProvider : "") || defaultProvider || providers[0] || "") : provider);
       const modelDefault = String(defaults.model || "").trim();
       if (resetSelections || previous !== next) {
@@ -1287,7 +1290,7 @@ function requireFunction(value, name) {
       returnFocusEl = opener instanceof HTMLElement ? opener : doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
       prepareModalOpen();
       const initialCwd = typeof cwd === "string" && cwd.trim() ? cwd.trim() : like && like.cwd && like.cwd !== "?" ? like.cwd : current && current.cwd && current.cwd !== "?" ? current.cwd : "";
-      const initialBackend = (launchPreset ? launchPreset.backend : "") || (like ? CodoxearLaunch.sessionAgentBackend(like) : current ? CodoxearLaunch.sessionAgentBackend(current) : "") || CodoxearLaunch.loadRememberedBackendChoice() || CodoxearLaunch.normalizeAgentBackendName(defaultsSource().default_backend);
+      const initialBackend = (launchPreset ? launchPreset.backend : "") || (like ? CodoxearLaunch.sessionAgentBackend(like, defaultsSource()) : current ? CodoxearLaunch.sessionAgentBackend(current, defaultsSource()) : "") || CodoxearLaunch.loadRememberedBackendChoice(defaultsSource()) || CodoxearLaunch.normalizeAgentBackendName(defaultsSource().default_backend, defaultsSource());
       status.textContent = String(statusText || controller.newSessionDefaultsWarningText() || ""); cwdInput.value = initialCwd; nameInput.value = ""; modelInput.value = ""; literalModelInputValue = ""; launchPresetProviderAbsent = false; browseRestoreText = null; modelQueryDirty = false; cwdBrowseRestore = null; cwdQueryDirty = false;
       controller.syncNewSessionNamePlaceholder(); controller.clearNewSessionResumeCandidates(); controller.setNewSessionResumeSelection(null); controller.setNewSessionCwdError(""); controller.clearNewSessionCwdInfo();
       tmuxToggle.checked = tmuxAvailable(); worktreeToggle.checked = false; worktreeInput.value = ""; worktreeInput.disabled = true; worktreeInput.style.display = "none"; worktreeField.style.display = "none"; closeMenus(); controller.renderRecentCwdMenu(); setBackend(initialBackend, { resetSelections: true }); if (like) controller.applyNewSessionLaunchPreset(like); controller.renderNewSessionResumeMenu();
@@ -1354,7 +1357,7 @@ function requireFunction(value, name) {
       const parsed = controller.syncNewSessionProviderFromModelInput();
       if (parsed.providerError) { status.textContent = parsed.providerError; return; }
       const providerChoice = String(parsed.providerAbsent ? "" : parsed.providerChoice || provider || "").trim(); const model = String(parsed.model || "default").trim() || "default";
-      CodoxearLaunch.rememberProviderModelChoice(agentBackend, providerChoice, model, { providerAbsent: Boolean(parsed.providerAbsent) });
+      CodoxearLaunch.rememberProviderModelChoice(agentBackend, providerChoice, model, { providerAbsent: Boolean(parsed.providerAbsent), defaultsSource: defaultsSource() });
       const resumeSessionId = (controller.currentResumeSelection() || {}).session_id || null; const createInTmux = !!tmuxToggle.checked; const worktreeBranch = !resumeSessionId && worktreeToggle.checked ? String(worktreeInput.value || "").trim() : null;
       if (worktreeToggle.checked && !worktreeBranch) { status.textContent = "Branch name is required."; return; }
       const launchRecord = { backend: agentBackend, providerChoice, model, providerAbsent: Boolean(parsed.providerAbsent), reasoningEffort, fast, tmux: createInTmux };
@@ -1414,6 +1417,7 @@ function requireFunction(value, name) {
       if (!isModalTargetOpen(viewer)) return;
       const text = String(status.textContent || "").trim();
       controller.syncNewSessionTmuxUi();
+      if (JSON.stringify(CodoxearLaunch.backendMetadata(defaultsSource())) !== renderedBackendMetadata) renderBackendTabs();
       renderModelMenu();
       renderReasoningMenu();
       syncRunConfigUi();
