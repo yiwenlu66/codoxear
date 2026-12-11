@@ -320,7 +320,7 @@ class SessionNameProjection:
             self._store(key, _record_with_origin({"state": "applied", "name": effective, "attempts": 1, "ts": self.deps.now(), "control": snapshot["control"]}, origin))
             return {"ok": True, "backend": backend, "reason": "applied", "name": effective}
 
-        if reply.get("unsupported") is True or reason in ("unsupported", "unsupported-clear"):
+        if reply.get("error") == "unsupported" or reply.get("unsupported") is True or reason in ("unsupported", "unsupported-clear"):
             # Terminal for this key until the capability or the name changes:
             # an old Pi bridge that later reloads advertises the capability and
             # the next poll retries automatically.
