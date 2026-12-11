@@ -24,6 +24,10 @@ function requireFunction(value, name) {
     const backdrop = el("div", { class: "backdrop", id: "backdrop" });
     const app = el("div", { class: "app" });
     const sidebar = el("div", { class: "sidebar" });
+    const sidebarResizer = el("div", {
+      class: "sidebarResizer", id: "sidebarResizer", role: "separator", "aria-orientation": "vertical",
+      "aria-label": "Resize sidebar", title: "Drag to resize sidebar (double-click to reset)", tabindex: "0",
+    });
     const sessionsWrap = el("div", { class: "sessions", id: "sessions" });
     const sidebarEmptyHint = el("div", { class: "sidebarEmptyHint muted", text: "No sessions yet" });
     const sidebarFooter = el("footer", {}, [
@@ -141,10 +145,10 @@ function requireFunction(value, name) {
     sidebar.appendChild(el("header", {}, [el("div", { class: "title", html: `<svg class="sidebarLogo brandLogo" viewBox="130 92 284 328" data-brand="codoxear" data-logo-motif="dog-ear-terminal" aria-hidden="true" focusable="false"><path class="brandLogoPage" d="M142 104h172l88 88v216H142z" stroke-width="24" stroke-linejoin="round"/><path class="brandLogoFold" d="M314 104v88h88" stroke-width="24" stroke-linejoin="round"/><path class="brandLogoTerminal" d="m204 268 38 36-38 36M270 340h50" fill="none" stroke-width="24" stroke-linecap="square" stroke-linejoin="miter"/></svg>Codoxear` }), sidebarHeaderActions]));
     sidebar.append(sessionsWrap, sidebarFooter);
     main.append(topbar, toast, chatWrap, composer);
-    app.append(sidebar, main, backdrop);
+    app.append(sidebar, sidebarResizer, main, backdrop);
     root.append(app);
 
-    const elements = Object.freeze({ root, app, backdrop, sidebar, sessionsWrap, sidebarEmptyHint, main, chatWrap, chatHeader, chatEmptyState, chat, chatInner, olderWrap, olderBtn, olderRetryBtn, olderError, olderErrorText, bottomSentinel, jumpBtn, chatTimeChip, chatSearchInput, chatSearchPrevBtn, chatSearchNextBtn, chatSearchCloseBtn, chatSearchStatus, chatSearchAllHintEl, chatSearchBar, chatNavRail, commentaryBtn, titleLabel, topMeta, topActions, toast, networkStatus, networkStatusText, toggleSidebarBtn, unattendedBtn, sidebarHeaderActions, voiceHost, diagBtn, prevUserBtn, nextUserBtn, chatSearchBtn, restateBtn, fileBtn, composer, form, textarea, msgPh, modelPicker, imgInput, attachBtn, expandBtn, clearBtn, draftUndoBtn, composerStrip, queueBtn, sendBtn, stagedTray });
+    const elements = Object.freeze({ root, app, backdrop, sidebar, sidebarResizer, sessionsWrap, sidebarEmptyHint, main, chatWrap, chatHeader, chatEmptyState, chat, chatInner, olderWrap, olderBtn, olderRetryBtn, olderError, olderErrorText, bottomSentinel, jumpBtn, chatTimeChip, chatSearchInput, chatSearchPrevBtn, chatSearchNextBtn, chatSearchCloseBtn, chatSearchStatus, chatSearchAllHintEl, chatSearchBar, chatNavRail, commentaryBtn, titleLabel, topMeta, topActions, toast, networkStatus, networkStatusText, toggleSidebarBtn, unattendedBtn, sidebarHeaderActions, voiceHost, diagBtn, prevUserBtn, nextUserBtn, chatSearchBtn, restateBtn, fileBtn, composer, form, textarea, msgPh, modelPicker, imgInput, attachBtn, expandBtn, clearBtn, draftUndoBtn, composerStrip, queueBtn, sendBtn, stagedTray });
     return Object.freeze({ elements, cleanup() { root.innerHTML = ""; } });
   }
 
