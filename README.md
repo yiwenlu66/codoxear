@@ -109,6 +109,8 @@ Codoxear can run headless agent sessions through [OAR](https://www.npmjs.com/pac
 
 Requirements: Node.js ≥ 24, a one-time `npm ci` in the installed package's `oar_bridge` directory (the deploy script runs it automatically), and the target runtime CLI installed and logged in (for Antigravity: `agy login`, a Google OAuth browser flow). `OAR_ANTIGRAVITY_BIN` points at the `agy` executable if it is not on `PATH`.
 
+OAR's Antigravity adapter launches `agy acp` non-interactively with `--dangerously-skip-permissions`, so tool calls run unsupervised in the session workspace without interactive permission prompts.
+
 Architecture: `codoxear.oar_host` (Python) owns the control socket, sidecar metadata, and a transcript JSONL under `<app_dir>/sessions/oar/`, spawning `codoxear/oar_bridge/oar-bridge.mjs` (Node) as a child. The bridge imports the OAR runtime entry (never the root package), opens the session, and streams events to the host over NDJSON stdin/stdout. The host projects events into the same normalized transcript rows every backend writes, so the web UI, search, export, snapshot, and tmux mirror work unchanged.
 
 ## System dependencies

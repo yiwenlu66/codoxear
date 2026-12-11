@@ -121,7 +121,7 @@ OAR_BACKEND = OarBackend(
         supports_headless=True,
         exposed_in_ui=True,
         display_name="OAR",
-        logo_path="/static/oar-logo.svg",
+        logo_path="/static/logos/oar.svg",
     ),
 )
 

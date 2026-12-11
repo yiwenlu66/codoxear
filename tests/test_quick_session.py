@@ -243,7 +243,7 @@ def test_backend_metadata_drives_launch_helpers():
 
 def test_oar_dialog_and_quick_launch_are_headless_and_providerless():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/oar-logo.svg'}];
+defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
 assert.equal(L.normalizeAgentBackendName(' OAR ',defaults),'oar');
 assert.equal(L.defaultsForAgentBackend('oar',defaults),defaults.backends.oar);
@@ -258,7 +258,7 @@ for(const title of ['Pi','Codex','Claude']) {
   assert.equal(runtime.style.display,'none');
   assert.equal(model.role,'combobox');
 }
-assert.equal(tabs()[3].children[0].src,'/static/oar-logo.svg');
+assert.equal(tabs()[3].children[0].src,'/static/logos/oar.svg');
 tabs()[3].onclick();
 assert.equal(runtime.style.display,'');
 assert.equal(runtime.textContent,'Antigravity (agy)');
@@ -285,7 +285,7 @@ await quick.resolve(); await starting;
 
 def test_oar_launch_posts_fixed_runtime_without_codex_defaults():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/oar-logo.svg'}];
+defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', supports_fast:false, supports_tmux:false};
 const requests=[];
 const deps={sessionCatalog:catalog, sessionState:state,

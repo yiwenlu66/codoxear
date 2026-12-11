@@ -33,6 +33,7 @@ UI_IMAGE_ASSET_FILES = (
     "logos/codex.svg",
     "logos/pi.svg",
     "logos/cc.svg",
+    "logos/oar.svg",
 )
 STATIC_ASSET_VERSION_FILES = FRONTEND_ASSET_FILES + SHELL_ASSET_FILES + UI_IMAGE_ASSET_FILES
 MONACO_ASSET_ROOT = "monaco"

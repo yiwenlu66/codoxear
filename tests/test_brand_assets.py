@@ -89,6 +89,22 @@ def _link(links: list[dict[str, str]], rel: str) -> dict[str, str]:
     return next(link for link in links if link.get("rel") == rel)
 
 
+def test_oar_logo_is_served_with_consistent_path_and_small_size_weight() -> None:
+    from codoxear.agent_backend import get_agent_backend
+
+    backend = get_agent_backend("oar")
+    assert backend.capabilities.logo_path == "/static/logos/oar.svg"
+    handler, payload = _get(backend.capabilities.logo_path)
+    assert ("Content-Type", "image/svg+xml; charset=utf-8") in handler.headers
+    svg = ElementTree.fromstring(payload)
+    assert svg.attrib["viewBox"] == "0 0 24 24"
+    assert float(svg.attrib["stroke-width"]) >= 2.1
+    dots = [circle for circle in svg.findall("{http://www.w3.org/2000/svg}circle")
+            if circle.get("fill") == "currentColor"]
+    assert len(dots) == 1 and float(dots[0].get("r")) >= 1.5
+    assert "logos/oar.svg" in STATIC_ASSET_VERSION_FILES
+
+
 def test_favicon_is_full_bleed_and_distinct_from_padded_pwa_icons(tmp_path: Path) -> None:
     _html_headers, html = _get("/")
     parser = _HeadLinks()
