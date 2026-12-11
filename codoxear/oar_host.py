@@ -409,10 +409,12 @@ class Host:
                 if self.production_bridge and not (BRIDGE.parent / "node_modules" / "@botiverse" / "oar").is_dir():
                     raise RuntimeError(f"OAR dependencies missing; run npm ci in {BRIDGE.parent}")
                 parent_pid = os.getpid()
-                child_options = ({"preexec_fn": lambda: _bridge_child_setup(parent_pid)}
-                                 if sys.platform == "linux" else {"start_new_session": True})
-                self.proc = subprocess.Popen(self.bridge_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=None, env=env, cwd=str(BRIDGE.parent), **child_options)
+                self.proc = subprocess.Popen(
+                    self.bridge_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=None, env=env, cwd=str(BRIDGE.parent),
+                    preexec_fn=(lambda: _bridge_child_setup(parent_pid)) if sys.platform == "linux" else None,
+                    start_new_session=sys.platform != "linux",
+                )
                 threading.Thread(target=self.read_bridge, daemon=True, name="oar-events").start()
                 options = {key: getattr(self.args, key) for key in ("model", "effort") if getattr(self.args, key)}
                 self.send_wire({"t": "open", "runtime": self.args.runtime, "cwd": str(self.args.cwd),
