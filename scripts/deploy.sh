@@ -155,6 +155,11 @@ if [[ ! -x "$VENV_PYTHON" ]]; then
   exit 1
 fi
 
+OAR_BRIDGE_DIR="$("$VENV_PYTHON" -c 'import codoxear.oar_host as h; print(h.BRIDGE.parent)')"
+if [[ -f "$OAR_BRIDGE_DIR/package-lock.json" ]]; then
+  (cd "$OAR_BRIDGE_DIR" && npm ci --omit=dev --no-audit --no-fund)
+fi
+
 # Preserve every unrelated unit setting (notably Environment/EnvironmentFile)
 # while making its import root and invocation use the immutable snapshot.
 python3 - "$UNIT_PATH" "$DEPLOY_DIR" "$VENV_PYTHON" <<'PY'
