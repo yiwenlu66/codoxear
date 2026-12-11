@@ -170,7 +170,12 @@ def _restore_entry(entry: SnapshotEntry, *, transport: str, deps: SnapshotRestor
     broker_pid = int(broker_pid_raw) if isinstance(broker_pid_raw, int) and not isinstance(broker_pid_raw, bool) else None
     if fresh_oar:
         # There is no native session to continue; don't leave it offered forever.
-        deps.drop_entry(entry)
+        if deps.drop_entry(entry):
+            try:
+                log_path.unlink(missing_ok=True)
+            except OSError:
+                # The replacement is already running; cleanup cannot undo launch.
+                pass
     else:
         deps.mark_restoring(entry, broker_pid=broker_pid)
     new_session_id = deps.session_id_for_broker_pid(broker_pid) if broker_pid is not None else None

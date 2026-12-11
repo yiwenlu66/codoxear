@@ -185,6 +185,22 @@ def test_turnless_oar_restore_starts_fresh_with_recorded_options_and_drops_stale
     assert spawn["resume_session_id"] is None and spawn["resume_row"] is None
     assert (spawn["cwd"], spawn["oar_runtime"], spawn["model"], spawn["reasoning_effort"]) == (entry.cwd, "antigravity", "chosen", "low")
     assert h.store.read().entries == {}
+    assert not Path(entry.log_path).exists()
+
+
+def test_turnless_oar_cleanup_error_does_not_report_a_successful_spawn_as_failed(tmp_path: Path, monkeypatch) -> None:
+    h = _Harness(tmp_path)
+    entry = h.entry("empty", agent_backend="oar", oar_runtime="antigravity", tmux=False)
+    original_unlink = Path.unlink
+
+    def refuse_old_log(path, **kwargs):
+        if path == Path(entry.log_path):
+            raise PermissionError("read-only log")
+        return original_unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse_old_log)
+    assert h.restore()["restored"] == 1
+    assert h.store.read().entries == {}
 
 
 def test_turnless_oar_failed_launch_keeps_retryable_snapshot(tmp_path: Path) -> None:
@@ -193,6 +209,7 @@ def test_turnless_oar_failed_launch_keeps_retryable_snapshot(tmp_path: Path) -> 
     h.spawn_error = ValueError("launch failed")
     assert h.restore()["failed"] == 1
     assert entry.key in h.store.read().entries
+    assert Path(entry.log_path).exists()
 
 
 def test_live_entry_is_skipped_without_spawning(tmp_path: Path) -> None:
