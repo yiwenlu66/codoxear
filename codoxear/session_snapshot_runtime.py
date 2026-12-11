@@ -556,18 +556,23 @@ class SessionSnapshotCoordinator:
                     comments[new] = old_comments
                 aliases = store.aliases
                 old_alias = aliases.pop(old, None)
-                name_key = f"{remap.new_agent_backend}:{remap.new_thread_id}"
-                name_record = store.session_names.get(name_key, {})
-                destination_is_default = (name_record.get("origin") == "default"
-                                          and name_record.get("name") == aliases.get(new))
+                dest_alias = aliases.get(new)
+                name_keys = (f"{remap.new_agent_backend}:{remap.new_thread_id}", f"{remap.new_agent_backend}:{new}")
+                default_records = [
+                    rec for k in name_keys
+                    if isinstance((rec := store.session_names.get(k)), dict)
+                    and rec.get("origin") == "default"
+                    and rec.get("name") == dest_alias
+                ]
+                destination_is_default = bool(default_records)
                 if isinstance(old_alias, str) and old_alias and (new not in aliases or destination_is_default):
                     aliases[new] = old_alias
                     alias_moved = True
-                    if destination_is_default:
+                    for rec in default_records:
                         # The restored explicit alias is not a generated default.
                         # Keep the record until reconcile projects the new name,
                         # but don't allow terminal-title adoption over that alias.
-                        name_record.pop("origin", None)
+                        rec.pop("origin", None)
                 sidebar_meta = store.sidebar_meta
                 old_meta = sidebar_meta.pop(old, None)
                 if isinstance(old_meta, dict) and new not in sidebar_meta:

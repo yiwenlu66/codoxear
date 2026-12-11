@@ -746,3 +746,36 @@ def test_restoring_mark_lifecycle_and_public_annotation(tmp_path: Path) -> None:
     # A superseded entry refuses the mark.
     stale = SnapshotEntry(**{**entry.__dict__, "session_id": "broker-old"})
     assert h.coordinator.mark_restoring(stale, broker_pid=1) is False
+
+
+def test_remap_replaces_default_alias_even_when_recorded_under_registry_key(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    h = _Harness(tmp_path)
+    old_session, reg_old = h.add_live_session(
+        "oar-old", broker_pid=10, thread_id="native-1", meta={"agent_backend": "oar", "oar_runtime": "antigravity"}
+    )
+    old_session.agent_backend = "oar"
+    old_session.oar_runtime = "antigravity"
+    reg_old = replace(reg_old, agent_backend="oar", oar_runtime="antigravity")
+    h.session_store.aliases["oar-old"] = "soak-custom-name"
+    h.coordinator.observe_registrations([reg_old])
+    h.flush()
+
+    h.alive.discard(10)
+    new_session, reg_new = h.add_live_session(
+        "oar-new", broker_pid=20, thread_id="native-1", start_ts=2.0, meta={"agent_backend": "oar", "oar_runtime": "antigravity"}
+    )
+    new_session.agent_backend = "oar"
+    new_session.oar_runtime = "antigravity"
+    reg_new = replace(reg_new, agent_backend="oar", oar_runtime="antigravity")
+    # Even if a default alias was previously recorded under the registry key,
+    # restoring the explicit user alias must replace it.
+    h.session_store.aliases["oar-new"] = "repo"
+    h.session_store.session_names["oar:oar-new"] = {"state": "unsupported", "name": "repo", "origin": "default"}
+    h.coordinator.observe_registrations([reg_new])
+    h.flush()
+
+    assert h.session_store.aliases["oar-new"] == "soak-custom-name"
+    assert "oar-old" not in h.session_store.aliases
+    assert "origin" not in h.session_store.session_names["oar:oar-new"]

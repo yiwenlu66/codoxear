@@ -164,6 +164,11 @@ class SessionNameProjection:
         if snapshot is None:
             raise KeyError("unknown session")
         backend = snapshot["backend"]
+        if backend == "oar" and snapshot["thread_id"] == session_id:
+            # Wait for oar_session_open to bind the native thread identity;
+            # projecting a default under the pre-bind registry id drops
+            # default provenance once the real thread id arrives.
+            return {"ok": True, "backend": backend, "reason": "no-thread"}
         key = identity_key(backend, snapshot["thread_id"])
         if not key:
             return {"ok": True, "backend": backend, "reason": "no-thread"}
