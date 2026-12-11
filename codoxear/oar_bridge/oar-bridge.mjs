@@ -116,7 +116,7 @@ async function open(command) {
         emit({ t: 'event', seq, agentPath, body });
         checkFolds();
       } catch (error) { void fatal(error); }
-    }, { coalesceText: { maxHoldMs: 250 } });
+    }, { coalesceText: true });
     checkFolds(); // An idle session must become ready even without a further native event.
   } catch (error) {
     failed = true;

@@ -34,7 +34,7 @@ export const antigravityRuntime = {
     return {
       id: sessionId, capabilities: { queue: { durable: false }, attribution: 'opaque', images: false },
       events(callback, configuration) {
-        assert.deepEqual(configuration, { coalesceText: { maxHoldMs: 250 } });
+        assert.deepEqual(configuration, { coalesceText: true });
         observer = callback;
         return () => { observer = undefined; };
       },
