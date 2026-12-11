@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import uuid
 
 mode = sys.argv[1]
 audit = Path(sys.argv[2])
@@ -70,7 +71,7 @@ for line in sys.stdin:
     elif command["t"] == "prompt":
         with lock:
             seq += 1
-            control = {"t": "control", "reqSeq": command["seq"], "seq": seq, "requestId": f"mock-request-{seq}"}
+            control = {"t": "control", "reqSeq": command["seq"], "seq": seq, "requestId": f"mock-request-{uuid.uuid4().hex}"}
             if command["text"] == "crash":
                 os._exit(7)
             if command["text"] == "garbage":
@@ -89,7 +90,7 @@ for line in sys.stdin:
     elif command["t"] == "abort":
         with lock:
             seq += 1
-            control = {"t": "control", "reqSeq": command["seq"], "seq": seq, "requestId": f"mock-abort-{seq}"}
+            control = {"t": "control", "reqSeq": command["seq"], "seq": seq, "requestId": f"mock-abort-{uuid.uuid4().hex}"}
             if not running:
                 emit({**control, "outcome": "rejected", "code": "no_active_turn", "reason": "idle"})
                 continue

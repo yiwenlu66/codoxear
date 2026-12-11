@@ -51,6 +51,22 @@ def _bridge_child_setup(parent_pid: int) -> None:
         os.kill(os.getpid(), signal.SIGTERM)
 
 
+def _resume_seq_offset(log_path: Path) -> int:
+    """A native OAR stream restarts its sequence on open; persisted IDs must not."""
+    latest = -1
+    if log_path.is_file():
+        with log_path.open(encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                seq = row.get("seq") if isinstance(row, dict) else None
+                if isinstance(seq, int) and not isinstance(seq, bool):
+                    latest = max(latest, seq)
+    return latest + 1
+
+
 class Host:
     def __init__(self, args, *, bridge_command=None):
         self.args = args
@@ -83,6 +99,7 @@ class Host:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         if self.sock_path.exists() or self.sidecar_path.exists():
             raise RuntimeError("session ID already has a socket/sidecar; choose a new ID")
+        self.seq_offset = _resume_seq_offset(self.log_path) if args.log_path is not None else 0
         self.transcript = self.log_path.open("a" if args.log_path is not None else "x", encoding="utf-8")
         self.metadata = {
             "session_id": args.session_id, "agent_backend": "oar", "oar_runtime": args.runtime,
@@ -160,7 +177,7 @@ class Host:
                          capabilities=self.capabilities)
                 self.set_state("OPEN")
             elif kind == "event":
-                self.row("oar_event", seq=message["seq"], agentPath=message["agentPath"], body=message["body"])
+                self.row("oar_event", seq=self.seq_offset + message["seq"], agentPath=message["agentPath"], body=message["body"])
                 body = message.get("body")
                 if not message.get("agentPath") and isinstance(body, dict) and body.get("kind") == "usage":
                     usage = body.get("usage")
@@ -182,7 +199,7 @@ class Host:
                 total = message["total"]
                 if total is not None and total != self.last_usage_total:
                     self.last_usage_total = total
-                    self.row("oar_usage", seq=message["seq"], total=total)
+                    self.row("oar_usage", seq=self.seq_offset + message["seq"], total=total)
                     self.token = total
             elif kind in ("model", "effort"):
                 setattr(self, kind, message[kind])

@@ -50,6 +50,8 @@ class HostSocketTests(unittest.TestCase):
     def start(self, mode="normal", command=None, extra=()):
         if command is None:
             command = [sys.executable, str(ROOT / "tests/mock_bridge.py"), mode, str(self.app / "commands.jsonl")]
+        if self.log:
+            self.log.close()
         self.log = (self.app / "host.stderr.log").open("w")
         bootstrap = f"from codoxear.oar_host import main; raise SystemExit(main(bridge_command={command!r}))"
         self.proc = subprocess.Popen([sys.executable, "-c", bootstrap, "--session-id", self.session_id,
@@ -183,6 +185,52 @@ class HostSocketTests(unittest.TestCase):
         self.assertEqual(list(old_log.parent.glob("*.jsonl")), [old_log])
         meta = json.loads(self.sock.with_suffix(".json").read_text())
         self.assertEqual(meta["log_path"], str(old_log))
+
+    def test_repeated_resume_keeps_unique_message_ids_and_deletes_the_single_log(self):
+        import threading
+        from codoxear.rollout_chat_events import _single_chat_event
+        from codoxear.session_lifecycle import SessionLifecycleCoordinator
+        from codoxear.session_model import Session
+
+        transcript = self.transcript
+        highest_seq = -1
+        native_controls = []
+        for attempt in range(3):
+            self.session_id = "host-test" if attempt == 0 else f"resume-{attempt}"
+            extra = [] if attempt == 0 else ["--resume", "mock-native-id", "--log-path", str(transcript)]
+            self.start(extra=extra)
+            self.wait_state()
+            native_controls.append(call(self.sock, {"cmd": "send", "text": f"turn {attempt}"})["seq"])
+            self.wait_state(lambda value: value["state"] == "IDLE")
+            self.shutdown()
+            observed = rows(transcript)
+            # This opening's events and synthetic usage all follow the old maximum.
+            open_index = max(i for i, row in enumerate(observed) if row["type"] == "oar_session_open")
+            new_seqs = [row["seq"] for row in observed[open_index:] if "seq" in row]
+            self.assertGreater(min(new_seqs), highest_seq)
+            highest_seq = max(new_seqs)
+        self.assertEqual(native_controls, [1, 1, 1])  # Wire replies remain native, not offset.
+        events = [ev for row in rows(transcript) if (ev := _single_chat_event(row))]
+        ids = [ev["message_id"] for ev in events]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual([ev["text"] for ev in events if ev["role"] == "user"], ["turn 0", "turn 1", "turn 2"])
+        self.assertEqual(len([ev for ev in events if ev["role"] == "assistant"]), 3)
+        self.assertEqual(list(transcript.parent.glob("*.jsonl")), [transcript])
+
+        session = Session(session_id=self.session_id, thread_id="mock-native-id", agent_backend="oar",
+                          broker_pid=self.proc.pid, codex_pid=0, owned=True, start_ts=0, cwd=str(ROOT),
+                          log_path=transcript, sock_path=self.sock)
+        sessions = {self.session_id: session}
+        lifecycle = SessionLifecycleCoordinator(lock=threading.Lock(), sessions=lambda: sessions,
+            sock_call=lambda *args, **kwargs: {"ok": True}, process_group_alive=lambda pid: False,
+            pid_alive=lambda pid: False, terminate_process_group=lambda *a, **kw: True,
+            terminate_process=lambda *a, **kw: True, unlink_quiet=lambda path: path.unlink(missing_ok=True),
+            commit_unknown_sends=lambda: {}, queue_has_recovery_items_locked=lambda sid: False,
+            clear_deleted_session_state=lambda *a, **kw: None, read_launch_attempts=lambda: [],
+            launch_attempt_row=lambda row: None, hide_session=lambda sid: None)
+        self.assertTrue(lifecycle.delete_session(self.session_id))
+        self.assertEqual(list(transcript.parent.glob("*.jsonl")), [])
+        self.assertEqual(sessions, {})
 
     def test_rejection_restores_optimistic_idle_without_status_update(self):
         self.start(); self.wait_state()
