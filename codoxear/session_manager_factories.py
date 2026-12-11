@@ -1084,6 +1084,7 @@ def snapshot_coordinator_for_manager(manager: Any, deps: SnapshotFactoryDeps) ->
         save_review_comments=manager._save_review_comments,
         save_unattended=manager._save_unattended,
         save_aliases=manager._save_aliases,
+        save_session_names=manager._save_session_names,
         save_sidebar_meta=manager._save_sidebar_meta,
         read_sidecar_metadata=lambda meta_path: deps.read_sidecar_metadata(meta_path, sock=meta_path.with_suffix(".sock")),
         snapshot_run_settings=lambda meta, log_path, agent_backend: deps.snapshot_run_settings(

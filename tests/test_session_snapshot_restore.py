@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +34,7 @@ def _parse_launch_request(obj: dict) -> SimpleNamespace:
         cwd=obj["cwd"],
         args=None,
         agent_backend=obj["agent_backend"],
+        oar_runtime=obj.get("oar_runtime"),
         resume_session_id=obj["resume_session_id"],
         worktree_branch=None,
         model_provider=obj["model_provider"],
@@ -150,6 +152,47 @@ def test_launch_uses_recorded_settings_and_stamps_a_restoring_mark(tmp_path: Pat
     # No consume-at-launch: the entry stays, stamped restoring with the new broker pid.
     stored = h.store.read().entries[("pi", "thread-broker-1")]
     assert stored.restoring == RestoringMark(broker_pid=100, launched_at=10.0)
+
+
+@pytest.mark.parametrize("turn_kind", ["turn_started", "user_message"])
+def test_oar_restore_keeps_runtime_and_the_existing_transcript(tmp_path: Path, turn_kind) -> None:
+    h = _Harness(tmp_path)
+    entry = h.entry("old", agent_backend="oar", oar_runtime="antigravity", tmux=False,
+                    model_provider=None, model="chosen", reasoning_effort="low")
+    Path(entry.log_path).write_text(json.dumps({"type": "oar_event", "body": {"kind": turn_kind, "input": "hello"}}) + "\n")
+    out = h.restore()
+    assert out["restored"] == 1 and out["failed"] == 0
+    spawn = h.spawns[0]
+    assert spawn["oar_runtime"] == "antigravity"
+    assert spawn["resume_session_id"] == entry.thread_id
+    assert spawn["resume_row"]["log_path"] == entry.log_path
+    assert h.store.read().entries[entry.key].restoring.broker_pid == 100
+
+
+def test_turnless_oar_restore_starts_fresh_with_recorded_options_and_drops_stale_entry(tmp_path: Path) -> None:
+    h = _Harness(tmp_path)
+    entry = h.entry("empty", agent_backend="oar", oar_runtime="antigravity", tmux=False,
+                    model_provider=None, model="chosen", reasoning_effort="low")
+    Path(entry.log_path).write_text("".join(json.dumps(row) + "\n" for row in [
+        {"type": "oar_session_open", "sessionId": entry.thread_id},
+        {"type": "oar_event", "agentPath": ["child"], "body": {"kind": "turn_started"}},
+        {"type": "oar_settings", "model": "chosen", "effort": "low"},
+    ]))
+    out = h.restore()
+    assert out["restored"] == 1 and out["failed"] == 0
+    assert out["results"][0]["started_fresh"] is True
+    spawn = h.spawns[0]
+    assert spawn["resume_session_id"] is None and spawn["resume_row"] is None
+    assert (spawn["cwd"], spawn["oar_runtime"], spawn["model"], spawn["reasoning_effort"]) == (entry.cwd, "antigravity", "chosen", "low")
+    assert h.store.read().entries == {}
+
+
+def test_turnless_oar_failed_launch_keeps_retryable_snapshot(tmp_path: Path) -> None:
+    h = _Harness(tmp_path)
+    entry = h.entry("empty", agent_backend="oar", oar_runtime="antigravity", tmux=False)
+    h.spawn_error = ValueError("launch failed")
+    assert h.restore()["failed"] == 1
+    assert entry.key in h.store.read().entries
 
 
 def test_live_entry_is_skipped_without_spawning(tmp_path: Path) -> None:

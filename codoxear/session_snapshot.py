@@ -139,6 +139,7 @@ class SnapshotEntry:
     start_ts: float = 0.0
     resume_session_id: str | None = None
     restoring: RestoringMark | None = None
+    oar_runtime: str | None = None
 
     @property
     def key(self) -> EntryKey:
@@ -160,6 +161,7 @@ class SnapshotEntry:
             self.tmux,
             self.start_ts,
             self.resume_session_id,
+            self.oar_runtime,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -179,6 +181,7 @@ class SnapshotEntry:
             "start_ts": float(self.start_ts),
             "resume_session_id": self.resume_session_id,
             "restoring": self.restoring.to_dict() if self.restoring is not None else None,
+            **({"oar_runtime": self.oar_runtime} if self.oar_runtime else {}),
         }
 
     @classmethod
@@ -204,6 +207,7 @@ class SnapshotEntry:
             start_ts=start_ts if start_ts is not None else 0.0,
             resume_session_id=_clean_text(raw.get("resume_session_id")),
             restoring=RestoringMark.from_dict(restoring_raw) if restoring_raw is not None else None,
+            oar_runtime=_clean_text(raw.get("oar_runtime")),
         )
 
 

@@ -27,6 +27,7 @@ entry.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import threading
 from typing import Any, Callable
@@ -84,6 +85,7 @@ def _launch_request_body(entry: SnapshotEntry, *, create_in_tmux: bool) -> dict[
     return {
         "cwd": entry.cwd,
         "agent_backend": entry.agent_backend,
+        **({"oar_runtime": entry.oar_runtime} if entry.agent_backend == "oar" and entry.oar_runtime else {}),
         "resume_session_id": entry.thread_id,
         "model_provider": entry.model_provider,
         "preferred_auth_method": entry.preferred_auth_method,
@@ -92,6 +94,19 @@ def _launch_request_body(entry: SnapshotEntry, *, create_in_tmux: bool) -> dict[
         "service_tier": entry.service_tier,
         "create_in_tmux": create_in_tmux,
     }
+
+
+def _oar_has_turn(log_path: Path) -> bool:
+    """Antigravity only persists resumable native sessions after their first turn."""
+    with log_path.open(encoding="utf-8") as stream:
+        for line in stream:
+            obj = json.loads(line)
+            if not isinstance(obj, dict) or obj.get("type") != "oar_event" or obj.get("agentPath"):
+                continue
+            body = obj.get("body")
+            if isinstance(body, dict) and body.get("kind") in ("turn_started", "user_message"):
+                return True
+    return False
 
 
 def _row(entry: SnapshotEntry, outcome: str, **extra: Any) -> dict[str, Any]:
@@ -119,7 +134,11 @@ def _restore_entry(entry: SnapshotEntry, *, transport: str, deps: SnapshotRestor
     if create_in_tmux and not deps.tmux_available():
         return _failed(entry, "tmux unavailable")
     try:
-        launch_req = deps.parse_launch_request(_launch_request_body(entry, create_in_tmux=create_in_tmux))
+        fresh_oar = entry.agent_backend == "oar" and not _oar_has_turn(log_path)
+        body = _launch_request_body(entry, create_in_tmux=create_in_tmux)
+        if fresh_oar:
+            body["resume_session_id"] = None
+        launch_req = deps.parse_launch_request(body)
     except ValueError as exc:
         return _failed(entry, f"recorded launch settings are no longer valid: {exc}")
     try:
@@ -127,6 +146,7 @@ def _restore_entry(entry: SnapshotEntry, *, transport: str, deps: SnapshotRestor
             cwd=launch_req.cwd,
             args=launch_req.args,
             agent_backend=launch_req.agent_backend,
+            **({"oar_runtime": launch_req.oar_runtime} if launch_req.agent_backend == "oar" else {}),
             resume_session_id=launch_req.resume_session_id,
             worktree_branch=launch_req.worktree_branch,
             model_provider=launch_req.model_provider,
@@ -135,7 +155,7 @@ def _restore_entry(entry: SnapshotEntry, *, transport: str, deps: SnapshotRestor
             reasoning_effort=launch_req.reasoning_effort,
             service_tier=launch_req.service_tier,
             create_in_tmux=launch_req.create_in_tmux,
-            resume_row={
+            resume_row=None if fresh_oar else {
                 "session_id": entry.thread_id,
                 "log_path": entry.log_path,
                 "cwd": entry.cwd,
@@ -148,9 +168,15 @@ def _restore_entry(entry: SnapshotEntry, *, transport: str, deps: SnapshotRestor
         return _failed(entry, str(exc))
     broker_pid_raw = result.get("broker_pid") if isinstance(result, dict) else None
     broker_pid = int(broker_pid_raw) if isinstance(broker_pid_raw, int) and not isinstance(broker_pid_raw, bool) else None
-    deps.mark_restoring(entry, broker_pid=broker_pid)
+    if fresh_oar:
+        # There is no native session to continue; don't leave it offered forever.
+        deps.drop_entry(entry)
+    else:
+        deps.mark_restoring(entry, broker_pid=broker_pid)
     new_session_id = deps.session_id_for_broker_pid(broker_pid) if broker_pid is not None else None
     out = _row(entry, "launched")
+    if fresh_oar:
+        out["started_fresh"] = True
     if new_session_id is not None:
         out["new_session_id"] = new_session_id
     if broker_pid is not None:

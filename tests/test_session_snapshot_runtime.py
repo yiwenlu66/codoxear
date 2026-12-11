@@ -51,7 +51,7 @@ class _Harness:
         # durable revision behavior use the real SessionStore in
         # test_attachment_resource.py.
         self.session_store = SimpleNamespace(
-            queues={}, drafts={}, review_comments={}, unattended={}, aliases={}, sidebar_meta={},
+            queues={}, drafts={}, review_comments={}, unattended={}, aliases={}, sidebar_meta={}, session_names={},
             pending_attachment_ids=set(), remap_attachment_resource=lambda old, new: None,
         )
         self.stderr = io.StringIO()
@@ -81,6 +81,7 @@ class _Harness:
             save_drafts=lambda: self.saved.append("drafts"),
             save_unattended=lambda: self.saved.append("unattended"),
             save_aliases=lambda: self.saved.append("aliases"),
+            save_session_names=lambda: self.saved.append("session_names"),
             save_sidebar_meta=lambda: self.saved.append("sidebar_meta"),
             read_sidecar_metadata=lambda meta_path: read_metadata(meta_path, sock=meta_path.with_suffix(".sock")),
             snapshot_run_settings=snapshot_run_settings,
@@ -172,6 +173,7 @@ class _Harness:
             launch_id=None,
             spawn_nonce=None,
             resume_session_id=sidecar.get("resume_session_id"),
+            oar_runtime=session.oar_runtime,
             sync_send_supported=True,
             key_write_errors_supported=True,
             interrupted_idle=False,
@@ -460,7 +462,7 @@ def test_supersede_remaps_every_per_session_store_to_the_new_registry_id(tmp_pat
     assert h.session_store.aliases == {"broker-30": "main session"}
     assert h.session_store.sidebar_meta["broker-30"] == {"priority": 1, "hidden": False}
     assert h.session_store.sidebar_meta["broker-other"] == {"dependency_session_id": "broker-30"}
-    assert h.saved == ["queues", "drafts", "unattended", "aliases", "sidebar_meta"]
+    assert h.saved == ["queues", "drafts", "unattended", "aliases", "session_names", "sidebar_meta"]
 
 
 def test_remap_at_supersede_covers_a_server_restart_between_launch_and_discovery(tmp_path: Path) -> None:
@@ -486,6 +488,72 @@ def test_remap_at_supersede_covers_a_server_restart_between_launch_and_discovery
     assert set(h.session_store.drafts) == {"broker-31"}
     assert h.session_store.unattended == {"thread:t-1": {"enabled": True, "request": "continue", "cooldown_minutes": 5, "remaining_injections": 3}}
     assert h.session_store.aliases == {"broker-31": "main session"}
+
+
+def test_oar_prebind_is_not_saved_and_runtime_changes_trigger_capture(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    h = _Harness(tmp_path)
+    session, reg = h.add_live_session("registry", broker_pid=100, thread_id="registry")
+    session.agent_backend = "oar"
+    session.oar_runtime = "antigravity"
+    reg = replace(reg, agent_backend="oar", oar_runtime="antigravity")
+    h.coordinator.observe_registrations([reg])
+    h.flush()
+    assert h.store.read().entries == {}
+    session.thread_id = "native"
+    meta = json.loads(session.sock_path.with_suffix(".json").read_text())
+    meta.update(session_id="native", agent_backend="oar")
+    session.sock_path.with_suffix(".json").write_text(json.dumps(meta))
+    h.coordinator.observe_registrations([replace(reg, thread_id="native")])
+    h.flush()
+    assert h.store.read().entries[("oar", "native")].oar_runtime == "antigravity"
+    timer_count = len(h.timers)
+    session.oar_runtime = "future-runtime"
+    h.coordinator.observe_registrations([replace(reg, thread_id="native", oar_runtime="future-runtime")])
+    assert len(h.timers) == timer_count + 1
+    h.flush()
+    assert h.store.read().entries[("oar", "native")].oar_runtime == "future-runtime"
+
+
+def test_same_registry_id_thread_bind_is_not_pid_reuse(tmp_path: Path) -> None:
+    from codoxear.session_snapshot import IdentityRemap
+
+    h = _Harness(tmp_path)
+    session, _ = h.add_live_session("registry", broker_pid=100, thread_id="native")
+    session.agent_backend = "oar"
+    h.session_store.aliases["registry"] = "chosen"
+    h.session_store.unattended["thread:registry"] = {"enabled": True}
+    result = h.coordinator.remap_session_identity(IdentityRemap("registry", "registry", "registry", "native", "oar", session.start_ts))
+    assert result.skipped_reused_id is False
+    assert h.stderr.getvalue() == ""
+    assert h.session_store.aliases == {"registry": "chosen"}
+    assert h.session_store.unattended == {"thread:native": {"enabled": True}}
+
+
+def test_restored_alias_overrides_only_a_proven_destination_default(tmp_path: Path) -> None:
+    from codoxear.session_snapshot import IdentityRemap
+
+    for destination, record, expected in [
+        (None, {}, "user-chosen"),
+        ("workspace", {"name": "workspace", "origin": "default"}, "user-chosen"),
+        ("explicit-new", {"name": "explicit-new"}, "explicit-new"),
+        ("explicit-new", {"name": "workspace", "origin": "default"}, "explicit-new"),
+        ("", {"name": "", "state": "cleared"}, ""),
+    ]:
+        h = _Harness(tmp_path)
+        session, _ = h.add_live_session("new", broker_pid=100, thread_id="native")
+        session.agent_backend = "oar"
+        h.session_store.aliases["old"] = "user-chosen"
+        if destination is not None:
+            h.session_store.aliases["new"] = destination
+        h.session_store.session_names["oar:native"] = dict(record)
+        result = h.coordinator.remap_session_identity(IdentityRemap("old", "new", "native", "native", "oar", session.start_ts))
+        assert h.session_store.aliases == {"new": expected}
+        if destination == "workspace":
+            assert "origin" not in h.session_store.session_names["oar:native"]
+        assert "session_names" in h.saved
+        assert result.alias_moved is (expected == "user-chosen")
 
 
 def test_remap_is_skipped_when_the_old_registry_id_now_names_a_live_other_transcript(tmp_path: Path) -> None:
