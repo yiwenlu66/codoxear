@@ -85,6 +85,23 @@ def _sidebar_conversation_ts(obj: dict[str, Any]) -> float | None:
                 return _event_ts(obj)
         return None
 
+    if typ == "oar_event":
+        if obj.get("agentPath"):
+            return None
+        body = obj.get("body")
+        if not isinstance(body, dict):
+            return None
+        kind = body.get("kind")
+        if kind in ("turn_started", "user_message"):
+            text = body.get("input")
+            if isinstance(text, str) and text:
+                return _event_ts(obj)
+        elif kind == "text_delta":
+            text = body.get("text")
+            if isinstance(text, str) and text:
+                return _event_ts(obj)
+        return None
+
     return None
 
 

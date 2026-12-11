@@ -97,6 +97,33 @@ def _analyze_log_chunk(
         sidebar_ts = _sidebar_conversation_ts(obj)
         if sidebar_ts is not None:
             last_chat_ts = sidebar_ts
+        if typ == "oar_event":
+            if obj.get("agentPath"):
+                continue
+            body = obj.get("body")
+            if not isinstance(body, dict):
+                continue
+            kind = body.get("kind")
+            if kind in ("turn_started", "user_message"):
+                user_text = body.get("input")
+                if isinstance(user_text, str) and user_text:
+                    open_on_user_message(reset_counters=True)
+                continue
+            if kind == "reasoning":
+                d_th += 1
+                turn_open = True
+                continue
+            if kind == "tool_call_started":
+                d_tools += 1
+                turn_open = True
+                continue
+            if kind == "tool_call_ended":
+                turn_open = True
+                continue
+            if kind == "turn_ended":
+                turn_open = False
+                continue
+            continue
         if typ == "message":
             if pi_user_text(obj):
                 open_on_user_message(reset_counters=not pi_user_is_agent_internal_delivery(obj))

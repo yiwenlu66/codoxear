@@ -2,9 +2,12 @@ import json
 
 from codoxear.agent_backend import get_agent_backend
 from codoxear.message_routes import _line_may_hold_user_row, _read_last_user_request
-from codoxear.rollout_chat_events import _single_chat_event
+from codoxear.rollout_chat_batch import _extract_chat_events
+from codoxear.rollout_chat_events import _sidebar_conversation_ts, _single_chat_event
+from codoxear.rollout_delivery import _extract_delivery_messages
+from codoxear.rollout_idle import _analyze_log_chunk
 from codoxear.transcript_search import session_log_paths_for_search
-from codoxear.activity_peek import scan_window_activity
+from codoxear.activity_peek import format_tool_label, scan_window_activity
 
 
 def row(kind, **body):
@@ -112,3 +115,76 @@ def test_oar_activity_flip_and_reasoning():
     assert scan_window_activity([call, end])[1] == {"label": "bash: echo hi", "running": False}
     assert scan_window_activity([end])[1] == {"label": None, "running": False}
     assert scan_window_activity([row("reasoning", content={"kind": "text", "text": "private"})])[1] == {"label": "thinking", "running": False}
+    assert format_tool_label("run_command", '{"Cwd":"/tmp","CommandLine":"echo hi"}') == "bash: echo hi"
+    assert format_tool_label("run_command", '{"CommandLine":"echo hi"}') == "bash: echo hi"
+
+
+def test_oar_sidebar_conversation_ts():
+    assert _sidebar_conversation_ts(row("turn_started", input="hi")) == 123.0
+    assert _sidebar_conversation_ts(row("user_message", input="hi")) == 123.0
+    assert _sidebar_conversation_ts(row("text_delta", text="reply")) == 123.0
+    assert _sidebar_conversation_ts(row("turn_started", input="")) is None
+    assert _sidebar_conversation_ts(row("text_delta", text="")) is None
+    assert _sidebar_conversation_ts(row("tool_call_started", tool="run_command")) is None
+    subagent = {"type": "oar_event", "seq": 15, "ts": 200.0, "agentPath": ["child"], "body": {"kind": "text_delta", "text": "sub"}}
+    assert _sidebar_conversation_ts(subagent) is None
+
+
+def test_oar_extract_chat_events_lifecycle_and_counters():
+    batch = [
+        row("turn_started", requestId="r1", input="run check"),
+        row("reasoning", content={"kind": "text", "text": "thinking"}),
+        row("tool_call_started", callId="c1", tool="run_command", input={"CommandLine": "ls"}),
+        {"type": "oar_event", "seq": 13, "ts": 124.0, "agentPath": ["child"], "body": {"kind": "tool_call_started", "callId": "c2", "tool": "sub_tool"}},
+        row("text_delta", text="all good"),
+        row("turn_ended", outcome={"kind": "completed"}),
+    ]
+    events, counts, flags, diag = _extract_chat_events(batch)
+    assert [e["role"] for e in events] == ["user", "assistant"]
+    assert counts["thinking"] == 1
+    assert counts["tool"] == 1
+    assert flags == {"turn_start": True, "turn_end": True, "turn_aborted": False}
+    assert diag == {"tool_names": ["run_command"], "last_tool": "run_command"}
+
+    _events, _counts, aborted_flags, _diag = _extract_chat_events([row("turn_ended", outcome={"kind": "aborted"})])
+    assert aborted_flags == {"turn_start": False, "turn_end": False, "turn_aborted": True}
+
+
+def test_oar_analyze_log_chunk_turn_state_and_counters():
+    chunk_open = [
+        {**row("turn_started", input="go"), "ts": 10.0},
+        {**row("reasoning", content={"kind": "text", "text": "hmm"}), "ts": 11.0},
+        {**row("tool_call_started", callId="c1", tool="run_command"), "ts": 12.0},
+        {**row("tool_call_ended", callId="c1"), "ts": 13.0},
+    ]
+    d_th, d_th_tok, d_tools, d_sys, last_ts, _tok, _events, state = _analyze_log_chunk(chunk_open)
+    assert (d_th, d_th_tok, d_tools, d_sys) == (1, 0, 1, 0)
+    assert last_ts == 10.0
+    assert state.turn_open is True
+    assert state.counters_reset is True
+
+    chunk_close = [
+        {**row("text_delta", text="done"), "ts": 15.0},
+        {**row("turn_ended", outcome={"kind": "completed"}), "ts": 16.0},
+    ]
+    _d_th, _d_th_tok, _d_tools, _d_sys, last_ts2, _tok2, _events2, state2 = _analyze_log_chunk(chunk_close, initial_turn_open=True)
+    assert last_ts2 == 15.0
+    assert state2.turn_open is False
+
+
+def test_oar_delivery_messages_classify_commentary_and_final():
+    objs = [
+        {**row("turn_started", input="check"), "seq": 1, "ts": 100.0},
+        {**row("text_delta", text="Checking now."), "seq": 2, "ts": 101.0},
+        {**row("tool_call_started", callId="c1", tool="run_command"), "seq": 3, "ts": 102.0},
+        {**row("tool_call_ended", callId="c1"), "seq": 4, "ts": 103.0},
+        {"type": "oar_event", "seq": 5, "ts": 104.0, "agentPath": ["child"], "body": {"kind": "text_delta", "text": "subagent noise"}},
+        {**row("text_delta", text="Final result."), "seq": 6, "ts": 105.0},
+        {"type": "oar_event", "seq": 7, "ts": 105.5, "agentPath": ["child"], "body": {"kind": "tool_call_started", "callId": "sub1", "tool": "sub"}},
+        {**row("turn_ended", outcome={"kind": "completed"}), "seq": 8, "ts": 106.0},
+    ]
+    delivered = _extract_delivery_messages(objs)
+    assert [(m.message_class, m.text, m.ts) for m in delivered] == [
+        ("commentary", "Checking now.", 101.0),
+        ("final_response", "Final result.", 105.0),
+    ]

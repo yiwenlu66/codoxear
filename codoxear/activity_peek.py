@@ -50,9 +50,9 @@ def format_tool_label(name: str, args: Any) -> str:
         return next((text for key in keys if (text := _scalar(args.get(key)))), "")
 
     detail = ""
-    if tool in {"bash", "shell", "exec", "exec_command", "local_shell_call", "shell_command"}:
+    if tool in {"bash", "shell", "exec", "exec_command", "local_shell_call", "shell_command", "run_command"}:
         name = "bash"
-        command = args.get("command", args.get("cmd"))
+        command = next((args[key] for key in ("command", "cmd", "CommandLine") if args.get(key) is not None), None)
         if isinstance(command, list) and all(isinstance(part, str) for part in command):
             command = " ".join(command)
         detail = _first_line(command)

@@ -65,6 +65,37 @@ def _extract_chat_events(
                     seen_subagent_ids.add(message_id)
         projected_rows.append((obj, event))
 
+        if typ == "oar_event":
+            if obj.get("agentPath"):
+                continue
+            body = obj.get("body")
+            if not isinstance(body, dict):
+                continue
+            kind = body.get("kind")
+            if kind in ("turn_started", "user_message"):
+                user_text = body.get("input")
+                if isinstance(user_text, str) and user_text:
+                    turn_start = True
+                continue
+            if kind == "reasoning":
+                total_thinking += 1
+                continue
+            if kind == "tool_call_started":
+                total_tools += 1
+                tool = body.get("tool")
+                if isinstance(tool, str) and tool:
+                    tool_names.add(tool)
+                    last_tool = tool
+                continue
+            if kind == "turn_ended":
+                outcome = body.get("outcome")
+                if isinstance(outcome, dict) and outcome.get("kind") == "aborted":
+                    turn_aborted = True
+                else:
+                    turn_end = True
+                continue
+            continue
+
         if typ == "user":
             user_text = cc_user_text(obj)
             if isinstance(user_text, str) and user_text:
