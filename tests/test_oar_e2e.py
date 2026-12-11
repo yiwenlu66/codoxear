@@ -10,6 +10,12 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parent
+if str(ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(ROOT.parent))
+
+from codoxear.rollout_chat_events import _single_chat_event
+from codoxear.rollout_tokens import _extract_token_observation
+
 APP = ROOT / "app"
 PROMPT = "Run `echo oar-e2e-ok` with your shell tool and tell me the exact stdout."
 
@@ -85,6 +91,11 @@ def main():
                 raise AssertionError("120s deadline reached waiting for busy→idle")
             observed = rows(transcript)
             events = [row for row in observed if row["type"] == "oar_event"]
+            user_events = [ev for row in events if row["body"]["kind"] == "turn_started"
+                           for ev in (_single_chat_event(row),) if ev is not None]
+            assert any(ev.get("role") == "user" and ev.get("text") == PROMPT for ev in user_events), (
+                f"turn_started did not project user prompt: {user_events}"
+            )
             text = "".join(row["body"]["text"] for row in events if row["body"]["kind"] == "text_delta")
             assert text, "no text_delta"
             assert "oar-e2e-ok" in text, f"assistant did not report exact stdout: {text}"
@@ -95,8 +106,19 @@ def main():
             assert started and started.keys() == ended.keys(), f"unmatched tools: {started.keys()} / {ended.keys()}"
             assert any("oar-e2e-ok" in json.dumps(row["body"]) for row in ended.values()), "tool result lacks stdout marker"
             assert any(row["body"]["kind"] == "usage" for row in events), "no native usage event"
-            usage = [row for row in observed if row["type"] == "oar_usage"]
-            assert usage and usage[-1]["total"]["input"] > 0, "no reported token snapshot"
+            usage = [row for row in observed if row["type"] == "oar_usage"
+                     and isinstance(row.get("total"), dict) and row["total"].get("input", 0) > 0]
+            context_usage = [
+                row["body"]["usage"]["context"] for row in events
+                if not row.get("agentPath") and row["body"]["kind"] == "usage"
+                and isinstance(row["body"].get("usage"), dict)
+                and isinstance(row["body"]["usage"].get("context"), dict)
+                and row["body"]["usage"]["context"].get("tokens", 0) > 0
+                and row["body"]["usage"]["context"].get("contextWindow", 0) > 0
+            ]
+            assert usage or context_usage, "no reported token snapshot"
+            token_snapshot = _extract_token_observation(observed).public_token
+            assert token_snapshot is not None, "token observation returned None"
             outcomes = [row["body"]["outcome"]["kind"] for row in events if row["body"]["kind"] == "turn_ended"]
             assert outcomes[-1:] == ["completed"], f"turn did not complete: {outcomes}"
             assert call(sock, {"cmd": "tail"}) == {"tail": ""}
@@ -112,7 +134,9 @@ def main():
             sidecar = json.loads(sock.with_suffix(".json").read_text())
             assert sidecar["oar_session_id"] and sidecar["state"] == "DISPOSED", sidecar
             assert sidecar["log_path"] == str(transcript)
-            evidence.update(result="PASS", row_count=len(observed), usage=usage[-1]["total"],
+            evidence.update(result="PASS", row_count=len(observed),
+                            usage=usage[-1]["total"] if usage else context_usage[-1],
+                            token_snapshot=token_snapshot,
                             oar_session_id=sidecar["oar_session_id"])
             print(f"PASS {transcript}")
             return 0
