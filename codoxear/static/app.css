@@ -133,7 +133,7 @@
 
       @media (min-width: 881px) {
         :root {
-          --sidebar-w: 380px;
+          --sidebar-w: clamp(160px, var(--sidebar-user-w, 380px), min(720px, calc(100vw - 320px)));
         }
       }
       *,
@@ -254,7 +254,92 @@
       .brandLogo .brandLogoTerminal {
         stroke: var(--brand-logo-terminal);
       }
+      .sidebarResizer {
+        display: none;
+      }
       @media (min-width: 881px) {
+        .sidebarResizer {
+          display: block;
+          position: absolute;
+          inset: 0 auto 0 var(--sidebar-w);
+          width: 9px;
+          transform: translateX(-50%);
+          cursor: col-resize;
+          touch-action: none;
+          z-index: 15;
+        }
+        .sidebarResizer::after {
+          content: "";
+          position: absolute;
+          inset: 0 3px;
+          background: transparent;
+          transition: background-color 120ms ease;
+        }
+        .sidebarResizer:hover::after {
+          background: color-mix(in srgb, var(--accent) 45%, var(--border));
+        }
+        .sidebarResizer:focus-visible::after,
+        .sidebarResizer[data-dragging="true"]::after {
+          background: var(--accent);
+        }
+        body.sidebar-collapsed .sidebarResizer {
+          display: none;
+        }
+        body.sidebar-resizing,
+        body.sidebar-resizing * {
+          cursor: col-resize !important;
+          -webkit-user-select: none;
+          user-select: none;
+        }
+        body.sidebar-resizing .main {
+          pointer-events: none;
+        }
+        .sidebar .titleLine {
+          max-width: 100%;
+        }
+        .sidebar .sessionBadges {
+          flex-shrink: 0;
+        }
+        :root[data-sidebar-density] .sidebar header {
+          padding: var(--space-4) var(--space-2);
+          gap: var(--space-2);
+        }
+        :root[data-sidebar-density] .sidebar header .title {
+          font-size: 0;
+          gap: 0;
+          min-width: 0;
+        }
+        :root:is([data-sidebar-density="narrow"], [data-sidebar-density="ultranarrow"]) .sidebar header .actions {
+          gap: var(--space-1);
+        }
+        :root[data-sidebar-density] .sidebar footer {
+          padding: 3px var(--space-2);
+          gap: var(--space-1);
+        }
+        :root[data-sidebar-density] .sidebar footer button {
+          font-size: 0;
+          gap: 0;
+          padding: 0;
+        }
+        :root[data-sidebar-density="compact"] .sidebar header {
+          padding: var(--space-5) var(--space-3);
+        }
+        :root[data-sidebar-density="compact"] .sidebar footer {
+          padding: 3px var(--space-3);
+          gap: var(--space-2);
+        }
+        :root[data-sidebar-density="compact"] .sidebar footer button {
+          gap: var(--space-1);
+          padding: 0 var(--space-2);
+          font-size: var(--font-sm);
+          white-space: nowrap;
+        }
+        :root[data-sidebar-density="ultranarrow"] .sidebar header {
+          justify-content: center;
+        }
+        :root[data-sidebar-density="ultranarrow"] .sidebar header .title {
+          display: none;
+        }
       }
 
       .sidebar .sessions {

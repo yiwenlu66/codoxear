@@ -97,6 +97,7 @@ MODULE_NAMESPACES = {
     "app_settings.js": ["CodoxearSettings"],
     "app_sessions.js": ["CodoxearSessions"],
     "app_sidebar_drag.js": ["CodoxearSidebarDrag"],
+    "app_sidebar_resize.js": ["CodoxearSidebarResize"],
     "app_shell.js": ["CodoxearShell"],
     "app_snooze.js": ["CodoxearSnooze"],
     "app_sse.js": ["CodoxearSse"],
