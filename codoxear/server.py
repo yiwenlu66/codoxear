@@ -811,6 +811,7 @@ def _sessions_dir_for_backend(agent_backend: str) -> Path:
         codex_sessions_dir=CODEX_SESSIONS_DIR,
         pi_sessions_dir=PI_SESSIONS_DIR,
         cc_sessions_dir=CC_SESSIONS_DIR,
+        oar_sessions_dir=APP_DIR / "sessions" / "oar",
     )
 
 
@@ -858,6 +859,7 @@ def _read_session_meta(log_path: Path, *, agent_backend: str | None = None) -> d
         agent_backend=agent_backend,
         pi_sessions_dir=PI_SESSIONS_DIR,
         cc_sessions_dir=CC_SESSIONS_DIR,
+        oar_sessions_dir=APP_DIR / "sessions" / "oar",
         read_session_meta_payload=_read_session_meta_payload_impl,
     )
 
