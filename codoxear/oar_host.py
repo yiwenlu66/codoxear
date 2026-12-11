@@ -19,6 +19,24 @@ import uuid
 MAX_LINE = 4 * 1024 * 1024
 BRIDGE = Path(__file__).resolve().parent / "oar_bridge" / "oar-bridge.mjs"
 
+try:
+    from codoxear.pi_log import pi_context_token_update as _pi_context_token_update
+except ImportError:
+    def _pi_context_token_update(*, context_window: int, tokens_in_context: int, as_of=None) -> dict:
+        reserved = min(16384, int(context_window))
+        max_input = max(int(context_window) - reserved, 0)
+        remaining = max(max_input - int(tokens_in_context), 0)
+        pct_remaining = int(round((remaining / max_input) * 100.0)) if max_input > 0 else 0
+        return {
+            "context_window": int(context_window),
+            "tokens_in_context": int(tokens_in_context),
+            "tokens_remaining": remaining,
+            "percent_remaining": pct_remaining,
+            "reserved_tokens": reserved,
+            "max_input_tokens": max_input,
+            "as_of": as_of,
+        }
+
 
 class Host:
     def __init__(self, args, *, bridge_command=None):
@@ -31,6 +49,7 @@ class Host:
         self.state = "STARTING"
         self.error = None
         self.token = None
+        self.last_usage_total = None
         self.model = None
         self.effort = None
         self.capabilities = {"send_verdict_arms": False}
@@ -67,7 +86,7 @@ class Host:
         self.handlers = {
             "state": self.state_handler, "tail": lambda _: ({"tail": ""}, None),
             "send": self.send_handler, "shutdown": lambda _: ({"ok": True}, self.dispose),
-            "keys": self.unsupported, "settings": self.unsupported, "name": self.unsupported,
+            "keys": self.keys_handler, "settings": self.unsupported, "name": self.unsupported,
         }
 
     def row(self, kind, **fields):
@@ -125,6 +144,16 @@ class Host:
                 self.set_state("OPEN")
             elif kind == "event":
                 self.row("oar_event", seq=message["seq"], agentPath=message["agentPath"], body=message["body"])
+                body = message.get("body")
+                if not message.get("agentPath") and isinstance(body, dict) and body.get("kind") == "usage":
+                    usage = body.get("usage")
+                    context = usage.get("context") if isinstance(usage, dict) else None
+                    if isinstance(context, dict):
+                        tok = context.get("tokens")
+                        cw = context.get("contextWindow")
+                        if (isinstance(tok, int) and not isinstance(tok, bool) and tok >= 0
+                                and isinstance(cw, int) and not isinstance(cw, bool) and cw > 0):
+                            self.token = _pi_context_token_update(context_window=cw, tokens_in_context=tok)
             elif kind == "status":
                 self.status_generation += 1
                 status = message["status"]["kind"]
@@ -134,22 +163,24 @@ class Host:
                 self.set_state("RUNNING" if status == "running" else "IDLE")
             elif kind == "usage":
                 total = message["total"]
-                if total is not None and total != self.token:
+                if total is not None and total != self.last_usage_total:
+                    self.last_usage_total = total
                     self.row("oar_usage", seq=message["seq"], total=total)
                     self.token = total
             elif kind in ("model", "effort"):
                 setattr(self, kind, message[kind])
                 self.metadata["model" if kind == "model" else "reasoning_effort"] = message[kind]
+                self.row("oar_settings", model=self.model, effort=self.effort)
                 self.save_sidecar()
             elif kind == "control":
                 pending = self.pending.get(message["reqSeq"])
                 if pending is not None:
                     response = {"queued": False, "queue_len": 0,
-                                **{k: message[k] for k in ("outcome", "seq", "requestId")}}
+                                **{k: message[k] for k in ("outcome", "seq", "requestId") if k in message}}
                     if message["outcome"] == "rejected":
                         response.update(code=message["code"], reason=message["reason"],
                                         error=f"{message['code']} — rejected by runtime")
-                        if self.status_generation == pending["generation"]:
+                        if pending.get("optimistic") and self.status_generation == pending["generation"]:
                             self.optimistic = False
                             self.set_state(pending["previous"])
                     pending["response"] = response
@@ -229,7 +260,8 @@ class Host:
                 return {"error": self.error or "session not ready"}, None
             self.next_seq += 1
             seq = self.next_seq
-            pending = {"done": threading.Event(), "previous": self.state, "generation": self.status_generation}
+            pending = {"done": threading.Event(), "previous": self.state,
+                       "generation": self.status_generation, "optimistic": True}
             self.pending[seq] = pending
             self.optimistic = True
             self.set_state("RUNNING")
@@ -243,6 +275,34 @@ class Host:
         with self.lock:
             self.pending.pop(seq, None)
             return pending.get("response", {"error": "control acknowledgement timed out", "commit_unknown": True}), None
+
+    def keys_handler(self, request):
+        if request.get("interrupt") is not True:
+            return {"error": "unsupported"}, None
+        with self.lock:
+            if self.state not in ("IDLE", "RUNNING") or self.dispose_requested:
+                return {"error": self.error or "session not ready"}, None
+            self.next_seq += 1
+            seq = self.next_seq
+            pending = {"done": threading.Event(), "previous": self.state,
+                       "generation": self.status_generation, "optimistic": False}
+            self.pending[seq] = pending
+            try:
+                self.send_wire({"t": "abort", "seq": seq})
+            except Exception as exc:
+                self.pending.pop(seq, None)
+                self.fail(str(exc), "oar_error")
+                return {"error": str(exc)}, None
+        pending["done"].wait(5)
+        with self.lock:
+            self.pending.pop(seq, None)
+            response = pending.get("response")
+            if response is None:
+                return {"error": "abort acknowledgement timed out"}, None
+            if response.get("outcome") == "accepted":
+                return {"ok": True, **{k: response[k] for k in ("outcome", "seq", "requestId") if k in response}}, None
+            return {"error": response.get("error") or "abort rejected",
+                    **{k: response[k] for k in ("outcome", "code", "reason", "seq", "requestId") if k in response}}, None
 
     def dispose(self):
         with self.lock:

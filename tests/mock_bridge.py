@@ -12,6 +12,7 @@ audit = Path(sys.argv[2])
 seq = 0
 lock = threading.RLock()
 running = False
+turn_cancel = threading.Event()
 
 
 def emit(message):
@@ -25,10 +26,13 @@ def event(body):
     emit({"t": "event", "seq": seq, "agentPath": [], "body": body})
 
 
-def complete():
+def complete(cancel_event):
     global running
-    time.sleep(0.2)
+    if cancel_event.wait(0.2):
+        return
     with lock:
+        if not running or cancel_event.is_set():
+            return
         event({"kind": "text_delta", "text": "mock stdout: oar-e2e-ok"})
         event({"kind": "tool_call_started", "callId": "mock-call", "tool": "shell", "input": "echo oar-e2e-ok"})
         event({"kind": "tool_call_ended", "callId": "mock-call", "result": "ok", "exitCode": 0,
@@ -74,10 +78,24 @@ for line in sys.stdin:
                 emit({**control, "outcome": "rejected", "code": "busy", "reason": "mock refused"})
                 continue
             running = True
+            turn_cancel = threading.Event()
             emit({**control, "outcome": "accepted"})
             event({"kind": "turn_started", "input": command["text"], "requestId": control["requestId"]})
             emit({"t": "status", "seq": seq, "status": {"kind": "running", "sinceSeq": seq}})
-            threading.Thread(target=complete, daemon=True).start()
+            if command["text"] != "hold":
+                threading.Thread(target=complete, args=(turn_cancel,), daemon=True).start()
+    elif command["t"] == "abort":
+        with lock:
+            seq += 1
+            control = {"t": "control", "reqSeq": command["seq"], "seq": seq, "requestId": f"mock-abort-{seq}"}
+            if not running:
+                emit({**control, "outcome": "rejected", "code": "no_active_turn", "reason": "idle"})
+                continue
+            turn_cancel.set()
+            running = False
+            emit({**control, "outcome": "accepted"})
+            event({"kind": "turn_ended", "outcome": {"kind": "aborted"}})
+            emit({"t": "status", "seq": seq, "status": {"kind": "idle", "lastTurnOutcome": {"kind": "aborted"}}})
     elif command["t"] == "dispose":
         event({"kind": "exited", "code": 0})
         emit({"t": "exit", "code": 0})

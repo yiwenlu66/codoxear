@@ -191,6 +191,26 @@ class HostSocketTests(unittest.TestCase):
         self.assertEqual(rows(self.transcript)[-1]["reason"], "disposed")
         self.assertEqual(rows(self.app / "commands.jsonl")[-1], {"t": "dispose"})
 
+    def test_keys_interrupt_dispatches_abort_and_bare_keys_stays_unsupported(self):
+        self.start(); self.wait_state()
+        self.assertEqual(call(self.sock, {"cmd": "keys"}), {"error": "unsupported"})
+        self.assertEqual(call(self.sock, {"cmd": "keys", "seq": "\\x1b"}), {"error": "unsupported"})
+        idle_abort = call(self.sock, {"cmd": "keys", "seq": "\\x1b", "interrupt": True})
+        self.assertIn("error", idle_abort)
+        self.assertEqual(idle_abort.get("code"), "no_active_turn")
+        self.assertEqual(call(self.sock, {"cmd": "state"})["state"], "IDLE")
+
+        accepted = call(self.sock, {"cmd": "send", "text": "hold"})
+        self.assertEqual(accepted["outcome"], "accepted")
+        self.wait_state(lambda value: value["busy"])
+        aborted = call(self.sock, {"cmd": "keys", "seq": "\\x1b", "interrupt": True})
+        self.assertTrue(aborted.get("ok"))
+        self.assertEqual(aborted.get("outcome"), "accepted")
+        self.wait_state(lambda value: value["state"] == "IDLE")
+        commands = rows(self.app / "commands.jsonl")
+        self.assertEqual(sum(cmd["t"] == "abort" for cmd in commands), 2)
+        self.shutdown()
+
     def test_real_two_process_pipeline_with_in_process_mock_runtime(self):
         # Both production processes run unchanged; only OAR's runtime import is replaced.
         self.session_id = "mock-pipeline-" + uuid.uuid4().hex[:8]
@@ -266,6 +286,38 @@ class HostStateAndDurabilityTests(unittest.TestCase):
             self.assertEqual(host.state, "ERROR")
             self.assertEqual(host.returncode, 1)
             self.assertEqual(rows(host.log_path)[-1]["reason"], "bridge_crash")
+
+    def test_usage_context_event_updates_token_snapshot_and_ignores_subagent(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            host = self.make_host(directory)
+            host.handle_wire({
+                "t": "event",
+                "seq": 10,
+                "agentPath": ["child"],
+                "body": {"kind": "usage", "usage": {"context": {"tokens": 99999, "contextWindow": 1048576}}},
+            })
+            self.assertIsNone(host.state_handler({})[0]["token"])
+            host.handle_wire({
+                "t": "event",
+                "seq": 11,
+                "agentPath": [],
+                "body": {"kind": "usage", "usage": {"context": {"tokens": 16164, "contextWindow": 1048576, "percent": 2}}},
+            })
+            token = host.state_handler({})[0]["token"]
+            self.assertEqual(token["tokens_in_context"], 16164)
+            self.assertEqual(token["context_window"], 1048576)
+            self.assertIsInstance(token["percent_remaining"], int)
+            self.assertIsInstance(token["tokens_remaining"], int)
+
+    def test_model_and_effort_write_oar_settings_rows(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            host = self.make_host(directory)
+            host.handle_wire({"t": "model", "seq": 1, "model": "gemini-3-pro"})
+            host.handle_wire({"t": "effort", "seq": 2, "effort": "high"})
+            settings_rows = [r for r in rows(host.log_path) if r["type"] == "oar_settings"]
+            self.assertEqual(len(settings_rows), 2)
+            self.assertEqual((settings_rows[0]["model"], settings_rows[0]["effort"]), ("gemini-3-pro", None))
+            self.assertEqual((settings_rows[1]["model"], settings_rows[1]["effort"]), ("gemini-3-pro", "high"))
 
 
 if __name__ == "__main__":
