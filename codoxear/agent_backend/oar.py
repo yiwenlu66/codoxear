@@ -36,24 +36,61 @@ class OarBackend(AgentBackend):
             return None
 
     def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
+        if obj.get("type") == "oar_error":
+            msg = obj.get("message")
+            if not isinstance(msg, str) or not msg:
+                return None
+            ts = obj.get("ts")
+            event: dict[str, Any] = {
+                "role": "assistant",
+                "message_class": "error",
+                "text": msg,
+                "message_id": f"oar-error-{ts or msg[:24]}",
+            }
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+                event["ts"] = ts
+            return event
+        if obj.get("agentPath"):
+            return None
         body = obj.get("body")
         if not isinstance(body, dict):
             return None
         kind = body.get("kind")
         if kind in ("compaction_start", "compaction_end", "compaction_started", "compaction_ended"):
             event = {"role": "system", "kind": "compaction"}
-            if isinstance(obj.get("seq"), int):
+            if isinstance(obj.get("seq"), int) and not isinstance(obj.get("seq"), bool):
                 event["message_id"] = f"compaction:oar-{obj['seq']}"
+        elif kind == "turn_started":
+            text = body.get("input")
+            if not isinstance(text, str) or not text:
+                return None
+            event = {"role": "user", "text": text}
+            request_id = body.get("requestId")
+            seq = obj.get("seq")
+            if isinstance(request_id, str) and request_id:
+                event["message_id"] = f"oar-user-{request_id}"
+            elif isinstance(seq, int) and not isinstance(seq, bool):
+                event["message_id"] = f"oar-user-{seq}"
         elif kind in ("text_delta", "user_message"):
             text = body.get("text" if kind == "text_delta" else "input")
             if not isinstance(text, str) or not text:
                 return None
             event = {"role": "assistant" if kind == "text_delta" else "user", "text": text}
-            if kind == "text_delta" and isinstance(obj.get("seq"), int):
+            if kind == "text_delta" and isinstance(obj.get("seq"), int) and not isinstance(obj.get("seq"), bool):
                 event["message_id"] = f"oar-{obj['seq']}"
+        elif kind == "turn_ended":
+            outcome = body.get("outcome")
+            if not isinstance(outcome, dict) or outcome.get("kind") != "failed":
+                return None
+            err_text = outcome.get("message") or outcome.get("reason") or outcome.get("failure")
+            if not err_text or not str(err_text).strip():
+                return None
+            event = {"role": "assistant", "message_class": "error", "text": str(err_text)}
+            if isinstance(obj.get("seq"), int) and not isinstance(obj.get("seq"), bool):
+                event["message_id"] = f"oar-turn-err-{obj['seq']}"
         else:
             return None
-        if isinstance(obj.get("ts"), (int, float)):
+        if isinstance(obj.get("ts"), (int, float)) and not isinstance(obj.get("ts"), bool):
             event["ts"] = obj["ts"]
         return event
 
@@ -81,10 +118,44 @@ class OarBackend(AgentBackend):
                 "reasoning_effort": effort.strip() or None if effort else None, "service_tier": None}
 
     def read_run_settings_from_log(self, log_path, **kwargs):
-        return None, None, None
+        del kwargs
+        from ..rollout_jsonl import _read_jsonl_tail
+
+        try:
+            objs = _read_jsonl_tail(Path(log_path), 8 * 1024 * 1024)
+        except OSError:
+            return None, None, None
+        return self.run_settings_from_log_rows(objs)
 
     def run_settings_from_log_rows(self, objs, **kwargs):
-        return None, None, None
+        del kwargs
+        model: str | None = None
+        effort: str | None = None
+        for obj in objs:
+            if not isinstance(obj, dict):
+                continue
+            typ = obj.get("type")
+            if typ == "oar_settings":
+                m = obj.get("model")
+                e = obj.get("effort")
+                if isinstance(m, str) and m.strip():
+                    model = m.strip()
+                if isinstance(e, str) and e.strip():
+                    effort = e.strip()
+            elif typ == "oar_event" and not obj.get("agentPath"):
+                body = obj.get("body")
+                if not isinstance(body, dict):
+                    continue
+                kind = body.get("kind")
+                if kind == "model":
+                    m = body.get("model")
+                    if isinstance(m, str) and m.strip():
+                        model = m.strip()
+                elif kind == "effort":
+                    e = body.get("effort")
+                    if isinstance(e, str) and e.strip():
+                        effort = e.strip()
+        return None, model, effort
 
     def read_session_header(self, log_path, *, read_default):
         with log_path.open(encoding="utf-8") as f:

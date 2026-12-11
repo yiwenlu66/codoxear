@@ -116,7 +116,7 @@ OAR_BACKEND = OarBackend(
     name="oar", bin_env_var="OAR_NODE_BIN", home_env_var="OAR_HOME",
     default_bin="node", default_home_dirname="oar", sessions_relpath=("sessions", "oar"),
     capabilities=BackendCapabilities(
-        transcript_row_types=("oar_event",),
+        transcript_row_types=("oar_event", "oar_error"),
         reasoning_effort_format="native",
         supports_headless=True,
         exposed_in_ui=True,

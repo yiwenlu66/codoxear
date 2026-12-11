@@ -26,7 +26,7 @@ def test_capabilities_describe_adapter_protocols():
     assert normalize_agent_backend(" OAR ") == "oar"
     assert get_agent_backend("oar").cli_bin({}) == "node"
     assert get_agent_backend("oar").sessions_dir().parts[-2:] == ("sessions", "oar")
-    assert get_agent_backend("oar").capabilities.transcript_row_types == ("oar_event",)
+    assert get_agent_backend("oar").capabilities.transcript_row_types == ("oar_event", "oar_error")
     # oar_event rows without a body produce no chat event
     assert _single_chat_event({"type": "oar_event"}) is None
     # oar_event rows with a text_delta body produce an assistant event
