@@ -645,6 +645,12 @@ def handle_messages_live_stream(handler: Any, *, session_id: str, query: str, ma
                     _sse_write_event(handler, "heartbeat", {})
                     last_emit = time.monotonic()
             time.sleep(0.15)
+    except (KeyError, ConnectionRefusedError, FileNotFoundError):
+        # The session or its control socket vanished while the stream was open
+        # (delete or host crash). Close cleanly so EventSource falls back or
+        # reconnects without dumping a traceback to the server log.
+        handler.close_connection = True
+        return
     except Exception as exc:
         if not _is_disconnect_for_handler(handler, exc):
             raise

@@ -1510,3 +1510,15 @@ def test_tail_caches_activity_without_an_additional_log_read(tmp_path):
         handle_messages_tail(_FakeHandler(), session_id="s1", query="", manager=manager, deps=deps)
         assert responses[-1][1]["activity"] == {"label": "bash: git diff --stat", "running": False}
         assert reverse_reader.call_count == 2
+
+
+def test_sse_closes_cleanly_when_control_socket_vanishes_mid_stream(tmp_path):
+    log_path = tmp_path / "vanished.jsonl"
+    log_path.write_text(json.dumps(_ACTIVITY_CALL) + "\n", encoding="utf-8")
+    session = _session(str(tmp_path), log_path)
+    deps, _responses, _metrics = _deps(
+        message_runtime_snapshot=lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError(111, "Connection refused")),
+    )
+    handler = _SseHandler()
+    handle_messages_live_stream(handler, session_id="s1", query="", manager=_TailManager(session), deps=deps)
+    assert handler.close_connection is True
