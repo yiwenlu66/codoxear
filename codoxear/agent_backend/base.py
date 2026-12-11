@@ -28,6 +28,43 @@ _SESSION_ID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 
 
 @dataclass(frozen=True)
+class BackendCapabilities:
+    """Backend protocol traits; defaults describe an unimplemented adapter."""
+
+    resume_style: str = "unsupported"
+    log_creation: str = "unknown"
+    busy_authority: str = "control"
+    compaction_signal: str = "none"
+    token_model: str = "none"
+    idle_source: str = "control"
+    reasoning_effort_format: str = "none"
+    subagent_source: str = "none"
+    send_verdict_arms: bool = False
+    slash_commands_source: str = "none"
+    name_projection: str = "none"
+    has_log_session_name: bool = False
+    settings_control: str = "none"
+    supports_service_tier: bool = False
+    uses_pi_bridge_extension: bool = False
+    approve_project_resources: bool = False
+    preallocate_session_path: bool = False
+    exclude_pi_subagent_paths: bool = False
+    resume_has_git_metadata: bool = False
+    detach_tail_marker: str = ""
+    discover_open_log: bool = False
+    coerce_main_thread_log: bool = False
+    replay_busy_log_on_bind: bool = False
+    supports_tmux: bool = False
+    supports_headless: bool = False
+    transcript_row_types: tuple[str, ...] = ()
+    filters_harness_messages: bool = False
+    requires_pending_tool_context: bool = False
+    exposed_in_ui: bool = False
+    display_name: str = ""
+    logo_path: str = ""
+
+
+@dataclass(frozen=True)
 class AgentBackend:
     name: str
     bin_env_var: str
@@ -35,6 +72,7 @@ class AgentBackend:
     default_bin: str
     default_home_dirname: str
     sessions_relpath: tuple[str, ...]
+    capabilities: BackendCapabilities = BackendCapabilities()
 
     def cli_bin(self, env: dict[str, str] | None = None) -> str:
         env_map = os.environ if env is None else env
@@ -53,6 +91,9 @@ class AgentBackend:
 
     def log_glob_pattern(self) -> str:
         return "*.jsonl"
+
+    def is_broker_log_filename(self, path: Path) -> bool:
+        return path.suffix == ".jsonl"
 
     def is_session_log_path(self, path: Path, *, sessions_dir: Path | None = None) -> bool:
         raise NotImplementedError(f"{self.name} backend does not implement log path recognition")
@@ -89,11 +130,30 @@ class AgentBackend:
         """Project the newest settings evidence in one ordered JSONL range."""
         raise NotImplementedError(f"{self.name} backend does not implement incremental run-settings extraction")
 
+    def seed_broker_log_state(self, log_path: Path, log_size: int) -> Any:
+        from ..broker_log_binding import BrokerLogSeed
+        return BrokerLogSeed(log_offset=log_size, pending_calls=set(), idle=None)
+
+    def session_name_from_log_row(self, obj: Mapping[str, Any]) -> str | None:
+        return None
+
     def message_keeps_turn_busy(self, obj: Mapping[str, Any]) -> bool:
         return False
 
     def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
         return None
+
+    def read_session_header(self, log_path: Path, *, read_default: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        raise NotImplementedError(f"{self.name} backend does not implement session header discovery")
+
+    def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
+        raise NotImplementedError(f"{self.name} backend does not implement launch defaults")
+
+    def fallback_launch_defaults(self) -> dict[str, Any]:
+        raise NotImplementedError(f"{self.name} backend does not implement fallback defaults")
+
+    def launch_reasoning_efforts(self) -> tuple[str, ...]:
+        return ()
 
     def project_launch_defaults(self, defaults: Mapping[str, Any], *, reasoning_efforts: tuple[str, ...]) -> dict[str, Any]:
         out = dict(defaults)
@@ -119,6 +179,10 @@ class AgentBackend:
         pi_launch_defaults_provider: Callable[[], dict[str, Any]],
     ) -> dict[str, str | None]:
         raise NotImplementedError(f"{self.name} backend does not implement launch request normalization")
+
+    def launch_argv(self, *, python_executable: str, spawn_cwd: Path, app_dir: Path,
+                    runtime: str, backend_args: list[str]) -> list[str]:
+        return [python_executable, "-m", "codoxear.broker", "--cwd", str(spawn_cwd), "--", *backend_args]
 
     def build_launch_args(
         self,

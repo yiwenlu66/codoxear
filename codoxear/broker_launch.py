@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from codoxear.agent_backend import normalize_agent_backend
+from codoxear.agent_backend import get_agent_backend, normalize_agent_backend
 from codoxear.util import default_app_dir as _default_app_dir
 from codoxear.util import read_session_meta_payload as _read_session_meta_payload
 
@@ -27,7 +27,8 @@ SHELL_PRE_EXEC_MARKER_BYTES = SHELL_PRE_EXEC_MARKER.encode("utf-8")
 
 def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str | None:
     backend = normalize_agent_backend(agent_backend)
-    if backend == "pi":
+    resume_style = get_agent_backend(backend).capabilities.resume_style
+    if resume_style == "session_flag":
         for idx, token in enumerate(args):
             if token != "--session":
                 continue
@@ -48,8 +49,10 @@ def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str 
                 return None
             return resume_id
         return None
+    if resume_style not in ("resume_flag", "subcommand"):
+        return None
     for idx, token in enumerate(args):
-        expected = "--resume" if backend == "cc" else "resume"
+        expected = "--resume" if resume_style == "resume_flag" else "resume"
         if token != expected:
             continue
         if (idx + 1) >= len(args):
@@ -60,7 +63,7 @@ def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str 
 
 
 def _session_log_path_from_args(*, args: list[str], agent_backend: str, sessions_dir: Path) -> Path | None:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if get_agent_backend(agent_backend).capabilities.resume_style != "session_flag":
         return None
     for idx, token in enumerate(args):
         if token != "--session":
@@ -124,7 +127,7 @@ def _pi_bridge_extension_path() -> Path:
 
 
 def _ensure_pi_bridge_args(*, args: list[str], marker_path: Path, agent_backend: str) -> list[str]:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.uses_pi_bridge_extension:
         return list(args)
     bridge = str(_pi_bridge_extension_path())
     out = list(args)
@@ -295,7 +298,7 @@ def _ensure_pi_approve_args(*, args: list[str], agent_backend: str, agent_bin: s
     as the value of a flag it does not know.
     """
     out = list(args)
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.approve_project_resources:
         return out
     if not _pi_supports_approve(agent_bin):
         return out
@@ -676,7 +679,7 @@ class PiActiveSessionMarkerObserver:
 
 
 def _ensure_pi_session_arg(*, args: list[str], cwd: str, sessions_dir: Path, agent_backend: str) -> list[str]:
-    if normalize_agent_backend(agent_backend) != "pi":
+    if not get_agent_backend(agent_backend).capabilities.preallocate_session_path:
         return list(args)
     out = list(args)
     session_dir = _pi_session_dir_from_args(args=out, cwd=cwd, sessions_dir=sessions_dir)

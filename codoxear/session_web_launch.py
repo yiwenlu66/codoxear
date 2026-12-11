@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, MutableMapping
 
+from .agent_backend.oar import OAR_DEFAULT_RUNTIME
 from .session_launch_plan import LaunchPlanDeps
 from .session_launch_plan import LaunchPlanRequest
 from .session_launch_plan import prepare_launch_plan
@@ -60,6 +61,7 @@ class SessionWebLaunchCoordinator:
         service_tier: str | None = None,
         create_in_tmux: bool = False,
         resume_row: dict[str, Any] | None = None,
+        oar_runtime: str = OAR_DEFAULT_RUNTIME,
     ) -> dict[str, Any]:
         launch_plan = prepare_launch_plan(
             LaunchPlanRequest(
@@ -75,6 +77,7 @@ class SessionWebLaunchCoordinator:
                 service_tier=service_tier,
                 create_in_tmux=create_in_tmux,
                 resume_row=resume_row,
+                oar_runtime=oar_runtime,
             ),
             deps=LaunchPlanDeps(
                 resolve_dir_target=self.resolve_dir_target,

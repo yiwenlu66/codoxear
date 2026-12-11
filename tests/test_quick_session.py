@@ -7,7 +7,7 @@ from frontend_module_loader import module_path
 
 SOURCES = {name: module_path(name).read_text() for name in (
     "app_launch.js", "app_display.js", "app_session_state.js", "app_session_catalog.js",
-    "app_new_session.js", "app_quick_session.js",
+    "app_new_session.js", "app_quick_session.js", "app_session_lifecycle.js",
 )}
 PRELUDE = r"""
 const vm = require('vm'), assert = require('node:assert/strict');
@@ -20,7 +20,8 @@ for (const [name,source] of Object.entries(SOURCES)) vm.runInContext(source,ctx,
 const L = ctx.window.CodoxearLaunch;
 const defaults = {default_backend:'pi',backends:{pi:{provider_choices:['p'],provider_choice:'p',model:'model-a',provider_models:{p:['model-a','model-b']},reasoning_effort:'high',reasoning_efforts:['low','high']},codex:{provider_choice:'chatgpt',model:'codex-model'}}};
 function node(extra={}) {return {style:{},children:[],value:'',textContent:'',disabled:false,checked:false,
- classList:{toggle:noop,add:noop,remove:noop,contains:()=>false},setAttribute(k,v){this[k]=String(v)},removeAttribute:noop,
+ classList:{toggle:noop,add:noop,remove:noop,contains:()=>false},setAttribute(k,v){this[k]=String(v)},removeAttribute(k){delete this[k]},
+ set innerHTML(value){this.children=[]},
  appendChild(c){this.children.push(c);return c},insertBefore(c){this.children.unshift(c)},focus(){this.focused=true},
  contains(n){return n===this},querySelector:()=>null,querySelectorAll:()=>[],setSelectionRange:noop,...extra};}
 const nodes = new Map();
@@ -224,4 +225,86 @@ async function scenario(action, expected) {
 await scenario('browse','/source');
 await scenario('type','/typed');
 await scenario('select','/other');
+""")
+
+
+def test_backend_metadata_drives_launch_helpers():
+    run(r"""
+      const source={backend_metadata:[{name:'pi',display_name:'Pi',logo_path:'/static/pi.svg'},
+        {name:'future',display_name:'Future agent',logo_path:'/static/future.svg'}],
+        backends:{future:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
+      assert.equal(L.normalizeAgentBackendName('future',source),'future');
+      assert.equal(L.agentBackendDisplayName('future',source),'Future agent');
+      assert.equal(L.agentBackendLogoPath('future',source),'/static/future.svg');
+      assert.equal(L.defaultsForAgentBackend('future',source).model,'m');
+      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','codex','cc']);
+    """)
+
+
+def test_oar_dialog_and_quick_launch_are_headless_and_providerless():
+    run(r"""
+defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
+assert.equal(L.normalizeAgentBackendName(' OAR ',defaults),'oar');
+assert.equal(L.defaultsForAgentBackend('oar',defaults),defaults.backends.oar);
+const h=dialogHarness(); h.setResult(42); h.controller.open({cwd:'/tmp/project'});
+const tabs=()=>nodes.get('newSessionBackendTabs').children;
+const runtime=nodes.get('newSessionOarRuntime');
+const model=nodes.get('newSessionModelInput');
+assert.deepEqual(tabs().map(x=>x.title), ['Pi','Codex','Claude','OAR']);
+assert.equal(nodes.get('newSessionBackendName').textContent,'Pi');
+for(const title of ['Pi','Codex','Claude']) {
+  tabs().find(x=>x.title===title).onclick();
+  assert.equal(runtime.style.display,'none');
+  assert.equal(model.role,'combobox');
+}
+assert.equal(tabs()[3].children[0].src,'/static/logos/oar.svg');
+tabs()[3].onclick();
+assert.equal(runtime.style.display,'');
+assert.equal(runtime.textContent,'Antigravity (agy)');
+assert.equal(model.role,undefined);
+assert.equal(model.value,'');
+assert.equal(nodes.get('newSessionTmuxField').style.display,'none');
+assert.equal(nodes.get('newSessionFastField').style.display,'none');
+assert.equal(L.loadRememberedBackendChoice(defaults),'oar');
+assert.equal(L.loadLastLaunch(defaults,true).tmux,false);
+model.value='org/model-with-slash'; model.oninput();
+nodes.get('newSessionStartBtn').onclick(); await tick();
+const record=L.loadLastLaunch(defaults,true);
+assert.equal(record.backend,'oar');
+assert.equal(record.model,'org/model-with-slash');
+assert.equal(record.providerChoice,'');
+assert.equal(record.reasoningEffort,'');
+assert.equal(record.tmux,false);
+const quick=quickHarness(); const starting=quick.controller.start(); await tick();
+assert.equal(quick.args[5], record.model);
+assert.equal(quick.args[10], 'oar');
+await quick.resolve(); await starting;
+""")
+
+
+def test_oar_launch_posts_fixed_runtime_without_codex_defaults():
+    run(r"""
+defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', supports_fast:false, supports_tmux:false};
+const requests=[];
+const deps={sessionCatalog:catalog, sessionState:state,
+  asyncEpoch:{currentGeneration:()=>0,nextGeneration:()=>0,incrementGeneration:noop},
+  normalizeAgentBackendName:L.normalizeAgentBackendName, providerChoiceToSettings:L.providerChoiceToSettings,
+  backendSupportsFastForDefaults:L.backendSupportsFast,
+  api:async(path,request)=>{assert.equal(path,'/api/sessions'); requests.push(request.body); return {broker_pid:5}},
+  refreshSessions:async()=>[{session_id:'s',broker_pid:5}], setToast:noop,
+};
+const lifecycle=ctx.window.CodoxearSessionLifecycle.createSessionLifecycleController(new Proxy(deps,{
+  get:(target,key)=>key in target?target[key]:noop,
+}));
+const start=(backend,model,effort)=>lifecycle.spawnSessionWithCwd('/tmp/project',null,null,'','',model,effort,true,true,null,backend,noop);
+assert.equal(await start('oar','',''), 5);
+assert.equal(await start('oar','org/model','CustomEffort'), 5);
+assert.equal(await start('codex','gpt','High'), 5);
+assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+  {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'antigravity'},
+  {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'antigravity',model:'org/model',reasoning_effort:'CustomEffort'},
+  {cwd:'/tmp/project',agent_backend:'codex',model_provider:'openai',preferred_auth_method:'chatgpt',model:'gpt',reasoning_effort:'high',service_tier:'fast',create_in_tmux:true},
+]);
 """)

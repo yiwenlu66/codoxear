@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, MutableMapping
 
-from .agent_backend import normalize_agent_backend
+from .agent_backend import get_agent_backend, normalize_agent_backend
 from .session_listing import build_public_session_row
 from .session_listing import listing_priority
 from .session_log_projection import LogDerivedSessionObservation
@@ -278,12 +278,15 @@ def session_run_settings_from_meta(
     model_provider = clean_optional_text(meta.get("model_provider"))
     preferred_auth_method = normalize_requested_preferred_auth_method(meta.get("preferred_auth_method"))
     model = clean_optional_text(meta.get("model"))
-    if backend_name == "codex":
-        reasoning_effort = display_reasoning_effort(meta.get("reasoning_effort"))
-    elif backend_name == "pi":
-        reasoning_effort = display_pi_reasoning_effort(meta.get("reasoning_effort"))
-    else:
-        reasoning_effort = normalize_requested_cc_reasoning_effort(meta.get("reasoning_effort"))
+    effort_normalizers = {
+        "codex": display_reasoning_effort,
+        "pi": display_pi_reasoning_effort,
+        "cc": normalize_requested_cc_reasoning_effort,
+        "none": lambda _value: None,
+        "native": clean_optional_text,
+    }
+    normalize_effort = effort_normalizers[get_agent_backend(backend_name).capabilities.reasoning_effort_format]
+    reasoning_effort = normalize_effort(meta.get("reasoning_effort"))
     # Live bridge-sourced settings win over the log replay: the terminal's
     # latest model/thinking change may not be in the log yet (a native-selector
     # change is logged at the next turn, not immediately), so a live session's
@@ -296,12 +299,7 @@ def session_run_settings_from_meta(
         live_provider = live.get("model_provider") if isinstance(live.get("model_provider"), str) else None
         live_model = live.get("model") if isinstance(live.get("model"), str) else None
         raw_live_effort = live.get("reasoning_effort")
-        if backend_name == "cc":
-            live_effort = normalize_requested_cc_reasoning_effort(raw_live_effort)
-        elif backend_name == "pi":
-            live_effort = display_pi_reasoning_effort(raw_live_effort)
-        else:
-            live_effort = display_reasoning_effort(raw_live_effort)
+        live_effort = normalize_effort(raw_live_effort)
     # A live sidecar value is direct evidence from the currently-running
     # backend and therefore wins over launch intent and delayed JSONL replay.
     # This includes CC: its effort is observed from a post-launch
@@ -539,6 +537,8 @@ def build_runtime_enriched_session_rows(
         )
         if bool(it.get("lost")):
             busy_out = False
+        elif get_agent_backend(str(it.get("agent_backend") or "codex")).capabilities.busy_authority == "control":
+            busy_out = broker_runtime.busy
         else:
             try:
                 log_idle = (

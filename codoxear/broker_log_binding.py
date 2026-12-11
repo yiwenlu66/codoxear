@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from codoxear.agent_backend import normalize_agent_backend
+from codoxear.agent_backend import get_agent_backend, normalize_agent_backend
 from codoxear.broker_turn_state import State
 from codoxear.broker_turn_state import _clear_pi_error_probe
 from codoxear.broker_turn_state import _close_turn_state
@@ -109,16 +109,14 @@ def _resolve_broker_log_binding(
         lp.resolve().relative_to(sessions_dir.resolve())
     except Exception:
         return None
-    if backend == "codex":
-        if not (lp.name.startswith("rollout-") and lp.name.endswith(".jsonl")):
-            return None
-    elif lp.suffix != ".jsonl":
+    adapter = get_agent_backend(backend)
+    if not adapter.is_broker_log_filename(lp):
         return None
 
     payload = _read_session_meta_payload(lp, agent_backend=backend, timeout_s=1.5)
     if not payload:
         return None
-    if backend == "codex" and _is_subagent_session_meta(payload):
+    if adapter.capabilities.coerce_main_thread_log and _is_subagent_session_meta(payload):
         parent = _subagent_parent_thread_id(payload)
         if not parent:
             return None
@@ -149,31 +147,7 @@ def _seed_broker_log_state(*, log_path: Path, agent_backend: str) -> BrokerLogSe
         log_size = int(log_path.stat().st_size)
     except Exception:
         log_size = 0
-    seed_pending: set[str | _PiPendingToolCallId] = set()
-    seed_idle: bool | None = None
-    seed_pi_error_pending = False
-    seed_log_off = log_size
-    if backend == "cc" and log_size > 0:
-        try:
-            seed_pending, seed_idle = _cc_current_turn_state_before(log_path, log_size)
-        except Exception:
-            seed_pending = set()
-            seed_idle = None
-    elif backend == "pi" and log_size > 0:
-        try:
-            seed_log_off = _pi_complete_jsonl_offset_before(log_path, log_size)
-            seed_pending, seed_idle = _pi_current_turn_state_before(log_path, seed_log_off)
-            seed_pi_error_pending = _pi_current_turn_ends_in_error_before(log_path, seed_log_off)
-        except Exception:
-            seed_log_off = 0
-            seed_pending = set()
-            seed_idle = None
-    return BrokerLogSeed(
-        log_offset=seed_log_off,
-        pending_calls=seed_pending,
-        idle=seed_idle,
-        pi_error_pending=seed_pi_error_pending,
-    )
+    return get_agent_backend(backend).seed_broker_log_state(log_path, log_size)
 
 
 def _apply_broker_log_binding_to_state(

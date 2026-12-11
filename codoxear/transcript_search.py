@@ -27,10 +27,9 @@ def session_log_paths_for_search(log_path: Path, *, agent_backend: str | None = 
     sid = session_id or backend.session_id_from_log_path(current)
     if not sid:
         return [current]
-    directory_names = {"codex": "sessions", "pi": "sessions", "cc": "projects"}
     root: Path | None = None
-    for parent in (current.parent, *current.parents):
-        if parent.name == directory_names[backend.name]:
+    for parent in current.parents:
+        if parent.name == backend.sessions_relpath[-1]:
             root = parent
             break
     if root is None or not root.exists():

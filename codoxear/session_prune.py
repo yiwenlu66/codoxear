@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, MutableMapping
 import sys
 
+from .agent_backend import get_agent_backend
 from .post_log_recovery import compose_post_log_bound_failure_record
 from .post_log_recovery import log_needs_post_log_bound_recovery
 from .session_model import Session
@@ -53,7 +54,7 @@ class SessionPruneCoordinator:
                 session.busy = busy_val
                 session.queue_len = queue_len
                 set_session_interrupted_idle(session, interrupted_idle)
-                session.pi_thinking_command = session.agent_backend == "pi" and response.get("pi_thinking_command") is True
+                session.pi_thinking_command = get_agent_backend(session.agent_backend).capabilities.settings_control == "pi_bridge" and response.get("pi_thinking_command") is True
                 if "token" in response:
                     token = response.get("token")
                     if isinstance(token, dict) or token is None:

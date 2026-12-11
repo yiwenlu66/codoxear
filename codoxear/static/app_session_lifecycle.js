@@ -380,15 +380,19 @@
         return null;
       }
       try {
-        const backend = normalizeAgentBackendName(agentBackend);
+        const defaultsSource = sessionCatalog.get("newSessionDefaults");
+        const backend = normalizeAgentBackendName(agentBackend, defaultsSource);
+        if (backend === "oar") createInTmux = false;
         const modeLabel = resumeSessionId ? "resuming..." : worktreeBranch ? "creating worktree..." : createInTmux ? "starting in tmux..." : "starting...";
         const alias = String(sessionName || "").trim();
         const providerName = String(providerChoice || "").trim();
-        const providerSettings = providerChoiceToSettings(providerName, backend);
+        const providerSettings = providerChoiceToSettings(providerName, backend, defaultsSource);
         const modelName = String(model || "").trim();
-        const effortName = String(reasoningEffort || "").trim().toLowerCase();
+        const effort = String(reasoningEffort || "").trim();
+        const effortName = backend === "oar" ? effort : effort.toLowerCase();
         setToast(modeLabel);
         const body = { cwd: String(cwd), agent_backend: backend };
+        if (backend === "oar") body.oar_runtime = defaultsSource.backends.oar.oar_runtime;
         if (resumeSessionId) body.resume_session_id = String(resumeSessionId);
         if (worktreeBranch) body.worktree_branch = String(worktreeBranch);
         if (providerSettings.model_provider) body.model_provider = providerSettings.model_provider;

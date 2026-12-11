@@ -5,7 +5,7 @@ from typing import Any
 from .cc_log import cc_assistant_is_final_turn_end
 from .cc_log import cc_assistant_pending_tool_use_ids
 from .cc_log import cc_assistant_text
-from .agent_backend import get_agent_backend
+from .agent_backend import get_agent_backend, SUPPORTED_AGENT_BACKENDS
 from .cc_log import cc_apply_tool_result_to_pending
 from .cc_log import cc_assistant_tool_use_count
 from .cc_log import cc_is_turn_end
@@ -85,6 +85,23 @@ def _sidebar_conversation_ts(obj: dict[str, Any]) -> float | None:
                 return _event_ts(obj)
         return None
 
+    if typ == "oar_event":
+        if obj.get("agentPath"):
+            return None
+        body = obj.get("body")
+        if not isinstance(body, dict):
+            return None
+        kind = body.get("kind")
+        if kind in ("turn_started", "user_message"):
+            text = body.get("input")
+            if isinstance(text, str) and text:
+                return _event_ts(obj)
+        elif kind == "text_delta":
+            text = body.get("text")
+            if isinstance(text, str) and text:
+                return _event_ts(obj)
+        return None
+
     return None
 
 
@@ -102,23 +119,25 @@ def _update_cc_pending_tool_ids(obj: dict[str, Any], pending: set[str]) -> None:
         pending.update(cc_assistant_pending_tool_use_ids(obj))
 
 
+_TRANSCRIPT_BACKENDS = {
+    row_type: backend
+    for name in SUPPORTED_AGENT_BACKENDS
+    for backend in (get_agent_backend(name),)
+    for row_type in backend.capabilities.transcript_row_types
+}
+
+
 def _single_chat_event(obj: dict[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
     boundary = compaction_event(obj)
     if boundary is not None:
         return boundary
     typ = obj.get("type")
-    if typ in ("user", "assistant", "system"):
-        return get_agent_backend("cc").chat_event_from_log_row(obj, cc_pending_tool_ids=cc_pending_tool_ids)
-    if typ in ("message", "custom_message", "active_long_running"):
-        # All transcript projections call this normalizer. Filtering here keeps
-        # harness/intercom/test traffic out of tail, history, live SSE, search,
-        # and export even when a backend adapter has another internal consumer.
-        if pi_log_row_is_transcript_excluded(obj):
-            return None
-        return get_agent_backend("pi").chat_event_from_log_row(obj)
-    if typ in ("event_msg", "response_item"):
-        return get_agent_backend("codex").chat_event_from_log_row(obj)
-    return None
+    backend = _TRANSCRIPT_BACKENDS.get(typ) if isinstance(typ, str) else None
+    if backend is None:
+        return None
+    if backend.capabilities.filters_harness_messages and pi_log_row_is_transcript_excluded(obj):
+        return None
+    return backend.chat_event_from_log_row(obj, cc_pending_tool_ids=cc_pending_tool_ids)
 
 
 def _pi_message_keeps_turn_busy(obj: dict[str, Any]) -> bool:

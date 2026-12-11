@@ -185,6 +185,31 @@ def test_the_listing_only_trims_the_command_inventory_for_a_client_that_names_th
     assert manager.listing_selection == [None, "", "broker-9"]
 
 
+def test_oar_resume_candidates_use_the_servers_app_dir(tmp_path, monkeypatch) -> None:
+    import json
+    from codoxear import server
+
+    app = tmp_path / "configured-app"
+    cwd = tmp_path / "workspace"
+    cwd.mkdir()
+    root = app / "sessions/oar"
+    root.mkdir(parents=True)
+    log = root / "session.jsonl"
+    log.write_text(json.dumps({"type": "oar_session_open", "sessionId": "native", "cwd": str(cwd)}) + "\n")
+    monkeypatch.setattr(server, "APP_DIR", app)
+    assert server._sessions_dir_for_backend("oar") == root
+    assert server._read_session_meta(log)["id"] == "native"
+    deps, responses, _, _ = _deps(list_resume_candidates_for_cwd=server._list_resume_candidates_for_cwd)
+    assert handle_session_get_route(
+        _FakeHandler(), path="/api/session_resume_candidates",
+        query=urllib.parse.urlencode({"cwd": str(cwd), "agent_backend": "oar"}),
+        manager=_FakeManager(), deps=deps, match_session_route=_match_session_route,
+    )
+    status, body = responses[0]
+    assert status == 200
+    assert [(r["session_id"], r["log_path"], r["agent_backend"]) for r in body["sessions"]] == [("native", str(log), "oar")]
+
+
 def test_handle_session_get_route_resume_candidates_adds_alias_and_preview() -> None:
     deps, responses, _etag_payloads, _metrics = _deps()
     handled = handle_session_get_route(

@@ -13,6 +13,7 @@ Currently supported agent backends:
 - Codex
 - Pi (default backend)
 - Claude Code (`cc` backend; launches the `claude` CLI)
+- OAR (experimental headless backend for Antigravity, Grok, Kimi, OpenCode, and 10+ more via [@botiverse/oar](https://www.npmjs.com/package/@botiverse/oar))
 
 Name: "codoxear" = "codex dogear" (dog-ear a page so you can pick up where you left off), meaning you can seamlessly continue the same work from different devices.
 
@@ -95,6 +96,22 @@ Install Codoxear (installs `codoxear-server`, `codoxear-broker`, `codoxear-sessi
    - Click the Unattended icon in the top bar, toggle it on, tune cooldown minutes and injection count, and edit the optional extra request.
    - Unattended mode runs in the server process (not the browser tab), so it continues even if you close the web page.
    - Settings are per session; each injection decrements the remaining count and unattended mode turns itself off at zero. Enabled sessions show an `unattended` badge in the sidebar.
+
+## OAR backend (experimental)
+
+Codoxear can run headless agent sessions through [OAR](https://www.npmjs.com/package/@botiverse/oar), a provider-independent control plane for 13+ agent CLIs (Antigravity `agy`, Grok, Kimi, OpenCode, Qwen Code, Qoder, CodeBuddy, DeepSeek Harness, Cursor, DSH, and more). One backend covers all of them with no per-harness log parsers.
+
+- OAR sessions are **headless web-owned sessions** — there is no TUI to attach to. Pi sessions keep the full terminal broker experience; terminal-owned Codex/Claude Code brokers are unaffected.
+- Sends return a definitive accepted/rejected answer (OAR `ControlOutcome`); the undelivered-prompt recovery machinery used for PTY backends never arms for OAR sessions.
+- Token usage: OAR reports cumulative totals where the runtime provides them (Antigravity reports context only); the token chip shows only what the runtime reports.
+- Resume works for Codoxear-started sessions after a restart via the snapshot store. Sessions created in the runtime's own TUI are not enumerable through OAR and are not offered.
+- Model and reasoning-effort choices apply at launch; mid-session changes a runtime refuses are hidden, not emulated.
+
+Requirements: Node.js ≥ 24, a one-time `npm ci` in the installed package's `oar_bridge` directory (the deploy script runs it automatically), and the target runtime CLI installed and logged in (for Antigravity: `agy login`, a Google OAuth browser flow). `OAR_ANTIGRAVITY_BIN` points at the `agy` executable if it is not on `PATH`.
+
+OAR's Antigravity adapter launches `agy acp` non-interactively with `--dangerously-skip-permissions`, so tool calls run unsupervised in the session workspace without interactive permission prompts.
+
+Architecture: `codoxear.oar_host` (Python) owns the control socket, sidecar metadata, and a transcript JSONL under `<app_dir>/sessions/oar/`, spawning `codoxear/oar_bridge/oar-bridge.mjs` (Node) as a child. The bridge imports the OAR runtime entry (never the root package), opens the session, and streams events to the host over NDJSON stdin/stdout. The host projects events into the same normalized transcript rows every backend writes, so the web UI, search, export, snapshot, and tmux mirror work unchanged.
 
 ## System dependencies
 

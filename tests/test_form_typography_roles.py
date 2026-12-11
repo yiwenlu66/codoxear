@@ -39,7 +39,7 @@ def _media_query_matches(prelude: str, width: int) -> bool:
                 matches = matches and width >= int(min_width.group(1))
             elif term in {"(hover: hover)", "(pointer: fine)"}:
                 matches = matches and True
-            elif term == "(pointer: coarse)" or term.startswith("(prefers-"):
+            elif term in {"(pointer: coarse)", "(hover: none)"} or term.startswith("(prefers-"):
                 matches = False
             else:
                 raise AssertionError(f"unsupported media query in test harness: {query}")

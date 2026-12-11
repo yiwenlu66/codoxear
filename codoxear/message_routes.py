@@ -645,6 +645,12 @@ def handle_messages_live_stream(handler: Any, *, session_id: str, query: str, ma
                     _sse_write_event(handler, "heartbeat", {})
                     last_emit = time.monotonic()
             time.sleep(0.15)
+    except (KeyError, ConnectionRefusedError, FileNotFoundError):
+        # The session or its control socket vanished while the stream was open
+        # (delete or host crash). Close cleanly so EventSource falls back or
+        # reconnects without dumping a traceback to the server log.
+        handler.close_connection = True
+        return
     except Exception as exc:
         if not _is_disconnect_for_handler(handler, exc):
             raise
@@ -1062,13 +1068,14 @@ def _last_user_request_matches(event: dict[str, Any], skip_prefix: str) -> bool:
 def _line_may_hold_user_row(line: bytes) -> bool:
     """Raw-bytes prefilter for the reverse scan.
 
-    Deliberately loose: the three backends spell the same row differently
-    (``"role": "user"``, ``"type": "user"``, ``"type": "user_message"``), so the
-    bare substring is the only spelling-independent test. A false positive costs
-    one JSON parse; tool output — the bulk of a long log — almost never mentions
-    users at all, which is what makes a full-file scan cheap.
+    Deliberately loose: the backends spell the same row differently
+    (``"role": "user"``, ``"type": "user"``, ``"type": "user_message"``,
+    OAR ``"kind": "turn_started"``), so the bare substring is the only
+    spelling-independent test. A false positive costs one JSON parse; tool
+    output — the bulk of a long log — almost never mentions users at all,
+    which is what makes a full-file scan cheap.
     """
-    return b"user" in line
+    return b"user" in line or b"turn_started" in line
 
 
 def _read_last_user_request(

@@ -123,7 +123,7 @@ class SessionLogRuntimeCoordinator:
             if observation.replace_settings or observation.model is not None:
                 session.model = observation.model
             bridge_live = (
-                session.agent_backend == "pi"
+                get_agent_backend(session.agent_backend).capabilities.settings_control == "pi_bridge"
                 and bool(session.pi_thinking_command)
                 and self._pid_alive(session.broker_pid)
             )
@@ -309,15 +309,15 @@ class SessionLogRuntimeCoordinator:
                     # background even though the main turn is closed. Preserve
                     # the counters so the next delivery turn resumes them
                     # monotonically instead of showing a mid-episode reset.
-                    if current.agent_backend == "pi":
+                    if get_agent_backend(current.agent_backend).capabilities.subagent_source == "pi":
                         subagents_active = bool(scan_active_pi_subagents().get(str(log_path)))
-                    elif current.agent_backend == "codex":
+                    elif get_agent_backend(current.agent_backend).capabilities.subagent_source == "codex":
                         sessions_dir = _codex_sessions_dir_for_log(log_path)
                         subagents_active = bool(
                             sessions_dir is not None
                             and scan_active_codex_subagents(sessions_dirs=(sessions_dir,)).get(current.thread_id)
                         )
-                    elif current.agent_backend == "cc":
+                    elif get_agent_backend(current.agent_backend).capabilities.subagent_source == "cc":
                         subagents_active = bool(
                             current.owned
                             and current.thread_id

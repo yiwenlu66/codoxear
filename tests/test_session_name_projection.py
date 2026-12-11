@@ -499,6 +499,42 @@ def test_an_old_broker_reply_without_a_thread_keeps_the_requested_identity() -> 
     assert h.applied["pi:thread-1"]["state"] == "applied"
 
 
+def test_oar_unsupported_error_is_terminal_without_retry_or_error_log() -> None:
+    import io
+    from dataclasses import replace
+
+    h = Harness(backend="oar", control=False)
+    stream = io.StringIO()
+    h.projection.deps = replace(h.projection.deps, stderr=stream)
+    h.replies = [{"error": "unsupported"}]
+    assert h.projection.reconcile("s1") == {"ok": False, "backend": "oar", "reason": "unsupported", "name": "repo"}
+    record = h.applied["oar:thread-1"]
+    assert (record["state"], record["attempts"], record["origin"]) == ("unsupported", 0, "default")
+    for delay in (2, 15, 60, 3600):
+        h.now += delay
+        assert h.projection.reconcile("s1")["reason"] == "unsupported"
+    assert len(h.calls) == 1
+    assert stream.getvalue() == ""
+
+
+def test_oar_prebind_registry_id_does_not_assign_default_or_drop_provenance() -> None:
+    h = Harness(backend="oar", control=False, thread_id="s1")
+    h.replies = [{"error": "unsupported"}]
+    # Pre-bind (thread_id == session_id): must wait for oar_session_open rather
+    # than stamping a default alias under the registry id.
+    assert h.projection.reconcile("s1") == {"ok": True, "backend": "oar", "reason": "no-thread"}
+    assert "s1" not in h.aliases
+    assert h.applied == {}
+    assert h.calls == []
+    # Once the native thread id binds, default assignment records origin="default"
+    # directly on the native thread key so snapshot remap can replace it.
+    h.sessions["s1"].thread_id = "native-uuid-1"
+    assert h.projection.reconcile("s1")["reason"] == "unsupported"
+    assert h.aliases["s1"] == "repo"
+    assert h.applied["oar:native-uuid-1"]["origin"] == "default"
+    assert h.applied["oar:native-uuid-1"]["name"] == "repo"
+
+
 def test_a_failure_keeps_its_reason_and_is_logged() -> None:
     """A failure self-heals on retry, so its reason must survive on the record
     and in the log -- otherwise the trigger is undiagnosable after the fact."""

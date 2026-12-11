@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, MutableMapping
@@ -117,6 +118,19 @@ class SessionLifecycleCoordinator:
         if ok:
             launch_id = session.launch_id
             cwd = session.cwd
+            if session.agent_backend == "oar" and session.log_path is not None:
+                # OAR transcripts are server-owned files under the app dir
+                # (unlike backend-owned Pi/Codex/CC logs); a deleted session
+                # leaves them behind, so the delete path removes the file.
+                # The host writes its final sidecar at exit, so wait for the
+                # process to die before unlinking — otherwise the file
+                # reappears after the delete.
+                deadline = time.monotonic() + 5.0
+                while self.pid_alive(int(session.broker_pid)) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.unlink_quiet(session.log_path)
+                self.unlink_quiet(session.sock_path)
+                self.unlink_quiet(session.sock_path.with_suffix(".json"))
             with self.lock:
                 self.sessions().pop(session_id, None)
             if launch_id:

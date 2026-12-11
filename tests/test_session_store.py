@@ -640,6 +640,8 @@ def test_session_names_store_round_trips_projection_records(tmp_path: Path) -> N
     store.session_names = {
         "pi:thread-1": {"state": "applied", "name": "auth refactor", "attempts": 1, "ts": 10.0, "control": True},
         "cc:thread-2": {"state": "pending", "name": "", "attempts": 0, "ts": 11.0, "control": False},
+        "oar:thread-3": {"state": "unsupported", "name": "workspace", "attempts": 0, "ts": 12.0,
+                         "control": False, "origin": "default"},
     }
     store.save_session_names(store.session_names)
     assert store.load_session_names() == store.session_names

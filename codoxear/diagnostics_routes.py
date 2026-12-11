@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 import time
 
+from .agent_backend import get_agent_backend
 from .session_cleaners import sidebar_snoozed
 from .session_runtime import select_runtime_token
 
@@ -100,7 +101,7 @@ def handle_diagnostics_get_route(
     )
     final_priority = 0.0 if (snoozed or blocked) else base_priority
     pi_bridge_marker = None
-    if s.agent_backend == "pi" and deps.read_pi_bridge_marker_state is not None:
+    if get_agent_backend(s.agent_backend).capabilities.settings_control == "pi_bridge" and deps.read_pi_bridge_marker_state is not None:
         pi_bridge_marker = deps.read_pi_bridge_marker_state(int(s.broker_pid), int(s.codex_pid))
     deps.json_response(
         handler,

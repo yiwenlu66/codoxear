@@ -14,8 +14,11 @@ def sessions_dir_for_backend(
     codex_sessions_dir: Path,
     pi_sessions_dir: Path,
     cc_sessions_dir: Path,
+    oar_sessions_dir: Path | None = None,
 ) -> Path:
     backend_name = normalize_agent_backend(agent_backend)
+    if backend_name == "oar":
+        return oar_sessions_dir if oar_sessions_dir is not None else get_agent_backend("oar").sessions_dir()
     return {
         "codex": codex_sessions_dir,
         "pi": pi_sessions_dir,
@@ -63,8 +66,10 @@ def find_new_session_log(
     )
 
 
-def infer_session_meta_backend(log_path: Path, *, pi_sessions_dir: Path, cc_sessions_dir: Path) -> str:
-    for backend_name, sessions_dir in (("pi", pi_sessions_dir), ("cc", cc_sessions_dir)):
+def infer_session_meta_backend(log_path: Path, *, pi_sessions_dir: Path, cc_sessions_dir: Path,
+                               oar_sessions_dir: Path | None = None) -> str:
+    oar_root = oar_sessions_dir if oar_sessions_dir is not None else get_agent_backend("oar").sessions_dir()
+    for backend_name, sessions_dir in (("pi", pi_sessions_dir), ("cc", cc_sessions_dir), ("oar", oar_root)):
         backend = get_agent_backend(backend_name)
         if backend.is_session_log_path(log_path, sessions_dir=sessions_dir):
             return backend.name
@@ -78,9 +83,11 @@ def read_session_meta(
     pi_sessions_dir: Path,
     cc_sessions_dir: Path,
     read_session_meta_payload: Callable[..., dict[str, Any] | None],
+    oar_sessions_dir: Path | None = None,
 ) -> dict[str, Any]:
     if agent_backend is None:
-        backend_name = infer_session_meta_backend(log_path, pi_sessions_dir=pi_sessions_dir, cc_sessions_dir=cc_sessions_dir)
+        backend_name = infer_session_meta_backend(log_path, pi_sessions_dir=pi_sessions_dir, cc_sessions_dir=cc_sessions_dir,
+                                                  oar_sessions_dir=oar_sessions_dir)
     else:
         backend_name = normalize_agent_backend(agent_backend)
     payload = read_session_meta_payload(log_path, agent_backend=backend_name, timeout_s=0.0)

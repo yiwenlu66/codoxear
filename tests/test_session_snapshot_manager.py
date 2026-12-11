@@ -32,6 +32,7 @@ _STORE_PATH_CONSTANTS = (
     "DRAFT_PATH",
     "UNATTENDED_PATH",
     "ALIAS_PATH",
+    "SESSION_NAMES_PATH",
     "SIDEBAR_META_PATH",
     "HIDDEN_SESSIONS_PATH",
     "FILE_HISTORY_PATH",
@@ -229,6 +230,26 @@ def test_restore_marks_restoring_then_supersede_remaps_stores(tmp_path: Path) ->
         state = _read_store(tmp_path).read()
         assert state.entries[("pi", "thread-d")].session_id == "broker-e"
         assert state.entries[("pi", "thread-d")].restoring is None
+
+
+def test_restore_remap_persists_explicit_alias_over_a_default_projection(tmp_path: Path) -> None:
+    from dataclasses import replace
+    from codoxear.session_snapshot import IdentityRemap
+
+    with _build_manager(tmp_path) as manager:
+        coordinator = manager._snapshot_coordinator_for_manager()
+        coordinator.debounce_seconds = 100
+        registration = replace(_registration(tmp_path, "new", broker_pid=os.getpid(), thread_id="native"),
+                               agent_backend="oar", oar_runtime="antigravity")
+        manager._apply_discovery_result(DiscoveryResult(registrations=[registration]))
+        manager._aliases.update({"old": "user-chosen", "new": "workspace"})
+        manager._session_names["oar:native"] = {"state": "unsupported", "name": "workspace", "origin": "default"}
+        result = coordinator.remap_session_identity(IdentityRemap("old", "new", "native", "native", "oar", 1.0))
+        assert result.alias_moved
+        assert json.loads((tmp_path / "alias_path.json").read_text()) == {"new": "user-chosen"}
+        names = json.loads((tmp_path / "session_names_path.json").read_text())["applied"]
+        assert "origin" not in names["oar:native"]
+        coordinator.save_now()  # Cancel the held debounce timer before fixture teardown.
 
 
 def test_queue_survives_a_server_restart_between_broker_death_and_restore(tmp_path: Path) -> None:

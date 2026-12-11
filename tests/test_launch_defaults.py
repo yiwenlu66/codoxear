@@ -398,7 +398,7 @@ base_url = "https://example.com/v1"
 
             defaults = read_new_session_defaults(paths, default_agent_backend=DEFAULT_AGENT_BACKEND)
 
-        self.assertEqual(set(defaults["backends"]), {"codex", "pi", "cc"})
+        self.assertEqual(set(defaults["backends"]), {"codex", "pi", "cc", "oar"})
         self.assertEqual(set(defaults["warnings"]), {"codex", "pi", "cc"})
         self.assertEqual(defaults["backends"]["codex"]["provider_choices"], ["chatgpt", "openai-api"])
         self.assertEqual(defaults["backends"]["codex"]["reasoning_effort"], None)
@@ -414,7 +414,7 @@ base_url = "https://example.com/v1"
 
             defaults = read_new_session_defaults(paths, default_agent_backend=DEFAULT_AGENT_BACKEND)
 
-        self.assertEqual(set(defaults["backends"]), {"codex", "pi", "cc"})
+        self.assertEqual(set(defaults["backends"]), {"codex", "pi", "cc", "oar"})
         self.assertEqual(set(defaults["warnings"]), {"pi"})
         self.assertEqual(defaults["backends"]["pi"]["reasoning_efforts_by_model"], {})
 

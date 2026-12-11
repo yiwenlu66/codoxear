@@ -54,6 +54,7 @@ import sys
 import threading
 from typing import Any, Callable, Iterable, MutableMapping, Protocol
 
+from .agent_backend import get_agent_backend
 from .session_discovery import DiscoveryRegistration
 from .session_model import Session
 from .session_snapshot import EntryKey
@@ -112,6 +113,7 @@ def registration_signature(registration: DiscoveryRegistration) -> tuple[Any, ..
         registration.service_tier,
         float(registration.start_ts),
         registration.resume_session_id,
+        registration.oar_runtime,
     )
 
 
@@ -143,6 +145,7 @@ class SessionSnapshotCoordinator:
     now: Callable[[], float]
     sock_dir: Path
     save_review_comments: Callable[[], None] = lambda: None
+    save_session_names: Callable[[], None] = lambda: None
     debounce_seconds: float = 2.0
     timer_factory: Callable[[float, Callable[[], None]], _TimerLike] = default_timer_factory
     stderr: Any = sys.stderr
@@ -290,6 +293,10 @@ class SessionSnapshotCoordinator:
         """
         if session.log_path is None:
             return None
+        if session.agent_backend == "oar" and session.thread_id == session.session_id:
+            # Before oar_session_open, discovery only knows the registry id.
+            # That fallback is not a native runtime conversation to resume.
+            return None
         meta_path = session.sock_path.with_suffix(".json")
         meta = self.read_sidecar_metadata(meta_path)
         thread_id = _clean_text(meta.get("session_id")) or _clean_text(session.thread_id)
@@ -301,13 +308,14 @@ class SessionSnapshotCoordinator:
             session_id=session.session_id,
             thread_id=thread_id,
             agent_backend=backend,
+            oar_runtime=session.oar_runtime,
             log_path=str(session.log_path),
             cwd=str(session.cwd),
             model_provider=model_provider,
             preferred_auth_method=preferred_auth_method,
             model=model,
             reasoning_effort=reasoning_effort,
-            service_tier=_clean_text(meta.get("service_tier")) if backend == "codex" else None,
+            service_tier=_clean_text(meta.get("service_tier")) if get_agent_backend(backend).capabilities.supports_service_tier else None,
             tmux=session.transport == "tmux",
             saved_at=self.now(),
             start_ts=float(session.start_ts),
@@ -496,6 +504,8 @@ class SessionSnapshotCoordinator:
 
     def _old_id_reused_locked(self, remap: IdentityRemap) -> bool:
         """The old registry id currently names a live session on some other transcript (pid reuse)."""
+        if remap.old_session_id == remap.new_session_id:
+            return False
         current = self.sessions().get(remap.old_session_id)
         if not isinstance(current, Session):
             return False
@@ -546,9 +556,23 @@ class SessionSnapshotCoordinator:
                     comments[new] = old_comments
                 aliases = store.aliases
                 old_alias = aliases.pop(old, None)
-                if isinstance(old_alias, str) and old_alias and new not in aliases:
+                dest_alias = aliases.get(new)
+                name_keys = (f"{remap.new_agent_backend}:{remap.new_thread_id}", f"{remap.new_agent_backend}:{new}")
+                default_records = [
+                    rec for k in name_keys
+                    if isinstance((rec := store.session_names.get(k)), dict)
+                    and rec.get("origin") == "default"
+                    and rec.get("name") == dest_alias
+                ]
+                destination_is_default = bool(default_records)
+                if isinstance(old_alias, str) and old_alias and (new not in aliases or destination_is_default):
                     aliases[new] = old_alias
                     alias_moved = True
+                    for rec in default_records:
+                        # The restored explicit alias is not a generated default.
+                        # Keep the record until reconcile projects the new name,
+                        # but don't allow terminal-title adoption over that alias.
+                        rec.pop("origin", None)
                 sidebar_meta = store.sidebar_meta
                 old_meta = sidebar_meta.pop(old, None)
                 if isinstance(old_meta, dict) and new not in sidebar_meta:
@@ -577,6 +601,7 @@ class SessionSnapshotCoordinator:
         self.save_unattended()
         if old != new:
             self.save_aliases()
+            self.save_session_names()
             self.save_sidebar_meta()
         return RemapResult(
             queues_moved=queues_moved,

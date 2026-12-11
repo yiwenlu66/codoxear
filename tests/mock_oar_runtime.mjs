@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+console.log('mock runtime import diagnostic goes to stderr');
+const refusedSessionOptions = Object.fromEntries([
+  'goals', 'endTurnProcessesOnAbort', 'userConfiguration', 'additionalDirectories', 'outputSchema',
+  'name', 'serviceTier', 'systemPrompt', 'disallowedTools', 'mcpServerCredentials',
+].map(key => [key, `mock refuses ${key}`]));
+
+export const antigravityRuntime = {
+  refusedSessionOptions,
+  async installation({ env }) {
+    assert.ok(env.OAR_ANTIGRAVITY_BIN);
+    assert.equal(env.HOME, process.env.HOME);
+    return { kind: 'available', via: 'executable', command: '/mock/agy', version: '1.5.28' };
+  },
+  async listModels(installation) {
+    assert.equal(installation.command, '/mock/agy');
+    return { kind: 'ok', models: [{ id: 'mock-model', displayName: 'Mock', effortLevels: ['high'] }] };
+  },
+  async authStatus() { return { kind: 'logged_in', account: { email: 'mock@example.invalid' } }; },
+  async session(installation, options) {
+    assert.equal(installation.command, '/mock/agy');
+    for (const key of Object.keys(refusedSessionOptions)) assert.ok(!Object.hasOwn(options, key), `refused ${key} leaked`);
+    if (options.cwd === '/auth-failure') throw Object.assign(new Error('Authentication required'), { failure: 'auth' });
+    if (options.resume === 'missing') throw Object.assign(new Error('No such session'), { name: 'SessionNotFoundError' });
+    if (options.effort === 'bad') throw Object.assign(new Error('bad effort'), { name: 'UnsupportedOptionError', option: 'effort' });
+    let observer, seq = 0, status = { kind: 'idle' }, total = null, timer;
+    const sessionId = options.resume ?? 'mock-session';
+    function event(body, agentPath = []) {
+      observer?.({ ...body, seq: ++seq, agentPath, sessionId, receivedAt: 1000 + seq, spanId: 'native-span' });
+    }
+    function outcome(kind, requestSeq, more = {}) {
+      return { kind, seq: requestSeq, requestId: `request-${requestSeq}`, ...more };
+    }
+    return {
+      id: sessionId, capabilities: { queue: { durable: false }, attribution: 'opaque', images: false },
+      events(callback, configuration) {
+        assert.deepEqual(configuration, { coalesceText: true });
+        observer = callback;
+        return () => { observer = undefined; };
+      },
+      status() { return { value: status, seq }; },
+      usage() { return { value: { total }, seq }; },
+      model() { return { value: options.model ?? 'mock-model', seq }; },
+      effort() { return { value: options.effort ?? 'high', seq }; },
+      async prompt(text, { inputId }) {
+        if (text === '__throw__') throw new Error('mock prompt transport failure');
+        const requestSeq = ++seq;
+        if (status.kind === 'running') return outcome('rejected', requestSeq, { code: 'busy', reason: 'turn in progress' });
+        if (text === '__reject__') return outcome('rejected', requestSeq, { code: 'unsupported', reason: 'mock input refusal' });
+        status = { kind: 'running', sinceSeq: requestSeq, requestId: `request-${requestSeq}`, phase: 'waiting_model', inputId };
+        event({ kind: 'turn_started', requestId: `request-${requestSeq}`, input: text });
+        event({ kind: 'turn_active', inputId });
+        if (text === '__uncaught__') setTimeout(() => { throw new Error('mock uncaught'); }, 10);
+        else if (text === '__unhandled__') setTimeout(() => { void Promise.reject(new Error('mock unhandled')); }, 10);
+        else if (text !== '__hold__') timer = setTimeout(() => {
+          event({ kind: 'text_delta', text: 'hello 世界' });
+          event({ kind: 'tool_call_started', callId: 'tc-1', tool: 'shell', input: 'echo oar-e2e-ok' });
+          event({ kind: 'tool_call_ended', callId: 'tc-1', content: [{ type: 'text', text: 'oar-e2e-ok\n' }], result: 'ok', exitCode: 0 });
+          total = { input: 100, output: 20, cacheRead: 30, reasoning: 4 };
+          event({ kind: 'usage', usage: { tokens: total } });
+          event({ kind: 'text_delta', text: 'oar-e2e-ok' }, ['child']);
+          status = { kind: 'idle', lastTurnOutcome: { kind: 'completed' } };
+          event({ kind: 'turn_ended', outcome: { kind: 'completed' } });
+        }, 40);
+        return outcome('accepted', requestSeq);
+      },
+      async abort() {
+        const requestSeq = ++seq;
+        if (status.kind !== 'running') return outcome('rejected', requestSeq, { code: 'no_active_turn', reason: 'idle' });
+        clearTimeout(timer);
+        status = { kind: 'idle', lastTurnOutcome: { kind: 'aborted' } };
+        event({ kind: 'turn_ended', outcome: { kind: 'aborted' } });
+        return outcome('accepted', requestSeq);
+      },
+      async dispose() {
+        clearTimeout(timer);
+        event({ kind: 'exited', code: 0 });
+        console.log('mock disposed');
+      },
+    };
+  },
+};

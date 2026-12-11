@@ -68,20 +68,19 @@ def read_session_meta_payload(
     backend_name = normalize_agent_backend(
         agent_backend if agent_backend is not None else infer_agent_backend_from_log_path(log_path) or "codex"
     )
-    if backend_name == "pi":
-        return read_pi_session_header(log_path)
-    if backend_name == "cc":
-        return read_cc_session_header(log_path)
-    deadline = now_func() + float(timeout_s)
-    while True:
-        payload = _read_session_meta_payload_once(log_path, max_bytes=max_bytes, log_exception=log_exception)
-        if payload is not None:
-            return payload
-        if timeout_s <= 0:
-            return None
-        if now_func() >= deadline:
-            return None
-        sleep_func(float(poll_s))
+    def read_codex_header() -> dict[str, Any] | None:
+        deadline = now_func() + float(timeout_s)
+        while True:
+            payload = _read_session_meta_payload_once(log_path, max_bytes=max_bytes, log_exception=log_exception)
+            if payload is not None:
+                return payload
+            if timeout_s <= 0:
+                return None
+            if now_func() >= deadline:
+                return None
+            sleep_func(float(poll_s))
+
+    return get_agent_backend(backend_name).read_session_header(log_path, read_default=read_codex_header)
 
 
 def is_subagent_session_meta(payload: dict[str, Any]) -> bool:
@@ -189,7 +188,7 @@ def find_new_session_log(
             payload = read_session_meta_payload_func(p, agent_backend=backend_name, timeout_s=0.0)
             if not payload:
                 continue
-            if backend_name == "codex" and is_subagent_session_meta_func(payload):
+            if get_agent_backend(backend_name).capabilities.coerce_main_thread_log and is_subagent_session_meta_func(payload):
                 continue
             if cwd is not None:
                 if not _payload_cwd_matches(payload.get("cwd"), cwd):
@@ -242,7 +241,7 @@ def proc_find_open_rollout_log(
         payload = read_session_meta_payload_func(p, agent_backend=backend_name, timeout_s=0.0)
         if not payload:
             continue
-        if backend_name == "codex" and is_subagent_session_meta_func(payload):
+        if get_agent_backend(backend_name).capabilities.coerce_main_thread_log and is_subagent_session_meta_func(payload):
             continue
         if cwd is not None:
             if not payload_cwd_matches_func(payload.get("cwd"), cwd):

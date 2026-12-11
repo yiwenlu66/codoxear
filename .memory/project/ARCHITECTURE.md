@@ -488,3 +488,13 @@ CLI: checks by default; explicit selected native package installation; standalon
 owned-Office-PDF cache clearing. Office version/basic text probes do not certify
 Calc/Impress, so explicit Office provisioning always ensures all three modules.
 See README “System dependencies” for platform maps, commands and boundaries.
+
+## Backend capability registry
+
+`codoxear.agent_backend.SUPPORTED_AGENT_BACKENDS` orders registered adapters;
+`BackendCapabilities` on each adapter supplies protocol traits and launch
+metadata. The reserved `oar` adapter is not launchable and is excluded from
+`new_session_defaults.backend_metadata` and the launch tabs until its host is
+implemented. Chat row dispatch uses each adapter's `transcript_row_types`;
+Pi's harness filtering still precedes its row projection. Backend-specific
+branches remain elsewhere and must not be assumed migrated.

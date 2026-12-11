@@ -164,6 +164,11 @@ class SessionNameProjection:
         if snapshot is None:
             raise KeyError("unknown session")
         backend = snapshot["backend"]
+        if backend == "oar" and snapshot["thread_id"] == session_id:
+            # Wait for oar_session_open to bind the native thread identity;
+            # projecting a default under the pre-bind registry id drops
+            # default provenance once the real thread id arrives.
+            return {"ok": True, "backend": backend, "reason": "no-thread"}
         key = identity_key(backend, snapshot["thread_id"])
         if not key:
             return {"ok": True, "backend": backend, "reason": "no-thread"}
@@ -320,7 +325,7 @@ class SessionNameProjection:
             self._store(key, _record_with_origin({"state": "applied", "name": effective, "attempts": 1, "ts": self.deps.now(), "control": snapshot["control"]}, origin))
             return {"ok": True, "backend": backend, "reason": "applied", "name": effective}
 
-        if reply.get("unsupported") is True or reason in ("unsupported", "unsupported-clear"):
+        if reply.get("error") == "unsupported" or reply.get("unsupported") is True or reason in ("unsupported", "unsupported-clear"):
             # Terminal for this key until the capability or the name changes:
             # an old Pi bridge that later reloads advertises the capability and
             # the next poll retries automatically.

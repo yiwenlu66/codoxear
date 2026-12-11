@@ -104,6 +104,7 @@ def test_backend_thinking(row, text):
     ("Bash", {"command": "git\t diff  --stat\nignored"}, "bash: git diff --stat"),
     ("functions.shell", '{"command": ["git", "diff", "--stat"]}', "bash: git diff --stat"),
     ("exec", {"cmd": "ls -la"}, "bash: ls -la"),
+    ("run_command", '{"Cwd": "/tmp", "CommandLine": "echo hi"}', "bash: echo hi"),
     ("local_shell_call", {"command": "pwd"}, "bash: pwd"),
     ("Read", {"path": "src/app.py"}, "read: src/app.py"),
     ("Write", {"file_path": "src/app.py", "content": "lots of content"}, "write: src/app.py"),

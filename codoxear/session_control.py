@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, MutableMapping
 import sys
 
+from .agent_backend import get_agent_backend
 from .broker_turn_state import SEND_VERDICT_SCHEMA
 from .post_log_recovery import compose_post_log_bound_failure_record
 from .post_log_recovery import log_needs_post_log_bound_recovery
@@ -110,11 +111,14 @@ class SessionControlCoordinator:
             if current:
                 busy_val, queue_len = self.broker_busy_queue(response)
                 interrupted_idle = self.broker_interrupted_idle(response)
-                send_verdict = broker_send_verdict(response)
+                send_verdict = broker_send_verdict(response) if get_agent_backend(current.agent_backend).capabilities.send_verdict_arms else None
                 current.busy = busy_val
                 current.queue_len = queue_len
                 set_session_interrupted_idle(current, interrupted_idle)
                 set_session_send_verdict(current, send_verdict)
+                runtime_error = response.get("error")
+                if isinstance(runtime_error, str) and runtime_error:
+                    current.runtime_error = runtime_error
                 if "token" in response:
                     token = response.get("token")
                     if isinstance(token, dict) or token is None:
@@ -180,7 +184,7 @@ class SessionControlCoordinator:
         effort: str | None = None,
     ) -> dict[str, Any]:
         session, sock = self._session_and_sock(session_id)
-        if session.agent_backend != "codex":
+        if get_agent_backend(session.agent_backend).capabilities.settings_control != "codex_app_server":
             raise ValueError("live settings route is only available for Codex sessions")
         request: dict[str, Any] = {"cmd": "settings"}
         if model is not None:

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, MutableMapping
 
+from .agent_backend import get_agent_backend
 from .session_model import Session
 from .session_runtime import RuntimeStatus
 from .session_runtime import broker_runtime_state_with_session_idle_authority
@@ -36,10 +37,15 @@ class SessionReadinessCoordinator:
         with self.lock:
             session = self.sessions().get(session_id)
             session_interrupted_idle = bool(session.interrupted_idle) if session is not None else False
+            control_authority = bool(session and get_agent_backend(session.agent_backend).capabilities.busy_authority == "control")
         broker = broker_runtime_state_with_session_idle_authority(
             state, session_interrupted_idle=session_interrupted_idle
         )
         log_exists = isinstance(log_path, Path) and log_path.exists()
+        if control_authority:
+            return RuntimeStatus(broker=broker, log_exists=log_exists, log_idle=None,
+                                 send_boundary_unresolved=False, busy=broker.busy,
+                                 remote_ready=state.get("ready") is True and not broker.busy and broker.queue_len == 0)
         if broker.queue_len > 0:
             return resolve_runtime_status(
                 broker=broker,

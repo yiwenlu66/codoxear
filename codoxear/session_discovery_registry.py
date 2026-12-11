@@ -77,6 +77,8 @@ class SessionDiscoveryRegistryCoordinator:
             agent_backend=registration.agent_backend,
             owned=registration.owned,
             transport=registration.transport,
+            oar_runtime=registration.oar_runtime,
+            runtime_error=registration.runtime_error,
             start_ts=float(registration.start_ts),
             cwd=str(registration.cwd),
             log_path=registration.log_path,
@@ -136,6 +138,8 @@ class SessionDiscoveryRegistryCoordinator:
                 previous.agent_backend = session.agent_backend
                 previous.owned = session.owned
                 previous.transport = session.transport
+                previous.oar_runtime = session.oar_runtime
+                previous.runtime_error = session.runtime_error
                 previous.start_ts = session.start_ts
                 previous.cwd = session.cwd
                 previous.busy = session.busy

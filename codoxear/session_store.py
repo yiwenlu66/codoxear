@@ -344,6 +344,8 @@ class SessionStore:
                 "ts": ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0,
                 "control": value.get("control") is True,
             }
+            if value.get("origin") == "default":
+                cleaned[key]["origin"] = "default"
         return cleaned
 
     def save_session_names(self, obj: dict[str, dict[str, Any]]) -> None:

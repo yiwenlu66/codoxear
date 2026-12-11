@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from .agent_backend import get_agent_backend
 from .session_cleaners import clean_priority_offset, sidebar_snoozed
 from .session_display import sidebar_display_name
 from .session_model import Session
@@ -92,6 +93,8 @@ class ActiveSessionRowFacts:
     final_priority: float
     blocked: bool
     snoozed: bool
+    oar_runtime: str | None = None
+    runtime_error: str | None = None
     review_comments_rev: float = 0.0
     snoozed_indefinitely: bool = False
     lost: bool = False
@@ -286,7 +289,8 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "pid": facts.pid,
         "broker_pid": facts.broker_pid,
         "agent_backend": facts.agent_backend,
-        "pi_thinking_command": bool(facts.agent_backend == "pi" and facts.pi_thinking_command),
+        **({"oar_runtime": facts.oar_runtime} if facts.oar_runtime else {}),
+        "pi_thinking_command": bool(get_agent_backend(facts.agent_backend).capabilities.settings_control == "pi_bridge" and facts.pi_thinking_command),
         "session_name_control": bool(facts.session_name_control),
         "backend_session_name": facts.backend_session_name,
         "slash_commands": slash_commands_for_backend(facts.agent_backend, facts.slash_commands, pi_bridge_capable=bool(facts.pi_thinking_command)),
@@ -316,6 +320,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "commit_unknown_send_text": _commit_unknown_text(commit_unknown),
         "commit_unknown_send_ts": _commit_unknown_created_ts(commit_unknown),
         "send_verdict": facts.send_verdict,
+        **({"error": facts.runtime_error} if facts.runtime_error else {}),
         "token": facts.token,
         "thinking": facts.thinking,
         "thinking_tokens": facts.thinking_tokens,
@@ -396,7 +401,7 @@ def build_active_session_rows_snapshot(
         codex_sessions_dirs = {
             sessions_dir
             for s in session_list
-            if s.agent_backend == "codex" and s.log_path is not None
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.log_path is not None
             for sessions_dir in (_codex_sessions_dir_for_log(s.log_path),)
             if sessions_dir is not None
         }
@@ -405,7 +410,7 @@ def build_active_session_rows_snapshot(
         cc_parent_broker_pids = {
             s.thread_id: s.broker_pid
             for s in session_list
-            if s.agent_backend == "cc" and s.owned and s.thread_id and s.broker_pid > 0
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id and s.broker_pid > 0
         }
         for parent_session_id, runs in scan_active_cc_subagents(parent_broker_pids=cc_parent_broker_pids).items():
             active_subagent_runs[parent_session_id] = runs
@@ -472,11 +477,11 @@ def build_active_session_rows_snapshot(
             cwd_path = None
         matching_subagents = (
             active_subagent_runs.get(str(s.log_path), ())
-            if s.agent_backend == "pi" and s.log_path is not None
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "pi" and s.log_path is not None
             else active_subagent_runs.get(s.thread_id, ())
-            if s.agent_backend == "codex" and s.thread_id
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.thread_id
             else active_subagent_runs.get(s.thread_id, ())
-            if s.agent_backend == "cc" and s.owned and s.thread_id
+            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id
             else ()
         )
         rows.append(
@@ -487,6 +492,7 @@ def build_active_session_rows_snapshot(
                     pid=s.codex_pid,
                     broker_pid=s.broker_pid,
                     agent_backend=s.agent_backend,
+                    oar_runtime=s.oar_runtime,
                     owned=s.owned,
                     transport=s.transport,
                     cwd=s.cwd,
@@ -509,6 +515,7 @@ def build_active_session_rows_snapshot(
                     staged_attachments=store.staged_attachments_for_session(s.session_id),
                     commit_unknown_send=s.commit_unknown_send if isinstance(s.commit_unknown_send, dict) else None,
                     send_verdict=s.send_verdict,
+                    runtime_error=s.runtime_error,
                     token=s.token,
                     thinking=int(s.meta_thinking),
                     thinking_tokens=int(s.meta_thinking_tokens),

@@ -75,6 +75,21 @@ def test_upsert_round_trips_entries_keyed_by_transcript_with_private_permissions
     assert state.entries[("pi", "thread-broker-1")].launch_fields() == _entry("broker-1").launch_fields()
 
 
+def test_oar_runtime_roundtrips_and_participates_in_upsert_identity(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    entry = _entry("oar", agent_backend="oar", oar_runtime="antigravity")
+    store.upsert([entry])
+    assert store.read().entries[entry.key].oar_runtime == "antigravity"
+    assert entry.to_dict()["oar_runtime"] == "antigravity"
+    legacy = entry.to_dict()
+    legacy.pop("oar_runtime")
+    assert SnapshotEntry.from_dict(legacy).oar_runtime is None
+    assert "oar_runtime" not in SnapshotEntry.from_dict(legacy).to_dict()
+    updated = _entry("oar", agent_backend="oar", oar_runtime="future-runtime")
+    assert store.upsert([updated]).changed == [entry.key]
+    assert store.read().entries[entry.key].oar_runtime == "future-runtime"
+
+
 def test_upsert_is_a_no_op_for_unchanged_launch_fields(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.upsert([_entry("broker-1")])
