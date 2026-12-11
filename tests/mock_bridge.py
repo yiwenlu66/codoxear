@@ -54,7 +54,9 @@ for line in sys.stdin:
         assert command["cwd"] and command["runtime"] == "antigravity"
         assert set(command["options"]) <= {"model", "effort"}
         assert os.environ["PATH"].split(os.pathsep)[0] == str(Path.home() / ".local/bin")
-        if mode == "auth":
+        if mode in ("slow", "slow-auth"):
+            time.sleep(0.4)
+        if mode in ("auth", "slow-auth"):
             emit({"t": "open_failed", "code": "auth_error", "message": "Authentication required"})
             time.sleep(0.3)
             sys.exit(1)

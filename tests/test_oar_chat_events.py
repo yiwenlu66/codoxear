@@ -68,7 +68,15 @@ def test_oar_error_and_failed_turn_ended_projection():
     failed_failure = row("turn_ended", outcome={"kind": "failed", "failure": "auth"})
     assert _single_chat_event(failed_failure)["text"] == "auth"
     assert _single_chat_event(row("turn_ended", outcome={"kind": "completed"})) is None
-    assert _single_chat_event(row("turn_ended", outcome={"kind": "aborted"})) is None
+    assert _single_chat_event(row("turn_ended", outcome={"kind": "aborted"})) == {
+        "role": "assistant", "message_class": "info", "text": "Interrupted.",
+        "message_id": "oar-aborted-12", "ts": 123.0,
+    }
+    without_ts = row("turn_ended", outcome={"kind": "aborted"})
+    without_ts.pop("ts")
+    assert "ts" not in _single_chat_event(without_ts)
+    without_ts["agentPath"] = ["child"]
+    assert _single_chat_event(without_ts) is None
 
 
 def test_oar_run_settings_from_log_and_rows(tmp_path):
@@ -146,7 +154,8 @@ def test_oar_extract_chat_events_lifecycle_and_counters():
     assert flags == {"turn_start": True, "turn_end": True, "turn_aborted": False}
     assert diag == {"tool_names": ["run_command"], "last_tool": "run_command"}
 
-    _events, _counts, aborted_flags, _diag = _extract_chat_events([row("turn_ended", outcome={"kind": "aborted"})])
+    interrupted, _counts, aborted_flags, _diag = _extract_chat_events([row("turn_ended", outcome={"kind": "aborted"})])
+    assert [(e["message_class"], e["text"]) for e in interrupted] == [("info", "Interrupted.")]
     assert aborted_flags == {"turn_start": False, "turn_end": False, "turn_aborted": True}
 
 

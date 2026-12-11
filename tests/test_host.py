@@ -98,8 +98,9 @@ class HostSocketTests(unittest.TestCase):
                          {"busy": False, "queue_len": 0, "token": None, "interrupted_idle": False})
         self.assertFalse(state["capabilities"]["send_verdict_arms"])
         accepted = call(self.sock, {"cmd": "send", "text": "Run echo oar-e2e-ok"})
-        self.assertEqual(set(accepted), {"queued", "queue_len", "outcome", "seq", "requestId"})
+        self.assertEqual(set(accepted), {"ok", "queued", "queue_len", "outcome", "seq", "requestId"})
         self.assertEqual(accepted["outcome"], "accepted")
+        self.assertIs(accepted["ok"], True)
         self.assertFalse(accepted["queued"])
         self.wait_state(lambda value: value["busy"])
         rejected = call(self.sock, {"cmd": "send", "text": "second"})
@@ -133,6 +134,55 @@ class HostSocketTests(unittest.TestCase):
         self.assertEqual(len({command["inputId"] for command in prompts}), 2)
         self.assertIn("mock bridge diagnostic", (self.app / "host.stderr.log").read_text())
         self.assertNotIn("mock bridge diagnostic", self.transcript.read_text())
+
+    def test_send_during_startup_waits_for_bridge_and_dispatches_once(self):
+        self.start(mode="slow")
+        self.wait_state(lambda value: value["state"] == "STARTING")
+        accepted = call(self.sock, {"cmd": "send", "text": "early prompt"})
+        self.assertIs(accepted["ok"], True)
+        self.assertEqual(accepted["outcome"], "accepted")
+        self.wait_state(lambda value: value["state"] == "IDLE")
+        prompts = [cmd for cmd in rows(self.app / "commands.jsonl") if cmd["t"] == "prompt"]
+        self.assertEqual([cmd["text"] for cmd in prompts], ["early prompt"])
+        self.shutdown()
+
+    def test_send_during_startup_wakes_on_open_failure(self):
+        self.start(mode="slow-auth")
+        self.wait_state(lambda value: value["state"] == "STARTING")
+        before = time.monotonic()
+        response = call(self.sock, {"cmd": "send", "text": "early prompt"})
+        self.assertEqual(response, {"error": "Authentication required"})
+        self.assertLess(time.monotonic() - before, 3)
+        self.assertFalse(any(cmd["t"] == "prompt" for cmd in rows(self.app / "commands.jsonl")))
+        self.error_shutdown()
+
+    def test_resume_appends_to_existing_log_with_history_and_context_intact(self):
+        from codoxear.agent_backend import get_agent_backend
+        from codoxear.rollout_chat_events import _single_chat_event
+        from codoxear.rollout_tokens import _extract_token_observation
+
+        old_log = self.app / "sessions/oar/previous.jsonl"
+        old_log.parent.mkdir(parents=True)
+        prior = [
+            {"type": "oar_session_open", "sessionId": "native", "cwd": str(ROOT)},
+            {"type": "oar_event", "seq": 1, "body": {"kind": "turn_started", "input": "remember this"}},
+            {"type": "oar_event", "seq": 2, "body": {"kind": "text_delta", "text": "remembered"}},
+            {"type": "oar_event", "seq": 3, "body": {"kind": "usage", "usage": {"context": {"tokens": 1234, "contextWindow": 8192}}}},
+        ]
+        old_log.write_text("".join(json.dumps(row) + "\n" for row in prior))
+        original = old_log.read_bytes()
+        self.start(extra=["--resume", "native", "--log-path", str(old_log)])
+        self.wait_state()
+        self.shutdown()
+        self.assertTrue(old_log.read_bytes().startswith(original))
+        observed = rows(old_log)
+        self.assertEqual(sum(r["type"] == "oar_session_open" for r in observed), 2)
+        self.assertEqual(get_agent_backend("oar").read_session_header(old_log, read_default=lambda: None)["id"], "native")
+        self.assertEqual([ev["text"] for r in observed if (ev := _single_chat_event(r))], ["remember this", "remembered"])
+        self.assertEqual(_extract_token_observation(observed).public_token["tokens_in_context"], 1234)
+        self.assertEqual(list(old_log.parent.glob("*.jsonl")), [old_log])
+        meta = json.loads(self.sock.with_suffix(".json").read_text())
+        self.assertEqual(meta["log_path"], str(old_log))
 
     def test_rejection_restores_optimistic_idle_without_status_update(self):
         self.start(); self.wait_state()
@@ -241,7 +291,7 @@ class HostStateAndDurabilityTests(unittest.TestCase):
 
     def make_host(self, directory):
         args = argparse.Namespace(app_dir=Path(directory), session_id="unit", runtime="antigravity", cwd=ROOT,
-                                  resume=None, model=None, effort=None)
+                                  resume=None, model=None, effort=None, log_path=None)
         host = Host(args)
         self.addCleanup(host.transcript.close)
         return host
@@ -277,6 +327,17 @@ class HostStateAndDurabilityTests(unittest.TestCase):
             self.assertEqual(len(rows(host.log_path)), len(synced))
             self.assertNotIn("send_verdict", host.state_handler({})[0])
 
+    def test_startup_send_timeout_and_terminal_states_are_not_dispatched(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            host = self.make_host(directory)
+            with patch.object(host.ready_event, "wait", return_value=False) as wait, patch.object(host, "send_wire") as send:
+                self.assertEqual(host.send_handler({"text": "early"})[0], {"error": "session not ready"})
+                wait.assert_called_once_with(15.0)
+                send.assert_not_called()
+            host.finish(0)
+            self.assertTrue(host.ready_event.is_set())
+            self.assertEqual(host.send_handler({"text": "late"})[0], {"error": "session not ready"})
+
     def test_terminal_error_cannot_be_overwritten_by_late_status(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
             host = self.make_host(directory)
@@ -308,6 +369,28 @@ class HostStateAndDurabilityTests(unittest.TestCase):
             self.assertEqual(token["context_window"], 1048576)
             self.assertIsInstance(token["percent_remaining"], int)
             self.assertIsInstance(token["tokens_remaining"], int)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux parent-death signal")
+    def test_bridge_dies_with_sigterm_when_host_is_hard_killed(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:
+            result = subprocess.run([sys.executable, str(ROOT / "tests/oar_parent_death_probe.py"), directory],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("bridge received parent-death SIGTERM and was reaped", result.stdout)
+
+    def test_linux_child_setup_handles_missing_prctl_and_parent_race(self):
+        from codoxear.oar_host import _bridge_child_setup
+        with patch("codoxear.oar_host.os.setsid") as setsid, patch("codoxear.oar_host.ctypes.CDLL", side_effect=OSError), \
+                patch("codoxear.oar_host.os.getppid", return_value=42), patch("codoxear.oar_host.os.kill") as kill:
+            _bridge_child_setup(42)
+            setsid.assert_called_once_with()
+            kill.assert_not_called()
+        with patch("codoxear.oar_host.os.setsid"), patch("codoxear.oar_host.ctypes.CDLL") as libc, \
+                patch("codoxear.oar_host.os.getppid", return_value=1), patch("codoxear.oar_host.os.getpid", return_value=99), \
+                patch("codoxear.oar_host.os.kill") as kill:
+            _bridge_child_setup(42)
+            libc.return_value.prctl.assert_called_once_with(1, signal.SIGTERM)
+            kill.assert_called_once_with(99, signal.SIGTERM)
 
     def test_model_and_effort_write_oar_settings_rows(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "app-tests") as directory:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,18 @@ except ImportError:
         }
 
 
+def _bridge_child_setup(parent_pid: int) -> None:
+    """Isolate the bridge's process group, but terminate it when its owner dies."""
+    os.setsid()
+    try:
+        ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        # Non-glibc Linux may not expose prctl; stdin EOF still disposes the bridge.
+        pass
+    if os.getppid() != parent_pid:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
 class Host:
     def __init__(self, args, *, bridge_command=None):
         self.args = args
@@ -46,6 +59,7 @@ class Host:
         self.lock = threading.RLock()
         self.write_lock = threading.Lock()
         self.done = threading.Event()
+        self.ready_event = threading.Event()
         self.state = "STARTING"
         self.error = None
         self.token = None
@@ -64,12 +78,12 @@ class Host:
         self.proc = None
         self.sock_path = args.app_dir / "socks" / f"{args.session_id}.sock"
         self.sidecar_path = self.sock_path.with_suffix(".json")
-        self.log_path = args.app_dir / "sessions" / "oar" / f"{args.session_id}.jsonl"
+        self.log_path = args.log_path if args.log_path is not None else args.app_dir / "sessions" / "oar" / f"{args.session_id}.jsonl"
         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         if self.sock_path.exists() or self.sidecar_path.exists():
             raise RuntimeError("session ID already has a socket/sidecar; choose a new ID")
-        self.transcript = self.log_path.open("x", encoding="utf-8")
+        self.transcript = self.log_path.open("a" if args.log_path is not None else "x", encoding="utf-8")
         self.metadata = {
             "session_id": args.session_id, "agent_backend": "oar", "oar_runtime": args.runtime,
             "owner": "web", "cwd": str(args.cwd), "start_ts": time.time(),
@@ -110,6 +124,8 @@ class Host:
         if self.state not in ("ERROR", "DISPOSED") and state != self.state:
             self.state = state
             self.save_sidecar()
+            if state in ("IDLE", "RUNNING", "ERROR", "DISPOSED"):
+                self.ready_event.set()
 
     def fail(self, message, code="bridge_crash"):
         with self.lock:
@@ -118,6 +134,7 @@ class Host:
                 self.row("oar_error", code=code, message=message, fatal=True)
             self.state = "ERROR"
             self.save_sidecar()
+            self.ready_event.set()
 
     def send_wire(self, message):
         line = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
@@ -177,6 +194,8 @@ class Host:
                 if pending is not None:
                     response = {"queued": False, "queue_len": 0,
                                 **{k: message[k] for k in ("outcome", "seq", "requestId") if k in message}}
+                    if message["outcome"] == "accepted":
+                        response["ok"] = True
                     if message["outcome"] == "rejected":
                         response.update(code=message["code"], reason=message["reason"],
                                         error=f"{message['code']} — rejected by runtime")
@@ -205,6 +224,7 @@ class Host:
             self.returncode = 1 if self.error else 0
             if self.error is None:
                 self.set_state("DISPOSED")
+            self.ready_event.set()
             for pending in self.pending.values():
                 if "response" not in pending:
                     pending["response"] = {"error": self.error or "bridge exited", "commit_unknown": True}
@@ -255,6 +275,11 @@ class Host:
         text = request.get("text")
         if not isinstance(text, str) or not text.strip():
             return {"error": "text required"}, None
+        with self.lock:
+            wait_for_ready = self.state in ("STARTING", "OPEN") and not self.dispose_requested
+        if wait_for_ready:
+            # The bridge reader needs the lock to publish readiness or failure.
+            self.ready_event.wait(15.0)
         with self.lock:
             if self.state not in ("IDLE", "RUNNING") or self.dispose_requested:
                 return {"error": self.error or "session not ready"}, None
@@ -366,8 +391,11 @@ class Host:
             try:
                 if self.production_bridge and not (BRIDGE.parent / "node_modules" / "@botiverse" / "oar").is_dir():
                     raise RuntimeError(f"OAR dependencies missing; run npm ci in {BRIDGE.parent}")
+                parent_pid = os.getpid()
+                child_options = ({"preexec_fn": lambda: _bridge_child_setup(parent_pid)}
+                                 if sys.platform == "linux" else {"start_new_session": True})
                 self.proc = subprocess.Popen(self.bridge_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=None, env=env, cwd=str(BRIDGE.parent), start_new_session=True)
+                                             stderr=None, env=env, cwd=str(BRIDGE.parent), **child_options)
                 threading.Thread(target=self.read_bridge, daemon=True, name="oar-events").start()
                 options = {key: getattr(self.args, key) for key in ("model", "effort") if getattr(self.args, key)}
                 self.send_wire({"t": "open", "runtime": self.args.runtime, "cwd": str(self.args.cwd),
@@ -408,6 +436,7 @@ def main(*, bridge_command=None):
     parser.add_argument("--runtime", required=True, choices=["antigravity"])
     parser.add_argument("--cwd", required=True, type=lambda value: Path(value).expanduser().resolve())
     parser.add_argument("--resume")
+    parser.add_argument("--log-path", type=lambda value: Path(value).expanduser().resolve(), default=None)
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--app-dir", type=lambda value: Path(value).expanduser().resolve(),

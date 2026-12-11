@@ -80,14 +80,20 @@ class OarBackend(AgentBackend):
                 event["message_id"] = f"oar-{obj['seq']}"
         elif kind == "turn_ended":
             outcome = body.get("outcome")
-            if not isinstance(outcome, dict) or outcome.get("kind") != "failed":
+            if not isinstance(outcome, dict):
                 return None
-            err_text = outcome.get("message") or outcome.get("reason") or outcome.get("failure")
-            if not err_text or not str(err_text).strip():
+            if outcome.get("kind") == "aborted":
+                event = {"role": "assistant", "message_class": "info", "text": "Interrupted.",
+                         "message_id": f"oar-aborted-{obj['seq']}"}
+            elif outcome.get("kind") == "failed":
+                err_text = outcome.get("message") or outcome.get("reason") or outcome.get("failure")
+                if not err_text or not str(err_text).strip():
+                    return None
+                event = {"role": "assistant", "message_class": "error", "text": str(err_text)}
+                if isinstance(obj.get("seq"), int) and not isinstance(obj.get("seq"), bool):
+                    event["message_id"] = f"oar-turn-err-{obj['seq']}"
+            else:
                 return None
-            event = {"role": "assistant", "message_class": "error", "text": str(err_text)}
-            if isinstance(obj.get("seq"), int) and not isinstance(obj.get("seq"), bool):
-                event["message_id"] = f"oar-turn-err-{obj['seq']}"
         else:
             return None
         if isinstance(obj.get("ts"), (int, float)) and not isinstance(obj.get("ts"), bool):
@@ -105,6 +111,10 @@ class OarBackend(AgentBackend):
         return (["--model", model] if model else []) + (["--effort", reasoning_effort] if reasoning_effort else [])
 
     def build_resume_args(self, *, resume_id, resume_row=None):
+        if isinstance(resume_row, Mapping):
+            log_path = resume_row.get("log_path")
+            if isinstance(log_path, str) and log_path.strip() and Path(log_path).expanduser().is_file():
+                return ["--resume", resume_id, "--log-path", str(Path(log_path).expanduser())]
         return ["--resume", resume_id]
 
     def normalize_launch_request_options(self, obj, *, model, validation_error_type, **kwargs):

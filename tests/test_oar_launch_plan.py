@@ -25,4 +25,20 @@ def test_oar_resume_validates_and_uses_native_id(tmp_path):
     log = tmp_path / "session.jsonl"
     log.write_text(json.dumps({"type": "oar_session_open", "sessionId": "native-id", "cwd": str(tmp_path)}) + "\n")
     plan = prepare_launch_plan(LaunchPlanRequest(cwd=str(tmp_path), agent_backend="oar", resume_session_id="native-id", resume_row={"log_path": str(log)}), deps=deps(tmp_path))
-    assert plan.argv[-2:] == ["--resume", "native-id"]
+    assert plan.argv[-4:] == ["--resume", "native-id", "--log-path", str(log)]
+
+
+def test_oar_resume_only_reuses_an_existing_file(tmp_path, monkeypatch):
+    from collections import UserDict
+    from codoxear.agent_backend import get_agent_backend
+
+    backend = get_agent_backend("oar")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    log = tmp_path / "session.jsonl"
+    log.touch()
+    assert backend.build_resume_args(resume_id="native", resume_row=UserDict(log_path="~/session.jsonl")) == [
+        "--resume", "native", "--log-path", str(log),
+    ]
+    for candidate in (None, [], {}, {"log_path": ""}, {"log_path": " "}, {"log_path": 123},
+                      {"log_path": str(tmp_path)}, {"log_path": str(tmp_path / "missing.jsonl")}):
+        assert backend.build_resume_args(resume_id="native", resume_row=candidate) == ["--resume", "native"]
