@@ -7,6 +7,7 @@ from typing import Any, Callable
 import urllib.parse
 
 from .cwd_suggest import cwd_suggestions
+from .oar_models import list_oar_models as _list_oar_models
 
 
 def _cursor_unavailable(_token: str, _session: Any) -> int:
@@ -47,6 +48,7 @@ class SessionRouteDeps:
     # Decodes a signed live cursor for the named thread and log path.
     # Read acknowledgement requires it.
     decode_live_cursor: Callable[[str, Any], int] = _cursor_unavailable
+    list_oar_models: Callable[..., dict[str, Any]] = _list_oar_models
 
 
 def handle_session_get_route(
@@ -60,6 +62,9 @@ def handle_session_get_route(
 ) -> bool:
     if path == "/api/sessions":
         _handle_sessions_list(handler, manager=manager, deps=deps)
+        return True
+    if path == "/api/oar/models":
+        _handle_oar_models(handler, query=query, deps=deps)
         return True
     if path == "/api/session_resume_candidates":
         _handle_session_resume_candidates(handler, query=query, manager=manager, deps=deps)
@@ -254,6 +259,28 @@ def _handle_cwd_suggest(handler: Any, *, query: str, deps: SessionRouteDeps) -> 
         200,
         {"directories": result.directories, "truncated": result.truncated},
     )
+
+
+def _handle_oar_models(handler: Any, *, query: str, deps: SessionRouteDeps) -> None:
+    """Discover models only at the user's explicit New Session request."""
+    if not _authorized(handler, deps):
+        return
+    qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+    runtime = qs.get("runtime", [""])[0].strip()
+    if not runtime:
+        deps.json_response(handler, 400, {"error": "runtime required"})
+        return
+    cwd = qs.get("cwd", [""])[0]
+    try:
+        result = deps.list_oar_models(
+            runtime,
+            cwd=cwd or None,
+            refresh=qs.get("refresh", [""])[0] == "1",
+        )
+    except ValueError as exc:
+        deps.json_response(handler, 400, {"error": str(exc)})
+        return
+    deps.json_response(handler, 200, result)
 
 
 def _handle_metrics(handler: Any, *, deps: SessionRouteDeps) -> None:

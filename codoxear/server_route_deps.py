@@ -20,6 +20,7 @@ from .file_routes import GlobalFileRouteDeps
 from .git_routes import GitRouteDeps
 from .hook_routes import HookRouteDeps
 from .message_routes import MessageRouteDeps
+from .oar_models import list_oar_models
 from .queue_routes import QueueRouteDeps
 from .rest_routes import RestRouteDeps
 from .session_routes import SessionRouteDeps
@@ -237,6 +238,7 @@ class ServerRouteDepsFactory:
             launch_request_validation_error=server.LaunchRequestValidationError,
             session_launch_error=server.SessionLaunchError,
             decode_live_cursor=server._decode_live_cursor,
+            list_oar_models=list_oar_models,
         )
 
     def snapshot_route_deps(self) -> SnapshotRouteDeps:
