@@ -100,6 +100,12 @@ function requireFunction(value, name) {
   return value;
 }
 
+// The answer is an action's input, not a snapshot: a tap that has not produced
+// the request within this budget has nothing useful left to say (the server
+// answers in milliseconds, and the composer is waiting on it), so it fails
+// visibly instead of silently staging a quotation nobody confirmed.
+const RESTATE_FETCH_TIMEOUT_MS = 10000;
+
 function requireNode(value, name) {
   if (!value || typeof value !== "object" || typeof value.addEventListener !== "function") {
     throw new TypeError(`restate dependency missing: ${name}`);
@@ -203,7 +209,9 @@ function createRestateController(options = {}) {
     inFlight = true;
     try {
       const query = "?skip_prefix=" + encodeURIComponent(CodoxearRestatePrompt.restateSkipPrefix());
-      const response = await api(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`);
+      const response = await api(`/api/sessions/${encodeURIComponent(sessionId)}/messages/last-user${query}`, {
+        timeoutMs: RESTATE_FETCH_TIMEOUT_MS,
+      });
       if (sessionState.get("selected") !== sessionId) return false;
       const message = response && response.message;
       const requestText = message && typeof message.text === "string" ? message.text : "";

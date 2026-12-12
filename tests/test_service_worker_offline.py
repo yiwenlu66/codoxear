@@ -241,6 +241,26 @@ def test_sse_post_and_cross_origin_requests_are_pure_passthrough() -> None:
     """)
 
 
+def test_restate_source_is_never_intercepted_or_cached() -> None:
+    """The restate fetch supplies text the composer sends, not a rendered page.
+
+    The worker's exact-URL fallback exists so an unconfirmed read still shows
+    something, which is right for a transcript and wrong here: the same URL is
+    requested on every tap, so a cached body quotes the previous tap's request.
+    """
+    run_worker("""
+      const path = '/api/sessions/s1/messages/last-user?skip_prefix=Restating';
+      const event = dispatch('fetch', { request: request(path) });
+      assert.equal(event.response, undefined, 'the restate source is left to the browser');
+      assert.equal(event.waits.length, 0);
+      assert.equal(fetches.length, 0);
+      assert.equal(puts, 0);
+      // An ordinary transcript read keeps the caching policy next to it.
+      await get('/api/sessions/s1/messages/tail?init=1');
+      assert.ok(await cached('codoxear-api-v1', '/api/sessions/s1/messages/tail?init=1'));
+    """)
+
+
 def test_non_200_responses_never_replace_or_create_cached_entries() -> None:
     run_worker("""
       for (const [path, options, name] of [

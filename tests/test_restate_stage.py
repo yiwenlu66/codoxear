@@ -151,6 +151,7 @@ const out = {};
   const appEvents = [];
   const store = restate.createRestateStore();
   const apiCalls = [];
+  const apiOptions = [];
   let apiResponse = { message: { text: "the last thing I asked", ts: 5 } };
   let focused = 0;
   const controller = restate.createRestateController({
@@ -159,7 +160,7 @@ const out = {};
     sessionState: state,
     documentTarget,
     stagedTray,
-    api: async (url) => { apiCalls.push(url); return apiResponse; },
+    api: async (url, options) => { apiCalls.push(url); apiOptions.push(options); return apiResponse; },
     setToast: (text) => toasts.push(text),
     showToastAction: (text, action, fn) => { toasts.push(text + "|" + action); out.undo = fn; },
     focusComposer: () => { focused += 1; },
@@ -182,6 +183,7 @@ const out = {};
     title: pill.title,
     focused,
     url: apiCalls[0],
+    timeoutMs: apiOptions[0] && apiOptions[0].timeoutMs,
     staged: Boolean(store.get("s1")),
   };
 
@@ -315,6 +317,11 @@ def test_the_composer_chip_appears_stages_and_restores_on_undo() -> None:
     assert "the last thing I asked" in out["afterStage"]["title"]
     assert out["afterStage"]["focused"] == 1
     assert "/messages/last-user?skip_prefix=" in out["afterStage"]["url"]
+    # The answer feeds a send, so the tap is bounded: an unreachable server must
+    # fail visibly instead of leaving the composer waiting or staging an
+    # unconfirmed quotation.
+    assert isinstance(out["afterStage"]["timeoutMs"], int)
+    assert 0 < out["afterStage"]["timeoutMs"] <= 30000
     assert out["afterStage"]["staged"] is True
     assert out["afterDiscard"]["hidden"] is True
     assert out["afterDiscard"]["size"] == 0

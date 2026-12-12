@@ -178,7 +178,11 @@ const perfWindow = 200;
     const t0 = performance.now();
     const rawPath = String(path ?? "");
     // Completion results are ephemeral keystroke reads, never offline snapshots.
-    const authoritative = /\/(?:attachments\/upload-status|file\/complete)(?:\?|$)/.test(rawPath);
+    // The restate source belongs to the same class for a stronger reason: its
+    // answer is not rendered but *sent*, so a cache-served copy (the worker
+    // falls back to the exact-URL body when a read is unconfirmed) would quote
+    // a request that is no longer the last one, silently.
+    const authoritative = /\/(?:attachments\/upload-status|file\/complete|messages\/last-user)(?:\?|$)/.test(rawPath);
     const cacheMode = authoritative ? "no-store" : cache;
     // The session-list URL may carry the selected session so only its row
     // ships the backend command inventory; the ETag channel is keyed by the

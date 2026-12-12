@@ -64,6 +64,14 @@ def test_raw_blob_headers_json_and_authoritative_status_contract():
       assert.equal(requests[4].options.headers['If-None-Match'], undefined);
       await api('/api/sessions/s1/file/complete?path=latest');
       assert.equal(requests[5].options.cache, 'no-store', 'keystroke queries bypass HTTP as well as worker caches');
+      // The restate source is not a rendered snapshot: its answer becomes text
+      // the composer sends, so a cache-served body (the worker falls back to the
+      // exact-URL copy when a read is unconfirmed) would quote an older request
+      // silently.
+      await api('/api/sessions/s1/messages/last-user?skip_prefix=%E2%86%BA%20Restating');
+      assert.equal(requests[6].options.cache, 'no-store', 'the restate source must never be served from a cache');
+      await api('/api/sessions/s1/messages/neighbor?direction=prev');
+      assert.equal(requests[7].options.cache, undefined, 'ordinary transcript reads keep the caching policy');
     """)
 
 
