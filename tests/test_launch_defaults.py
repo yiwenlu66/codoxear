@@ -439,3 +439,46 @@ base_url = "https://example.com/v1"
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oar_runtime_availability_is_fast_executable_lookup(tmp_path, monkeypatch):
+    from codoxear.agent_backend import get_agent_backend
+    from codoxear.agent_backend.oar import OAR_SUPPORTED_RUNTIMES
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.delenv("OAR_ANTIGRAVITY_BIN", raising=False)
+    backend = get_agent_backend("oar")
+    empty = backend.read_launch_defaults(None)
+    assert [row["id"] for row in empty["oar_runtimes"]] == list(OAR_SUPPORTED_RUNTIMES)
+    assert not any(row["available"] for row in empty["oar_runtimes"])
+    assert empty["oar_runtime"] == "antigravity"
+
+    for binary in (tmp_path / "bin/codex", tmp_path / ".local/bin/claude", tmp_path / "bin/qwen"):
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        # Executable lookup must not run this deliberately failing program.
+        binary.write_text("#!/bin/sh\nexit 99\n")
+        binary.chmod(0o755)
+    defaults = backend.fallback_launch_defaults()
+    assert [row["id"] for row in defaults["oar_runtimes"]][:3] == ["claude", "codex", "qwen"]
+    assert [row["id"] for row in defaults["oar_runtimes"]][3:] == [
+        "antigravity", "codebuddy", "dsh", "grok", "kimi", "opencode", "qoder"]
+    assert [row["available"] for row in defaults["oar_runtimes"]] == [True] * 3 + [False] * 7
+    assert defaults["oar_runtime"] == "claude"
+    assert defaults["oar_runtimes"][0]["label"] == "Claude Code"
+
+
+def test_oar_antigravity_override_requires_an_executable(tmp_path, monkeypatch):
+    from codoxear.agent_backend import get_agent_backend
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("OAR_ANTIGRAVITY_BIN", "~/custom-agy")
+    binary = tmp_path / "custom-agy"
+    binary.write_text("#!/bin/sh\nexit 99\n")
+    backend = get_agent_backend("oar")
+    assert not backend.read_launch_defaults(None)["oar_runtimes"][0]["available"]
+    binary.chmod(0o755)
+    defaults = backend.read_launch_defaults(None)
+    assert defaults["oar_runtimes"][0] == {"id": "antigravity", "label": "Antigravity (agy)", "available": True}
+    assert defaults["oar_runtime"] == "antigravity"

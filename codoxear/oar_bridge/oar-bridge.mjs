@@ -6,7 +6,19 @@ import { join } from 'node:path';
 
 console = new Console({ stdout: process.stderr, stderr: process.stderr });
 const MAX_LINE = 4 * 1024 * 1024;
-let runtime, installation, session, opening, closing;
+const RUNTIMES = {
+  antigravity: { module: '@botiverse/oar/runtimes/antigravity', exportName: 'antigravityRuntime' },
+  claude: { module: '@botiverse/oar/runtimes/claude', exportName: 'claudeRuntime' },
+  codex: { module: '@botiverse/oar/runtimes/codex', exportName: 'codexRuntime' },
+  codebuddy: { module: '@botiverse/oar/runtimes/codebuddy', exportName: 'codebuddyRuntime' },
+  dsh: { module: '@botiverse/oar/runtimes/dsh', exportName: 'dshRuntime' },
+  grok: { module: '@botiverse/oar/runtimes/grok', exportName: 'grokRuntime' },
+  kimi: { module: '@botiverse/oar/runtimes/kimi', exportName: 'kimiRuntime' },
+  opencode: { module: '@botiverse/oar/runtimes/opencode', exportName: 'opencodeRuntime' },
+  qoder: { module: '@botiverse/oar/runtimes/qoder', exportName: 'qoderRuntime' },
+  qwen: { module: '@botiverse/oar/runtimes/qwen', exportName: 'qwenRuntime' },
+};
+let runtimeId, runtime, installation, session, opening, closing;
 let failed = false;
 let unsubscribe;
 const folds = new Map();
@@ -51,7 +63,9 @@ async function fatal(error, code = 'oar_error') {
   if (failed) return;
   failed = true;
   console.error(error);
-  emit({ t: 'error', code, message: String(error.message ?? error), fatal: true });
+  emit(error.code === 'unsupported_runtime'
+    ? { t: 'open_failed', code: error.code, message: error.message }
+    : { t: 'error', code, message: String(error.message ?? error), fatal: true });
   await close(1);
 }
 
@@ -76,12 +90,25 @@ function checkFolds() {
   }
 }
 
+async function loadRuntime(id) {
+  if (!Object.hasOwn(RUNTIMES, id)) {
+    throw Object.assign(new Error(`unsupported OAR runtime: ${id}`), { code: 'unsupported_runtime' });
+  }
+  if (runtime && runtimeId === id) return;
+  if (session) throw new Error('cannot change runtime on an open session');
+  const entry = RUNTIMES[id];
+  const mod = await import(entry.module);
+  runtime = mod[entry.exportName];
+  runtimeId = id;
+  installation = undefined;
+}
+
 async function probe() {
   if (installation) return installation;
-  const found = await runtime.installation({
-    env: { ...process.env, OAR_ANTIGRAVITY_BIN: process.env.OAR_ANTIGRAVITY_BIN ?? join(homedir(), '.local/bin/agy') },
-  });
-  if (found.kind !== 'available') throw new Error(found.reason ?? 'Antigravity is not installed');
+  const env = { ...process.env };
+  if (runtimeId === 'antigravity') env.OAR_ANTIGRAVITY_BIN ??= join(homedir(), '.local/bin/agy');
+  const found = await runtime.installation({ env });
+  if (found.kind !== 'available') throw new Error(found.reason ?? `${runtimeId} is not installed`);
   installation = found;
   return found;
 }
@@ -96,7 +123,7 @@ function openFailure(error) {
 
 async function open(command) {
   try {
-    if (command.runtime !== 'antigravity') throw new Error('This prototype supports only antigravity');
+    await loadRuntime(command.runtime);
     if (typeof command.cwd !== 'string' || !command.cwd) throw new Error('cwd required');
     const options = { ...command.options, cwd: command.cwd };
     if (command.sessionId != null) options.resume = command.sessionId;
@@ -121,7 +148,8 @@ async function open(command) {
   } catch (error) {
     failed = true;
     console.error(error);
-    emit(openFailure(error));
+    emit(error.code === 'unsupported_runtime'
+      ? { t: 'open_failed', code: error.code, message: error.message } : openFailure(error));
     await flush();
     // session() owns cleanup on failed open. If subscription setup failed, close our opened session.
     if (session) await session.dispose();
@@ -139,6 +167,10 @@ async function dispatch(command) {
   if (command.t === 'dispose') return close();
   if (closing || failed) throw new Error('bridge is closing');
   if (opening) await opening;
+  if (command.t === 'list_models' || command.t === 'auth_status') {
+    if (command.runtime !== undefined) await loadRuntime(command.runtime);
+    if (!runtime) throw new Error('runtime required before open');
+  }
   if (command.t === 'list_models') {
     const result = await runtime.listModels(await probe());
     if (result.kind !== 'ok') throw new Error(`list_models ${result.kind}: ${result.detail ?? result.reason ?? ''}`);
@@ -161,7 +193,6 @@ async function dispatch(command) {
 }
 
 try {
-  ({ antigravityRuntime: runtime } = await import('@botiverse/oar/runtimes/antigravity'));
   let pending = Buffer.alloc(0);
   process.stdin.on('data', chunk => {
     if (failed || closing) return;

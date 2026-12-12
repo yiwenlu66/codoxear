@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .agent_backend.oar import OAR_DEFAULT_RUNTIME
+from .agent_backend.oar import OAR_DEFAULT_RUNTIME, OAR_SUPPORTED_RUNTIMES
 from .agent_backend import SUPPORTED_AGENT_BACKENDS, get_agent_backend
 from .agent_backend import normalize_agent_backend
 from .cc_log import CC_SUPPORTED_REASONING_EFFORTS
@@ -745,8 +745,8 @@ def parse_new_session_launch_request(
     else:
         raise LaunchRequestValidationError("args must be a list of strings")
     runtime = obj.get("oar_runtime", OAR_DEFAULT_RUNTIME)
-    if not isinstance(runtime, str) or runtime != OAR_DEFAULT_RUNTIME:
-        raise LaunchRequestValidationError("unsupported OAR runtime")
+    if not isinstance(runtime, str) or runtime not in OAR_SUPPORTED_RUNTIMES:
+        raise LaunchRequestValidationError(f"unsupported OAR runtime: {runtime}")
     return NewSessionLaunchRequest(
         cwd=cwd,
         args=args_list,

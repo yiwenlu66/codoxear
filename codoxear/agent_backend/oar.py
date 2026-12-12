@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import os
+import shutil
 import uuid
 from typing import Any, Mapping
 
@@ -10,17 +12,42 @@ from .base import AgentBackend
 
 
 OAR_DEFAULT_RUNTIME = "antigravity"
+OAR_RUNTIME_SPECS = [
+    {"id": "antigravity", "label": "Antigravity (agy)", "binary": "agy"},
+    {"id": "claude", "label": "Claude Code", "binary": "claude"},
+    {"id": "codex", "label": "Codex", "binary": "codex"},
+    {"id": "codebuddy", "label": "CodeBuddy", "binary": "codebuddy"},
+    {"id": "dsh", "label": "DeepSeek Harness", "binary": "dsh"},
+    {"id": "grok", "label": "Grok", "binary": "grok"},
+    {"id": "kimi", "label": "Kimi", "binary": "kimi"},
+    {"id": "opencode", "label": "OpenCode", "binary": "opencode"},
+    {"id": "qoder", "label": "Qoder", "binary": "qoder"},
+    {"id": "qwen", "label": "Qwen", "binary": "qwen"},
+]
+OAR_SUPPORTED_RUNTIMES = tuple(spec["id"] for spec in OAR_RUNTIME_SPECS)
 
 
 class OarBackend(AgentBackend):
     """Headless host-backed OAR adapter."""
 
     def read_launch_defaults(self, paths: Any) -> dict[str, Any]:
-        # Antigravity chooses its own model and effort unless the user supplies one.
+        # Runtime defaults remain native unless the user supplies a model/effort.
+        # Listing must never boot Node or a CLI to discover installed runtimes.
         return self.fallback_launch_defaults()
 
     def fallback_launch_defaults(self) -> dict[str, Any]:
-        return {"supports_tmux": self.capabilities.supports_tmux, "oar_runtime": OAR_DEFAULT_RUNTIME}
+        path = os.pathsep.join((os.environ.get("PATH", os.defpath), str(Path.home() / ".local/bin")))
+        override = os.environ.get("OAR_ANTIGRAVITY_BIN", "").strip()
+        runtimes = []
+        for spec in OAR_RUNTIME_SPECS:
+            available = bool(shutil.which(spec["binary"], path=path))
+            if spec["id"] == "antigravity" and override:
+                available = available or bool(shutil.which(str(Path(override).expanduser()), path=path))
+            runtimes.append({"id": spec["id"], "label": spec["label"], "available": available})
+        runtimes.sort(key=lambda item: not item["available"])
+        return {"supports_tmux": self.capabilities.supports_tmux,
+                "oar_runtimes": runtimes,
+                "oar_runtime": next((item["id"] for item in runtimes if item["available"]), OAR_DEFAULT_RUNTIME)}
 
     def home(self, env: dict[str, str] | None = None) -> Path:
         return resolve_default_app_dir(legacy_warned=False).app_dir
@@ -101,8 +128,8 @@ class OarBackend(AgentBackend):
         return event
 
     def launch_argv(self, *, python_executable, spawn_cwd, app_dir, runtime, backend_args):
-        if runtime != OAR_DEFAULT_RUNTIME:
-            raise ValueError("unsupported OAR runtime: " + runtime)
+        if runtime not in OAR_SUPPORTED_RUNTIMES:
+            raise ValueError(f"unsupported OAR runtime: {runtime}")
         return [python_executable, "-m", "codoxear.oar_host", "--session-id", uuid.uuid4().hex,
                 "--runtime", runtime, "--cwd", str(spawn_cwd), "--app-dir", str(app_dir), *backend_args]
 

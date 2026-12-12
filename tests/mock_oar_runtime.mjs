@@ -1,24 +1,26 @@
 import assert from 'node:assert/strict';
-console.log('mock runtime import diagnostic goes to stderr');
+const runtimeId = new URL(import.meta.url).searchParams.get('runtime');
+console.log(`mock runtime import: ${runtimeId}`);
 const refusedSessionOptions = Object.fromEntries([
   'goals', 'endTurnProcessesOnAbort', 'userConfiguration', 'additionalDirectories', 'outputSchema',
   'name', 'serviceTier', 'systemPrompt', 'disallowedTools', 'mcpServerCredentials',
 ].map(key => [key, `mock refuses ${key}`]));
 
-export const antigravityRuntime = {
+const mockRuntime = {
   refusedSessionOptions,
   async installation({ env }) {
-    assert.ok(env.OAR_ANTIGRAVITY_BIN);
+    if (runtimeId === 'antigravity') assert.ok(env.OAR_ANTIGRAVITY_BIN);
+    else assert.deepEqual(env, { ...process.env }, 'other probes must receive the unchanged environment');
     assert.equal(env.HOME, process.env.HOME);
-    return { kind: 'available', via: 'executable', command: '/mock/agy', version: '1.5.28' };
+    return { kind: 'available', via: 'executable', command: `/mock/${runtimeId}`, version: '1.5.28' };
   },
   async listModels(installation) {
-    assert.equal(installation.command, '/mock/agy');
+    assert.equal(installation.command, `/mock/${runtimeId}`);
     return { kind: 'ok', models: [{ id: 'mock-model', displayName: 'Mock', effortLevels: ['high'] }] };
   },
   async authStatus() { return { kind: 'logged_in', account: { email: 'mock@example.invalid' } }; },
   async session(installation, options) {
-    assert.equal(installation.command, '/mock/agy');
+    assert.equal(installation.command, `/mock/${runtimeId}`);
     for (const key of Object.keys(refusedSessionOptions)) assert.ok(!Object.hasOwn(options, key), `refused ${key} leaked`);
     if (options.cwd === '/auth-failure') throw Object.assign(new Error('Authentication required'), { failure: 'auth' });
     if (options.resume === 'missing') throw Object.assign(new Error('No such session'), { name: 'SessionNotFoundError' });
@@ -80,3 +82,20 @@ export const antigravityRuntime = {
     };
   },
 };
+
+function runtimeFor(id) {
+  return { ...mockRuntime, async installation(options) {
+    assert.equal(runtimeId, id, 'bridge must select the matching named export');
+    return mockRuntime.installation(options);
+  } };
+}
+export const antigravityRuntime = runtimeFor('antigravity');
+export const claudeRuntime = runtimeFor('claude');
+export const codexRuntime = runtimeFor('codex');
+export const codebuddyRuntime = runtimeFor('codebuddy');
+export const dshRuntime = runtimeFor('dsh');
+export const grokRuntime = runtimeFor('grok');
+export const kimiRuntime = runtimeFor('kimi');
+export const opencodeRuntime = runtimeFor('opencode');
+export const qoderRuntime = runtimeFor('qoder');
+export const qwenRuntime = runtimeFor('qwen');

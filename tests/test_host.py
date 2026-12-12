@@ -47,7 +47,7 @@ class HostSocketTests(unittest.TestCase):
     def transcript(self):
         return self.app / "sessions/oar" / f"{self.session_id}.jsonl"
 
-    def start(self, mode="normal", command=None, extra=()):
+    def start(self, mode="normal", command=None, extra=(), runtime="antigravity"):
         if command is None:
             command = [sys.executable, str(ROOT / "tests/mock_bridge.py"), mode, str(self.app / "commands.jsonl")]
         if self.log:
@@ -55,7 +55,7 @@ class HostSocketTests(unittest.TestCase):
         self.log = (self.app / "host.stderr.log").open("w")
         bootstrap = f"from codoxear.oar_host import main; raise SystemExit(main(bridge_command={command!r}))"
         self.proc = subprocess.Popen([sys.executable, "-c", bootstrap, "--session-id", self.session_id,
-                                      "--runtime", "antigravity", "--cwd", str(ROOT), "--app-dir", str(self.app), *extra],
+                                      "--runtime", runtime, "--cwd", str(ROOT), "--app-dir", str(self.app), *extra],
                                      cwd=ROOT, stdout=self.log, stderr=self.log)
 
     def wait_state(self, predicate=lambda value: value["ready"]):
@@ -136,6 +136,17 @@ class HostSocketTests(unittest.TestCase):
         self.assertEqual(len({command["inputId"] for command in prompts}), 2)
         self.assertIn("mock bridge diagnostic", (self.app / "host.stderr.log").read_text())
         self.assertNotIn("mock bridge diagnostic", self.transcript.read_text())
+
+    def test_non_antigravity_runtime_survives_socket_sidecar_and_transcript(self):
+        self.start(runtime="claude")
+        self.wait_state()
+        meta = json.loads(self.sock.with_suffix(".json").read_text())
+        self.assertEqual(meta["oar_runtime"], "claude")
+        self.assertEqual(rows(self.transcript)[0]["runtime"], "claude")
+        self.assertEqual(rows(self.app / "commands.jsonl")[0]["runtime"], "claude")
+        self.assertIs(call(self.sock, {"cmd": "send", "text": "hello claude"})["ok"], True)
+        self.wait_state(lambda value: value["state"] == "IDLE")
+        self.shutdown()
 
     def test_send_during_startup_waits_for_bridge_and_dispatches_once(self):
         self.start(mode="slow")

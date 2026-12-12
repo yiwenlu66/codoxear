@@ -21,6 +21,14 @@ MAX_LINE = 4 * 1024 * 1024
 BRIDGE = Path(__file__).resolve().parent / "oar_bridge" / "oar-bridge.mjs"
 
 try:
+    from codoxear.agent_backend.oar import OAR_SUPPORTED_RUNTIMES as SUPPORTED_OAR_RUNTIMES
+except ImportError:
+    # Keep direct `python3 -I oar_host.py` usable without an installed package.
+    SUPPORTED_OAR_RUNTIMES = (
+        "antigravity", "claude", "codex", "codebuddy", "dsh", "grok", "kimi", "opencode", "qoder", "qwen",
+    )
+
+try:
     from codoxear.pi_log import pi_context_token_update as _pi_context_token_update
 except ImportError:
     def _pi_context_token_update(*, context_window: int, tokens_in_context: int, as_of=None) -> dict:
@@ -452,7 +460,7 @@ class Host:
 def main(*, bridge_command=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session-id", required=True)
-    parser.add_argument("--runtime", required=True, choices=["antigravity"])
+    parser.add_argument("--runtime", required=True, choices=list(SUPPORTED_OAR_RUNTIMES))
     parser.add_argument("--cwd", required=True, type=lambda value: Path(value).expanduser().resolve())
     parser.add_argument("--resume")
     parser.add_argument("--log-path", type=lambda value: Path(value).expanduser().resolve(), default=None)
