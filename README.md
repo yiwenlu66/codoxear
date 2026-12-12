@@ -74,6 +74,7 @@ Install Codoxear (installs `codoxear-server`, `codoxear-broker`, `codoxear-sessi
 Codoxear runs the ten runtimes listed above through OAR without per-harness log parsers.
 
 - OAR sessions are **headless web-owned sessions** — there is no TUI to attach to. Pi sessions keep the full terminal broker experience.
+- New Session's **Model** combobox discovers the selected runtime's live models through authenticated `GET /api/oar/models` (60-second successful-response cache, single-flight per runtime/cwd); `GET /api/sessions` never spawns Node or a runtime CLI for model discovery.
 - Sends return a definitive accepted/rejected answer (OAR `ControlOutcome`); the undelivered-prompt recovery machinery used for PTY backends never arms for OAR sessions.
 - Token usage: OAR reports cumulative totals where the runtime provides them (Antigravity reports context only); the token chip shows only what the runtime reports.
 - Resume works for Codoxear-started sessions after a restart via the snapshot store. Sessions created in the runtime's own TUI are not enumerable through OAR and are not offered.

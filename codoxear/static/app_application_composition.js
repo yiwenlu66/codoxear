@@ -516,6 +516,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           setPickerButtonContent,
           sourceWorkspace: (setup) => api("/api/source-workspace", setup ? { method: "POST", body: {}, timeoutMs: 120000 } : { cache: "no-store" }),
           fetchResumeCandidates: (cwd, backend) => api(`/api/session_resume_candidates?cwd=${encodeURIComponent(cwd)}&agent_backend=${encodeURIComponent(backend)}`),
+          fetchOarModels: (runtime, cwd = "") => api(`/api/oar/models?runtime=${encodeURIComponent(runtime)}&cwd=${encodeURIComponent(cwd)}`, { cache: "no-store", timeoutMs: 25000 }),
           spawnSession: (...args) => sessionLifecycleController.spawnSessionWithCwd(...args),
         }));
 
