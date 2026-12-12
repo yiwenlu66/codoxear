@@ -367,7 +367,7 @@ browser_started=1
     browser click '#newSessionBackendTabs button[aria-label="OAR"]' &&
     browser wait '#newSessionBackendTabs button.active[aria-label="OAR"]' &&
     browser eval '({tabs:[...document.querySelectorAll("#newSessionBackendTabs button")].map(n=>n.getAttribute("aria-label")), runtimes:[...document.querySelectorAll("#newSessionOarRuntimeSelect option")].map(n=>n.value)})' --json > "$artifacts/ui-choices.json" &&
-    python3 - "$artifacts/ui-choices.json" <<'PYUI'
+    python3 - "$artifacts/ui-choices.json" <<'PYUI' || fail "wrong backend tabs or runtime choices"
 import json, sys
 result = json.load(open(sys.argv[1]))["data"]["result"]
 assert result["tabs"] == ["Pi", "OAR"], result
