@@ -29,6 +29,10 @@ from codoxear.transcript_search import search_chat_log
 from codoxear.transcript_search import search_chat_log_bounded
 from codoxear.transcript_search import search_chat_logs_bounded
 from codoxear.transcript_search import session_log_paths_for_search
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 APP_JS = Path(__file__).resolve().parents[1] / "codoxear" / "static" / "app.js"
@@ -92,11 +96,13 @@ class TestTranscriptExport(unittest.TestCase):
             current_path = sessions / f"rollout-2026-01-02T00-00-00-{session_id}.jsonl"
             _write_assistant_rows(old_path, 1)
             _write_assistant_rows(current_path, 1)
+            for path in (old_path, current_path):
+                path.write_text(json.dumps({"type": "session", "id": session_id}) + "\n" + path.read_text(), encoding="utf-8")
             old_path.write_text(old_path.read_text().replace("a0", "needle in rotated log"), encoding="utf-8")
             current_path.write_text(current_path.read_text().replace("a0", "needle in active log"), encoding="utf-8")
             os.utime(old_path, (1, 1))
             os.utime(current_path, (2, 2))
-            paths = session_log_paths_for_search(current_path, agent_backend="codex", session_id=session_id)
+            paths = session_log_paths_for_search(current_path, agent_backend="pi", session_id=session_id)
             count, matches, truncated = search_chat_logs_bounded(paths, "needle", limit=20)
 
         self.assertEqual(paths, [old_path, current_path])
@@ -175,7 +181,7 @@ class TestTranscriptExport(unittest.TestCase):
                 yield JsonlRecord(
                     start=idx * 10,
                     end=idx * 10 + 9,
-                    obj={
+                    obj=as_pi({
                         "type": "response_item",
                         "payload": {
                             "type": "message",
@@ -184,7 +190,7 @@ class TestTranscriptExport(unittest.TestCase):
                             "phase": "final_answer",
                         },
                         "ts": float(idx),
-                    },
+                    }),
                 )
 
         with mock.patch.object(transcript_search_module, "iter_jsonl_records_forward_bounded", fake_records):
@@ -514,7 +520,7 @@ def _session(td: str, log_path: Path | None) -> Session:
         thread_id="thread-1",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=td,
@@ -529,7 +535,7 @@ def _session_cc(td: str, log_path: Path | None) -> Session:
         thread_id="thread-1",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="cc",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=td,
@@ -587,11 +593,11 @@ def test_messages_search_route_finds_matches_in_rotated_session_logs() -> None:
         sessions.mkdir()
         old_path = sessions / "rollout-thread-1-old.jsonl"
         current_path = sessions / "rollout-thread-1-current.jsonl"
-        old_path.write_text(json.dumps({
+        old_path.write_text(json.dumps({"type": "session", "id": "thread-1"}) + "\n" + json.dumps({
             "type": "response_item",
             "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "needle in old log"}], "phase": "final_answer"},
         }) + "\n", encoding="utf-8")
-        current_path.write_text(json.dumps({
+        current_path.write_text(json.dumps({"type": "session", "id": "thread-1"}) + "\n" + json.dumps({
             "type": "response_item",
             "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "needle in current log"}], "phase": "final_answer"},
         }) + "\n", encoding="utf-8")
@@ -834,7 +840,7 @@ def _codex_no_response_rows() -> list[dict]:
     # user_message then task_complete with no assistant answer in between.
     return [
         _codex_event_msg({"type": "user_message", "message": "trigger silent backend"}, 1.0),
-        _codex_event_msg({"type": "task_complete", "turn_id": "silent", "last_agent_message": None}, 2.0),
+        {"type": "message", "ts": 2.0, "message": {"role": "assistant", "content": [], "stopReason": "stop"}},
     ]
 
 
@@ -842,7 +848,6 @@ def _codex_answered_rows() -> list[dict]:
     return [
         _codex_event_msg({"type": "user_message", "message": "answer me prompt"}, 1.0),
         _codex_event_msg({"type": "agent_message", "phase": "final_answer", "message": "here is a real answer"}, 1.5),
-        _codex_event_msg({"type": "task_complete", "turn_id": "answered"}, 2.0),
     ]
 
 
@@ -864,10 +869,9 @@ def _cc_assistant_row(text: str = "cc real answer") -> dict:
 
 def _cc_turn_duration_row() -> dict:
     return {
-        "type": "system",
+        "type": "message",
         "timestamp": "2026-01-01T00:00:05Z",
-        "subtype": "turn_duration",
-        "durationMs": 1000,
+        "message": {"role": "assistant", "content": [], "stopReason": "stop"},
     }
 
 
@@ -968,7 +972,7 @@ def test_search_does_not_match_no_response_text_for_answered_cc_turn() -> None:
         log_path.write_text(
             json.dumps(_cc_user_row("answer me prompt")) + "\n"
             + json.dumps(_cc_assistant_row("cc real answer")) + "\n"
-            + json.dumps(_cc_turn_duration_row()) + "\n",
+            + json.dumps({"type": "message", "message": {"role": "assistant", "content": [], "stopReason": "toolUse"}}) + "\n",
             encoding="utf-8",
         )
         session = _session_cc(td, log_path)

@@ -73,12 +73,11 @@ def _write_3mb_log(path: Path) -> None:
     tail_size = 1 * 1024 * 1024
     latest = json.dumps(
         {
-            "type": "response_item",
-            "payload": {
-                "type": "message",
+            "type": "message",
+            "message": {
                 "role": "assistant",
-                "content": [{"type": "output_text", "text": "latest"}],
-                "phase": "final_answer",
+                "content": [{"type": "text", "text": "latest"}],
+                "stopReason": "stop",
             },
             "ts": 1.0,
         }
@@ -164,10 +163,7 @@ def test_session_critical_summary(tmp_path: Path, monkeypatch) -> None:
         log_path=new_log,
         agent_backend="pi",
         clean_optional_text=lambda value: value if isinstance(value, str) else None,
-        normalize_requested_preferred_auth_method=lambda value: value if isinstance(value, str) else None,
-        display_reasoning_effort=lambda value: value if isinstance(value, str) else None,
         display_pi_reasoning_effort=lambda value: value if isinstance(value, str) else None,
-        normalize_requested_cc_reasoning_effort=lambda value: value if isinstance(value, str) else None,
         read_run_settings_from_log=lambda *_args, **_kwargs: (None, None, "max"),
     )
     assert resolved == (None, None, None, "high")
@@ -215,7 +211,7 @@ def test_session_critical_summary(tmp_path: Path, monkeypatch) -> None:
         thread_id="messages-thread",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=str(tmp_path),

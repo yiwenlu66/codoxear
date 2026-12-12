@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -11,6 +12,10 @@ import codoxear.message_routes as message_routes_module
 from codoxear.message_routes import MessageRouteDeps
 from codoxear.message_routes import handle_messages_last_user
 from codoxear.session_model import Session
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 RESTATE_SENTINEL = "\u21ba Restating"
 
@@ -48,7 +53,7 @@ def _deps():
     return deps, responses
 
 
-def _session(td: str, log_path: Path | None, backend: str = "codex") -> Session:
+def _session(td: str, log_path: Path | None, backend: str = "pi") -> Session:
     return Session(
         session_id="s1",
         thread_id="thread-1",

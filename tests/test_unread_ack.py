@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import textwrap
@@ -13,8 +14,10 @@ STATIC = ROOT / "codoxear" / "static"
 
 
 def _run_esm(script: str) -> dict:
+    encoded = base64.b64encode(script.encode()).decode()
+    bootstrap = f"globalThis.window = {{location: {{href: 'http://localhost/'}}}}; await import('data:text/javascript;base64,{encoded}');"
     proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
+        ["node", "--input-type=module", "-e", bootstrap],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

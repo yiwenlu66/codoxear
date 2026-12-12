@@ -40,8 +40,8 @@ function start(t) {
     throw new Error(`missing expected message; ${JSON.stringify(messages)}; stderr=${stderr}`);
   }
   function send(message) { child.stdin.write(JSON.stringify(message) + '\n'); }
-  async function open(options = {}, sessionId = null, cwd = '/mock-workspace') {
-    send({ t: 'open', runtime: 'antigravity', cwd, sessionId, options });
+  async function open(options = {}, sessionId = null, cwd = '/mock-workspace', runtime = 'antigravity') {
+    send({ t: 'open', runtime, cwd, sessionId, options });
     return wait(message => message.t === 'ready' || message.t === 'open_failed');
   }
   return { child, messages, send, wait, open, exited, stderr: () => stderr };
@@ -150,3 +150,51 @@ test('malformed NDJSON is fatal, not stdout noise', { timeout: 8000 }, async t =
   assert.equal((await b.wait(m => m.t === 'error')).code, 'oar_error');
   assert.equal((await b.exited).code, 1);
 });
+
+for (const runtime of ['antigravity', 'claude', 'codex', 'codebuddy', 'dsh', 'grok', 'kimi', 'opencode', 'qoder', 'qwen']) {
+  test(`${runtime} loads only its submodule lazily and supports a turn`, { timeout: 8000 }, async t => {
+    const b = start(t);
+    await sleep(150);
+    assert.doesNotMatch(b.stderr(), /mock runtime import:/, 'must not import any runtime at startup');
+    assert.equal((await b.open({}, null, '/mock-workspace', runtime)).t, 'ready');
+    assert.match(b.stderr(), new RegExp(`mock runtime import: ${runtime}`));
+    assert.equal((b.stderr().match(/mock runtime import:/g) || []).length, 1);
+    b.send({ t: 'prompt', seq: 1, text: 'hello' });
+    assert.equal((await b.wait(m => m.reqSeq === 1)).outcome, 'accepted');
+    await b.wait(m => m.t === 'status' && m.status.lastTurnOutcome?.kind === 'completed');
+    b.send({ t: 'dispose' });
+    assert.equal((await b.exited).code, 0);
+  });
+}
+
+for (const command of ['list_models', 'auth_status']) {
+  test(`${command} can select a runtime before open`, async t => {
+    const b = start(t);
+    b.send({ t: command, runtime: 'codex' });
+    await b.wait(m => m.t === (command === 'list_models' ? 'models' : 'auth'));
+    assert.match(b.stderr(), /mock runtime import: codex/);
+    assert.equal((await b.open({}, null, '/mock-workspace', 'codex')).t, 'ready');
+    b.send({ t: 'dispose' });
+    assert.equal((await b.exited).code, 0);
+  });
+}
+
+for (const runtime of ['unknown', 'pi', 'toString', '__proto__']) {
+  test(`reject unsupported runtime ${runtime} without importing OAR`, async t => {
+    const b = start(t);
+    const response = await b.open({}, null, '/mock-workspace', runtime);
+    assert.equal(response.t, 'open_failed');
+    assert.equal(response.code, 'unsupported_runtime');
+    assert.equal((await b.exited).code, 1);
+    assert.doesNotMatch(b.stderr(), /mock runtime import:/);
+  });
+}
+
+for (const command of ['list_models', 'auth_status']) {
+  test(`${command} rejects an unknown runtime cleanly`, async t => {
+    const b = start(t);
+    b.send({ t: command, runtime: 'unknown' });
+    assert.equal((await b.wait(m => m.t === 'open_failed')).code, 'unsupported_runtime');
+    assert.equal((await b.exited).code, 1);
+  });
+}

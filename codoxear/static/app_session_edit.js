@@ -52,7 +52,7 @@ const global = window;
       // and this only explains what happened to the backend's own title.
       if (!propagation || typeof propagation !== "object" || propagation.ok === true) return "";
       const backend = String(propagation.backend || "").toLowerCase();
-      const label = backend === "pi" ? "Pi" : backend === "codex" ? "Codex" : backend === "cc" ? "Claude Code" : "the backend";
+      const label = backend === "pi" ? "Pi" : backend === "oar" ? "OAR" : "the backend";
       const reason = String(propagation.reason || "");
       if (reason === "unsupported") {
         return backend === "pi"

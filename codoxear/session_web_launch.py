@@ -20,7 +20,6 @@ from .session_model import Session
 class SessionWebLaunchCoordinator:
     resolve_dir_target: Callable[..., Path]
     create_git_worktree: Callable[[Path, str], Path]
-    codex_trust_override_for_path: Callable[[Path], str]
     list_resume_candidates_for_cwd: Callable[[Path], list[dict[str, Any]]]
     resume_candidate_from_log: Callable[..., dict[str, Any] | None]
     live_session_for_resume_target: Callable[[str, dict[str, Any] | None], Session | None]
@@ -51,7 +50,7 @@ class SessionWebLaunchCoordinator:
         *,
         cwd: str,
         args: list[str] | None = None,
-        agent_backend: str = "codex",
+        agent_backend: str = "pi",
         resume_session_id: str | None = None,
         worktree_branch: str | None = None,
         model_provider: str | None = None,
@@ -82,7 +81,6 @@ class SessionWebLaunchCoordinator:
             deps=LaunchPlanDeps(
                 resolve_dir_target=self.resolve_dir_target,
                 create_git_worktree=self.create_git_worktree,
-                codex_trust_override_for_path=self.codex_trust_override_for_path,
                 list_resume_candidates_for_cwd=self.list_resume_candidates_for_cwd,
                 resume_candidate_from_log=self.resume_candidate_from_log,
                 live_session_for_resume_target=self.live_session_for_resume_target,

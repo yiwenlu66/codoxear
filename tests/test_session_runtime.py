@@ -29,7 +29,7 @@ def _session(log_path: Path | None = Path("/tmp/log.jsonl")) -> Session:
         thread_id="t1",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=10.0,
         cwd="/repo",
@@ -290,7 +290,7 @@ class _RecentCwdStore:
 def _staged_listing_row(log_path: Path) -> dict[str, Any]:
     return {
         "session_id": "s1",
-        "agent_backend": "codex",
+        "agent_backend": "pi",
         "updated_ts": 10.0,
         "start_ts": 10.0,
         "priority_offset": 0.0,

@@ -7,10 +7,8 @@ import sys
 
 from .agent_backend import get_agent_backend, normalize_agent_backend
 from .launch_config import clean_optional_text
-from .launch_config import normalize_requested_service_tier
 from .post_log_recovery import compose_post_log_bound_failure_record
 from .post_log_recovery import log_needs_post_log_bound_recovery
-from .sidecar_metadata import ignored_rollout_paths as _metadata_ignored_rollout_paths
 from .sidecar_metadata import key_write_errors_supported as _metadata_key_write_errors_supported
 from .sidecar_metadata import log_invalid as _log_invalid_sidecar_metadata
 from .sidecar_metadata import log_path as _metadata_log_path
@@ -84,9 +82,6 @@ class DiscoveryResult:
 
 SessionTransportFunc = Callable[[dict[str, Any]], tuple[str | None, str | None, str | None]]
 SessionRunSettingsFunc = Callable[[dict[str, Any], Path | None, str], tuple[str | None, str | None, str | None, str | None]]
-ReadSessionMetaFunc = Callable[[Path, str, str], dict[str, Any] | None]
-CoerceMainThreadLogFunc = Callable[[str, Path], tuple[str, Path]]
-ProcFindOpenLogFunc = Callable[[Path, int, str, str, set[Path]], Path | None]
 SockCallFunc = Callable[[Path, dict[str, Any], float], dict[str, Any]]
 BrokerBusyQueueFunc = Callable[[dict[str, Any]], tuple[bool, int]]
 BrokerInterruptedIdleFunc = Callable[[dict[str, Any]], bool]
@@ -99,9 +94,6 @@ ComputeIdleFromLogFunc = Callable[[Path], bool | None]
 @dataclass(frozen=True)
 class DiscoveryDeps:
     pid_alive: PidAliveFunc
-    proc_find_open_rollout_log: ProcFindOpenLogFunc
-    read_session_meta_or_none: ReadSessionMetaFunc
-    coerce_main_thread_log: CoerceMainThreadLogFunc
     session_transport: SessionTransportFunc
     session_run_settings: SessionRunSettingsFunc
     sock_call: SockCallFunc
@@ -189,13 +181,16 @@ def discover_sessions(
 
         try:
             meta = _read_sidecar_metadata(meta_path, sock=sock)
+            try:
+                agent_backend = normalize_agent_backend(meta.get("agent_backend"), default="pi")
+            except ValueError:
+                # Unsupported legacy sidecars are inert upgrade state, not live sessions.
+                continue
             codex_pid = _metadata_required_int(meta, "codex_pid", sock=sock)
             broker_pid = _metadata_required_int(meta, "broker_pid", sock=sock)
             cwd = _metadata_required_text(meta, "cwd", sock=sock)
             log_path = _metadata_log_path(meta, sock=sock)
-            ignored_paths = _metadata_ignored_rollout_paths(meta, sock=sock)
             start_ts = _metadata_start_ts(meta, sock=sock)
-            agent_backend = normalize_agent_backend(meta.get("agent_backend"), default="codex")
         except ValueError as e:
             _log_invalid_sidecar_metadata("discover", sock, e)
             continue
@@ -211,22 +206,6 @@ def discover_sessions(
 
         if log_path is not None and not log_path.exists():
             log_path = None
-        if log_path is None and capabilities.discover_open_log and deps.pid_alive(codex_pid):
-            discovered_log_path = deps.proc_find_open_rollout_log(
-                proc_root,
-                codex_pid,
-                agent_backend,
-                cwd,
-                ignored_paths,
-            )
-            if discovered_log_path is not None and discovered_log_path.exists():
-                log_path = discovered_log_path
-        if log_path is not None and capabilities.coerce_main_thread_log:
-            session_meta = deps.read_session_meta_or_none(log_path, agent_backend, "session discovery")
-            meta_session_id = session_meta.get("id") if session_meta else None
-            if isinstance(meta_session_id, str) and meta_session_id:
-                thread_id = meta_session_id
-            thread_id, log_path = deps.coerce_main_thread_log(thread_id, log_path)
 
         if (log_path is None) and (not deps.pid_alive(codex_pid)) and (not deps.pid_alive(broker_pid)):
             failure_record = None
@@ -296,7 +275,7 @@ def discover_sessions(
 
         resume_session_id = clean_optional_text(meta.get("resume_session_id"))
         model_provider, preferred_auth_method, model, reasoning_effort = deps.session_run_settings(meta, log_path, agent_backend)
-        service_tier = normalize_requested_service_tier(meta.get("service_tier")) if capabilities.supports_service_tier else None
+        service_tier = None
 
         try:
             resp = deps.sock_call(sock, {"cmd": "state"}, 0.5)
@@ -349,12 +328,7 @@ def discover_sessions(
             sys.stderr.write(f"error: discover: invalid broker state for {sock}: {e}\n")
             sys.stderr.flush()
             continue
-        # Codex token-count snapshots are cumulative and the public thinking
-        # counter is episode-relative. A server restart has no persisted
-        # baseline, so a still-busy Codex session must replay its bound log in
-        # order to recover the current episode rather than wait for and then
-        # misattribute its next cumulative snapshot.
-        meta_log_off = 0 if (capabilities.replay_busy_log_on_bind and broker_busy and log_path is not None) else log_size
+        meta_log_off = log_size
 
         if token is None and log_path is None:
             token = resp.get("token") if isinstance(resp.get("token"), (dict, type(None))) else None

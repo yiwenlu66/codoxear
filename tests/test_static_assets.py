@@ -313,9 +313,10 @@ class TestStaticAssets(unittest.TestCase):
         self.assertIn("codoxear/static/app_chat_navigation.js", names)
         self.assertIn("codoxear/static/app_chat_search.js", names)
         self.assertIn("codoxear/static/codoxear-icon.png", names)
-        self.assertIn("codoxear/static/logos/codex.svg", names)
+        self.assertNotIn("codoxear/static/logos/codex.svg", names)
         self.assertIn("codoxear/static/logos/pi.svg", names)
-        self.assertIn("codoxear/static/logos/cc.svg", names)
+        self.assertNotIn("codoxear/static/logos/cc.svg", names)
+        self.assertIn("codoxear/static/logos/oar.svg", names)
         katex_fonts = {
             "KaTeX_AMS-Regular.woff2",
             "KaTeX_Caligraphic-Bold.woff2",

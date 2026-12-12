@@ -190,12 +190,9 @@ def _await_probe(timeout: float = 5.0) -> None:
 
 def _launch_paths(agent_dir: Path) -> LaunchConfigPaths:
     return LaunchConfigPaths(
-        codex_config_path=agent_dir / "codex-config.toml",
-        models_cache_path=agent_dir / "codex-models-cache.json",
         pi_settings_path=agent_dir / "settings.json",
         pi_models_path=agent_dir / "models.json",
         pi_auth_path=agent_dir / "auth.json",
-        cc_settings_path=agent_dir / "cc-settings.json",
     )
 
 

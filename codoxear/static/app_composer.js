@@ -123,22 +123,11 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
     const pathCompletion = CodoxearPathCompletion.createPathCompletionRuntime({ api, onChange: renderPathPicker });
 
     const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-    const CC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max", "auto"];
     // Each entry describes controls that target the running shared session.
-    // Pi and Claude use native text commands. Codex advertises these entries
-    // only when its broker owns a reachable app-server settings transport.
     const BACKEND_COMMAND_SPECS = Object.freeze({
       pi: Object.freeze({
         model: Object.freeze({ command: "/model", aliases: Object.freeze(["model"]) }),
         effort: Object.freeze({ command: "/effort", aliases: Object.freeze(["effort", "thinking"]), requiresPiThinkingCapability: true }),
-      }),
-      cc: Object.freeze({
-        model: Object.freeze({ command: "/model", aliases: Object.freeze(["model"]) }),
-        effort: Object.freeze({ command: "/effort", aliases: Object.freeze(["effort"]) }),
-      }),
-      codex: Object.freeze({
-        model: Object.freeze({ command: "/model", aliases: Object.freeze(["model"]), requiresAdvertisedCommand: true, typedSettings: true }),
-        effort: Object.freeze({ command: "/effort", aliases: Object.freeze(["effort"]), requiresAdvertisedCommand: true, typedSettings: true }),
       }),
     });
 
@@ -157,27 +146,12 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       const spec = BACKEND_COMMAND_SPECS[backend] && BACKEND_COMMAND_SPECS[backend][kind];
       if (!spec) return null;
       if (spec.requiresPiThinkingCapability && session.pi_thinking_command !== true) return null;
-      if (spec.requiresAdvertisedCommand) {
-        const advertised = Array.isArray(session.slash_commands)
-          && session.slash_commands.some((entry) => String(entry && entry.name || "").replace(/^\//, "").toLowerCase() === kind);
-        if (!advertised) return null;
-      }
       return spec;
-    }
-
-    function codexLaunchDefaults() {
-      const defaults = getNewSessionDefaults();
-      return defaults && defaults.backends && defaults.backends.codex && typeof defaults.backends.codex === "object" ? defaults.backends.codex : {};
     }
 
     function piLaunchDefaults() {
       const defaults = getNewSessionDefaults();
       return defaults && defaults.backends && defaults.backends.pi && typeof defaults.backends.pi === "object" ? defaults.backends.pi : {};
-    }
-
-    function ccLaunchDefaults() {
-      const defaults = getNewSessionDefaults();
-      return defaults && defaults.backends && defaults.backends.cc && typeof defaults.backends.cc === "object" ? defaults.backends.cc : {};
     }
 
     function piModelIds() {
@@ -205,57 +179,6 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       return out;
     }
 
-    function codexProviderChoice(session) {
-      const explicit = String(session && session.provider_choice || "").trim();
-      if (explicit) return explicit;
-      const provider = String(session && session.model_provider || "").trim();
-      if (provider !== "openai") return provider;
-      return String(session && session.preferred_auth_method || "").trim() === "chatgpt" ? "chatgpt" : "openai-api";
-    }
-
-    function codexProviderGroups(session) {
-      const codex = codexLaunchDefaults();
-      const providerModels = codex.provider_models && typeof codex.provider_models === "object" ? codex.provider_models : {};
-      const configuredProviders = Array.isArray(codex.provider_choices)
-        ? codex.provider_choices
-        : Array.isArray(codex.model_providers) ? codex.model_providers : [];
-      const activeProvider = codexProviderChoice(session);
-      const providers = configuredProviders.length ? configuredProviders : activeProvider ? [activeProvider] : [];
-      const fallbackModels = Array.isArray(codex.models) ? codex.models : [];
-      return providers.map((rawProvider) => {
-        const provider = String(rawProvider || "").trim();
-        if (!provider) return null;
-        const configured = providerModels[provider];
-        const rawModels = Array.isArray(configured)
-          ? configured
-          : provider === activeProvider ? fallbackModels : [];
-        const models = [];
-        for (const rawModel of rawModels) {
-          const model = String(rawModel || "").trim();
-          if (model && !models.includes(model)) models.push(model);
-        }
-        return { provider, models, active: provider === activeProvider };
-      }).filter(Boolean);
-    }
-
-    function codexModelIds(session) {
-      const current = String(session && session.model || "").trim();
-      const group = codexProviderGroups(session).find((candidate) => candidate.active);
-      const models = group ? group.models.slice() : [];
-      if (current && !models.includes(current)) models.unshift(current);
-      return models.map((model) => ({ model, provider: group ? group.provider : codexProviderChoice(session), current: model === current }));
-    }
-
-    function ccModelIds() {
-      const models = ccLaunchDefaults().models;
-      const out = [];
-      for (const model of Array.isArray(models) ? models : []) {
-        const id = String(model || "").trim();
-        if (id && !out.includes(id)) out.push(id);
-      }
-      return out;
-    }
-
     function piThinkingLevels(session) {
       const pi = piLaunchDefaults();
       const byModel = pi.reasoning_efforts_by_model && typeof pi.reasoning_efforts_by_model === "object" ? pi.reasoning_efforts_by_model : {};
@@ -269,30 +192,6 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
         .filter((level) => PI_THINKING_LEVELS.includes(level) && !seen.has(level) && seen.add(level));
     }
 
-    function codexEffortLevels(session) {
-      const codex = codexLaunchDefaults();
-      const byModel = codex.reasoning_efforts_by_model && typeof codex.reasoning_efforts_by_model === "object" ? codex.reasoning_efforts_by_model : {};
-      const model = String(session.model || "").trim();
-      const scoped = model && Array.isArray(byModel[model]) ? byModel[model] : null;
-      const configured = scoped || (Array.isArray(codex.reasoning_efforts) ? codex.reasoning_efforts : PI_THINKING_LEVELS.filter((level) => level !== "off"));
-      const seen = new Set();
-      return configured
-        .map((level) => String(level || "").trim().toLowerCase())
-        .filter((level) => level !== "off" && PI_THINKING_LEVELS.includes(level) && !seen.has(level) && seen.add(level));
-    }
-
-    function ccEffortLevels(session) {
-      const cc = ccLaunchDefaults();
-      const byModel = cc.reasoning_efforts_by_model && typeof cc.reasoning_efforts_by_model === "object" ? cc.reasoning_efforts_by_model : {};
-      const model = String(session.model || "").trim();
-      const scoped = model && Array.isArray(byModel[model]) ? byModel[model] : null;
-      const configured = scoped || (Array.isArray(cc.reasoning_efforts) ? cc.reasoning_efforts : CC_EFFORT_LEVELS);
-      const seen = new Set();
-      return configured
-        .map((level) => String(level || "").trim().toLowerCase())
-        .filter((level) => CC_EFFORT_LEVELS.includes(level) && !seen.has(level) && seen.add(level));
-    }
-
     function commandPickerMatches(kind) {
       const session = selectedSession();
       const spec = commandSpec(session, kind);
@@ -301,10 +200,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       const match = String(textarea.value || "").match(new RegExp(`^/(?:${aliases})(?:\\s+(.*))?$`, "i"));
       if (!match) return null;
       const query = String(match[1] || "").trim().toLowerCase();
-      const backend = sessionBackend(session);
-      const choices = kind === "model"
-        ? backend === "pi" ? piModelIds() : backend === "codex" ? codexModelIds(session) : ccModelIds()
-        : backend === "pi" ? piThinkingLevels(session) : backend === "codex" ? codexEffortLevels(session) : ccEffortLevels(session);
+      const choices = kind === "model" ? piModelIds() : piThinkingLevels(session);
       const matches = choices.filter((choice) => {
         const name = typeof choice === "object" && choice !== null ? String(choice.model || "") : String(choice || "");
         return !query || name.toLowerCase().startsWith(query) || name.toLowerCase().includes(query);
@@ -492,19 +388,6 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       syncModelPickerSelection();
       positionModelPicker();
     }
-    async function applyCodexSetting(kind, choice, session) {
-      const sessionId = sessionState.get("selected");
-      if (!sessionId || sessionBackend(session) !== "codex") return;
-      try {
-        await api(`/api/sessions/${sessionId}/settings`, { method: "POST", body: { [kind]: choice } });
-        setToast(`${kind === "model" ? "model" : "reasoning effort"} accepted for the next Codex turn`);
-        setPollFastUntilMs(now() + 5000);
-        kickPoll();
-      } catch (error) {
-        setToast(`Codex ${kind} change failed: ${error && error.message ? error.message : error}`);
-      }
-    }
-
     function selectPath(entry) {
       const span = pathCompletion.snapshot();
       if (!entry || !span.open || span.sessionId !== sessionState.get("selected")) return;
@@ -588,11 +471,7 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       clearComposer();
       // Delivery acknowledgement only: the session row changes later from
       // backend-log evidence, never from this picker selection.
-      if (spec.typedSettings) {
-        void applyCodexSetting(kind, choice, session);
-      } else {
-        void sendText(`${spec.command} ${choice}`);
-      }
+      void sendText(`${spec.command} ${choice}`);
     }
 
     function syncModelPickerSelection({ scroll = false } = {}) {
@@ -622,32 +501,8 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       const backend = sessionBackend(session);
       const isPiThinking = backend === "pi" && modelPickerKind === "effort";
       const kindLabel = modelPickerKind === "model" ? "models" : isPiThinking ? "thinking levels" : "effort levels";
-      const backendLabel = backend === "cc" ? "Claude" : backend === "codex" ? "Codex" : "Pi";
+      const backendLabel = "Pi";
       modelPicker.setAttribute("aria-label", `Available ${backendLabel} ${kindLabel}`);
-      if (backend === "codex" && modelPickerKind === "model") {
-        const groups = codexProviderGroups(session);
-        const activeProvider = codexProviderChoice(session);
-        for (const group of groups) {
-          const label = document.createElement("div");
-          label.className = "modelPickerProvider";
-          label.textContent = group.active
-            ? `${group.provider} — active provider`
-            : group.models.length
-              ? `${group.provider} — unavailable on current provider`
-              : `${group.provider} — no configured models`;
-          label.setAttribute("data-provider", group.provider);
-          if (group.active) label.setAttribute("data-active", "true");
-          if (!group.active && group.models.length) label.title = "Model provider changes require starting a new Codex session.";
-          modelPicker.appendChild(label);
-        }
-        if (!groups.some((group) => group.active)) {
-          const label = document.createElement("div");
-          label.className = "modelPickerProvider";
-          label.textContent = `${activeProvider || "current provider"} — active provider`;
-          label.setAttribute("data-active", "true");
-          modelPicker.appendChild(label);
-        }
-      }
       modelPickerOptions.forEach((entry, index) => {
         const id = typeof entry === "object" && entry !== null ? String(entry.model || "") : String(entry || "");
         const current = Boolean(entry && typeof entry === "object" && entry.current);

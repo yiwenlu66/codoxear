@@ -231,19 +231,20 @@ await scenario('select','/other');
 def test_backend_metadata_drives_launch_helpers():
     run(r"""
       const source={backend_metadata:[{name:'pi',display_name:'Pi',logo_path:'/static/pi.svg'},
-        {name:'future',display_name:'Future agent',logo_path:'/static/future.svg'}],
-        backends:{future:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
-      assert.equal(L.normalizeAgentBackendName('future',source),'future');
-      assert.equal(L.agentBackendDisplayName('future',source),'Future agent');
-      assert.equal(L.agentBackendLogoPath('future',source),'/static/future.svg');
-      assert.equal(L.defaultsForAgentBackend('future',source).model,'m');
-      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','codex','cc']);
+        {name:'oar',display_name:'OAR',logo_path:'/static/oar.svg'}],
+        backends:{oar:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
+      assert.equal(L.normalizeAgentBackendName('oar',source),'oar');
+      assert.equal(L.normalizeAgentBackendName('codex',source),'pi');
+      assert.equal(L.agentBackendDisplayName('oar',source),'OAR');
+      assert.equal(L.agentBackendLogoPath('oar',source),'/static/oar.svg');
+      assert.equal(L.defaultsForAgentBackend('oar',source).model,'m');
+      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','oar']);
     """)
 
 
 def test_oar_dialog_and_quick_launch_are_headless_and_providerless():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backend_metadata = L.backendMetadata();
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
 assert.equal(L.normalizeAgentBackendName(' OAR ',defaults),'oar');
 assert.equal(L.defaultsForAgentBackend('oar',defaults),defaults.backends.oar);
@@ -251,17 +252,20 @@ const h=dialogHarness(); h.setResult(42); h.controller.open({cwd:'/tmp/project'}
 const tabs=()=>nodes.get('newSessionBackendTabs').children;
 const runtime=nodes.get('newSessionOarRuntime');
 const model=nodes.get('newSessionModelInput');
-assert.deepEqual(tabs().map(x=>x.title), ['Pi','Codex','Claude','OAR']);
+assert.deepEqual(tabs().map(x=>x.title), ['Pi','OAR']);
 assert.equal(nodes.get('newSessionBackendName').textContent,'Pi');
-for(const title of ['Pi','Codex','Claude']) {
+for(const title of ['Pi']) {
   tabs().find(x=>x.title===title).onclick();
   assert.equal(runtime.style.display,'none');
   assert.equal(model.role,'combobox');
 }
-assert.equal(tabs()[3].children[0].src,'/static/logos/oar.svg');
-tabs()[3].onclick();
+assert.equal(tabs()[1].children[0].src,'/static/logos/oar.svg');
+tabs()[1].onclick();
 assert.equal(runtime.style.display,'');
-assert.equal(runtime.textContent,'Antigravity (agy)');
+const selector=nodes.get('newSessionOarRuntimeSelect');
+assert.equal(selector.value,'antigravity');
+assert.equal(selector.children.length,10);
+assert.equal(selector.children[0].textContent,'Antigravity (agy) (not installed)');
 assert.equal(model.role,undefined);
 assert.equal(model.value,'');
 assert.equal(nodes.get('newSessionTmuxField').style.display,'none');
@@ -283,9 +287,9 @@ await quick.resolve(); await starting;
 """)
 
 
-def test_oar_launch_posts_fixed_runtime_without_codex_defaults():
+def test_oar_launch_posts_selected_runtime_without_codex_defaults():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backend_metadata = L.backendMetadata();
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', supports_fast:false, supports_tmux:false};
 const requests=[];
 const deps={sessionCatalog:catalog, sessionState:state,
@@ -298,13 +302,75 @@ const deps={sessionCatalog:catalog, sessionState:state,
 const lifecycle=ctx.window.CodoxearSessionLifecycle.createSessionLifecycleController(new Proxy(deps,{
   get:(target,key)=>key in target?target[key]:noop,
 }));
-const start=(backend,model,effort)=>lifecycle.spawnSessionWithCwd('/tmp/project',null,null,'','',model,effort,true,true,null,backend,noop);
+const start=(backend,model,effort,runtime)=>lifecycle.spawnSessionWithCwd('/tmp/project',null,null,'','',model,effort,true,true,null,backend,noop,runtime);
 assert.equal(await start('oar','',''), 5);
-assert.equal(await start('oar','org/model','CustomEffort'), 5);
-assert.equal(await start('codex','gpt','High'), 5);
+assert.equal(await start('oar','org/model','CustomEffort','claude'), 5);
+assert.equal(await start('pi','gpt','High'), 5);
 assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
   {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'antigravity'},
-  {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'antigravity',model:'org/model',reasoning_effort:'CustomEffort'},
-  {cwd:'/tmp/project',agent_backend:'codex',model_provider:'openai',preferred_auth_method:'chatgpt',model:'gpt',reasoning_effort:'high',service_tier:'fast',create_in_tmux:true},
+  {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'claude',model:'org/model',reasoning_effort:'CustomEffort'},
+  {cwd:'/tmp/project',agent_backend:'pi',model:'gpt',reasoning_effort:'high',create_in_tmux:true},
 ]);
+""")
+
+
+def test_oar_runtime_picker_metadata_effort_and_persistence_reach_quick_launch():
+    run(r"""
+defaults.backend_metadata=L.backendMetadata();
+const rows=L.oarRuntimeChoices().map(row=>({...row,available:row.id==='codex'}));
+defaults.backends.oar={oar_runtime:'codex',oar_runtimes:[rows[2],...rows.filter(row=>row.id!=='codex')],supports_fast:false,supports_tmux:false};
+const h=dialogHarness();h.setResult(10);h.controller.open({cwd:'/work',launchPreset:{...record,backend:'oar',model:'',reasoningEffort:'',oarRuntime:'codex'}});
+const selector=nodes.get('newSessionOarRuntimeSelect');
+assert.equal(selector.tag,'select');assert.equal(selector['aria-label'],'Runtime');
+selector.onclick();assert.equal(selector.focused,true,'hint activation focuses the native select');
+assert.equal(selector.value,'codex');
+assert.equal(selector.children[0].textContent,'Codex');
+assert.equal(selector.children[1].textContent,'Antigravity (agy) (not installed)');
+assert.ok(selector.children.every(option=>!option.disabled),'uninstalled choices remain selectable');
+assert.equal(nodes.get('newSessionModelInput').placeholder,'Runtime default');
+assert.equal(nodes.get('newSessionTmuxField').style.display,'none');
+assert.equal(nodes.get('newSessionFastField').style.display,'none');
+const event={preventDefault:noop,stopPropagation:noop};
+nodes.get('newSessionReasoningBtn').onclick(event);
+let menu=nodes.get('newSessionReasoningMenu');
+assert.deepEqual(menu.children.map(item=>item.children[0].textContent),['Runtime default','low','medium','high','xhigh']);
+// Choosing an uninstalled runtime is a valid explicit choice.
+selector.value='grok';selector.onchange();
+assert.equal(storage.getItem('codoxear.lastOarRuntime'),'grok');
+menu.children[3].onclick();
+nodes.get('newSessionStartBtn').onclick();await tick();
+assert.equal(h.args[12],'grok');assert.equal(h.args[6],'high');
+let saved=JSON.parse(storage.getItem('codoxear.lastLaunch'));
+assert.equal(saved.oarRuntime,'grok');assert.equal(saved.reasoningEffort,'high');
+h.controller.open({cwd:'/work'});assert.equal(selector.value,'grok');
+const quick=quickHarness();const starting=quick.controller.start();await tick();
+assert.equal(quick.args[12],'grok');assert.equal(quick.args[6],'high');
+assert.match(quick.copy.textContent,/OAR · Grok/);
+await quick.resolve();await starting;
+// New-like-this and failed quick-launch presets retain their own runtime.
+h.controller.open({likeSession:{agent_backend:'oar',oar_runtime:'qwen',cwd:'/qwen'}});
+assert.equal(selector.value,'qwen');
+h.controller.open({cwd:'/work',launchPreset:{...saved,oarRuntime:'claude',reasoningEffort:''}});
+assert.equal(selector.value,'claude');
+nodes.get('newSessionStartBtn').onclick();await tick();
+assert.equal(h.args[12],'claude');assert.equal(h.args[6],'');
+""")
+
+
+def test_all_oar_runtime_names_and_legacy_launch_records_have_fallbacks():
+    run(r"""
+const names={antigravity:'Antigravity',claude:'Claude Code',codex:'Codex',codebuddy:'CodeBuddy',dsh:'DeepSeek Harness',grok:'Grok',kimi:'Kimi',opencode:'OpenCode',qoder:'Qoder',qwen:'Qwen'};
+for(const [id,label] of Object.entries(names))assert.equal(L.oarRuntimeDisplayName(id),label);
+assert.equal(L.oarRuntimeDisplayName('unknown'),'');
+defaults.backend_metadata=L.backendMetadata();
+defaults.backends.oar={oar_runtime:'codex',supports_fast:false,supports_tmux:false,oar_runtimes:[{id:'codex',label:'Codex test metadata',available:true}]};
+assert.equal(L.oarRuntimeDisplayName('codex',defaults),'Codex test metadata');
+assert.equal(L.oarRuntimeDisplayName('claude',defaults),'Claude Code');
+L.rememberBackendChoice('oar',defaults);
+assert.equal(L.loadLastLaunch(defaults).oarRuntime,'codex');
+L.rememberOarRuntime('kimi');assert.equal(L.loadLastLaunch(defaults).oarRuntime,'kimi');
+L.rememberLastLaunch({...record,backend:'oar',model:'',reasoningEffort:''});
+assert.equal(L.loadLastLaunch(defaults).oarRuntime,'kimi','legacy records use remembered runtime');
+L.rememberLastLaunch({...record,backend:'oar',oarRuntime:'bogus'});
+assert.equal(L.loadLastLaunch(defaults).oarRuntime,'codex','unknown persisted runtime falls back to installed default');
 """)

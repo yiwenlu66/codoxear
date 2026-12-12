@@ -8,13 +8,10 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from codoxear.agent_backend import get_agent_backend
-from codoxear.cc_subagents import handle_hook_event
 from codoxear.rollout_chat_batch import _extract_chat_events
 from codoxear.session_listing import build_active_session_rows_snapshot
 from codoxear.session_model import Session
 from codoxear.session_store import SessionStore, SessionStorePaths
-from codoxear.util import scan_active_cc_subagents
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -254,17 +251,9 @@ def _run_surface_projection(rows: list[dict]) -> dict:
     return json.loads(proc.stdout)
 
 
-def test_subagent_indicator_reconciles_native_sources_to_every_surface(tmp_path: Path, monkeypatch) -> None:
+def test_subagent_indicator_reconciles_pi_source_to_every_surface(tmp_path: Path, monkeypatch) -> None:
     pi_root = tmp_path / "pi-runs"
-    cc_root = tmp_path / "cc-runs"
-    sessions_root = tmp_path / "codex" / "sessions"
     pi_log = tmp_path / "pi-parent.jsonl"
-    codex_parent_log = sessions_root / "2026" / "08" / "05" / "rollout-parent.jsonl"
-    codex_child_log = sessions_root / "2026" / "08" / "05" / "rollout-child.jsonl"
-    cc_log = tmp_path / "cc-parent.jsonl"
-    for path in (pi_log, codex_parent_log, cc_log):
-        path.parent.mkdir(parents=True, exist_ok=True)
-
     pi_notice = {
         "type": "custom_message",
         "customType": "subagent_control_notice",
@@ -279,40 +268,11 @@ def test_subagent_indicator_reconciles_native_sources_to_every_surface(tmp_path:
         json.dumps({"runId": "pi-live", "sessionId": str(pi_log), "state": "running", "startedAt": 1, "pid": os.getpid(), "agent": "executor"}),
         encoding="utf-8",
     )
-
-    codex_header = {
-        "type": "session_meta",
-        "timestamp": "2026-08-05T00:00:00Z",
-        "payload": {"id": "codex-child", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "codex-parent"}}}},
-    }
-    codex_parent_log.write_text(json.dumps({"type": "session_meta", "payload": {"id": "codex-parent"}}) + "\n", encoding="utf-8")
-    codex_child_log.write_text(json.dumps(codex_header) + "\n", encoding="utf-8")
-    cc_log.write_text(json.dumps({"type": "user", "sessionId": CC_SESSION_ID, "message": {"content": "hello"}}) + "\n", encoding="utf-8")
-
     monkeypatch.setenv("CODEX_WEB_SUBAGENT_RUNS_ROOT", str(pi_root))
-    monkeypatch.setenv("CODEX_WEB_CC_SUBAGENT_RUNS_ROOT", str(cc_root))
-    assert handle_hook_event(
-        {"hook_event_name": "SubagentStart", "session_id": CC_SESSION_ID, "agent_id": "cc-child", "agent_type": "Explore"},
-        environ={
-            "CODEX_WEB_OWNER": "web",
-            "CODEX_WEB_AGENT_BACKEND": "cc",
-            "CODEX_WEB_CC_SUBAGENT_RUNS_ROOT": str(cc_root),
-            "CODEX_WEB_CC_SUBAGENT_BROKER_PID": str(os.getpid()),
-        },
-    )
 
     pi_events, _meta, _flags, _diagnostics = _extract_chat_events(_read_jsonl(pi_log))
-    codex_event = get_agent_backend("codex").chat_event_from_log_row(_read_jsonl(codex_child_log)[0])
-    cc_runs = scan_active_cc_subagents(parent_broker_pids={CC_SESSION_ID: os.getpid()})
     assert pi_events == []
-    assert codex_event is not None and codex_event["message_id"] == "codex-subagent:codex-child"
-    assert cc_runs[CC_SESSION_ID][0]["event"]["message_id"] == "cc-subagent:cc-child"
-
-    sessions = [
-        Session("pi", "pi-parent", os.getpid(), 1, "pi", True, 1.0, "/repo", pi_log, tmp_path / "pi.sock"),
-        Session("codex", "codex-parent", os.getpid(), 1, "codex", True, 1.0, "/repo", codex_parent_log, tmp_path / "codex.sock"),
-        Session("cc", CC_SESSION_ID, os.getpid(), 1, "cc", True, 1.0, "/repo", cc_log, tmp_path / "cc.sock"),
-    ]
+    sessions = [Session("pi", "pi-parent", os.getpid(), 1, "pi", True, 1.0, "/repo", pi_log, tmp_path / "pi.sock")]
     snapshot = build_active_session_rows_snapshot(
         sessions=sessions,
         queues={},
@@ -329,15 +289,15 @@ def test_subagent_indicator_reconciles_native_sources_to_every_surface(tmp_path:
         priority_half_life_seconds=100.0,
         priority_bucket_seconds=10.0,
     )
-    rows = sorted(snapshot.rows, key=lambda row: row["agent_backend"])
-    assert [(row["agent_backend"], row["subagents_running"]) for row in rows] == [("cc", 1), ("codex", 1), ("pi", 1)]
+    [row] = snapshot.rows
+    assert (row["agent_backend"], row["subagents_running"]) == ("pi", 1)
 
-    surfaces = _run_surface_projection([{key: value for key, value in row.items() if not key.startswith("_")} for row in rows])
+    surfaces = _run_surface_projection([{key: value for key, value in row.items() if not key.startswith("_")}])
     assert surfaces == {
-        "sidebarMarkers": ["▸1", "▸1", "▸1"],
-        "subagentCounts": [1, 1, 1],
-        "quietRows": ["▸1 subagent working", "▸1 subagent working", "▸1 subagent working"],
-        "inlineDetails": [["Explore"], ["Subagent"], ["executor"]],
-        "gaugeUpdates": [0, 1, 0, 1, 0, 1],
-        "subagentDetailUpdates": [[], ["Explore"], [], ["Subagent"], [], ["executor"]],
+        "sidebarMarkers": ["▸1"],
+        "subagentCounts": [1],
+        "quietRows": ["▸1 subagent working"],
+        "inlineDetails": [["executor"]],
+        "gaugeUpdates": [0, 1],
+        "subagentDetailUpdates": [[], ["executor"]],
     }

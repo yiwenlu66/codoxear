@@ -9,12 +9,10 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Iterable
 
-from .agent_backend import get_agent_backend
 from .pi_log import pi_assistant_error_text
 from .rollout_chat_events import _chat_assistant_dedupe_key, _single_chat_event
 from .rollout_events import _event_ts
 from .rollout_jsonl import JsonlRecord, _committed_jsonl_boundary, _iter_jsonl_records_reverse, _read_jsonl_records_from_offset
-from .rollout_log import _cc_pending_tool_ids_before
 from .subagent_events import is_subagent_event_id
 from .transcript_search import session_log_paths_for_search
 from .unread_store import ReadHorizon, UnreadStore, transcript_key
@@ -26,19 +24,15 @@ SCAN_CHUNKS_PER_ADVANCE = 4
 def _reply_identity(row: dict[str, Any], event: dict[str, Any]) -> tuple[str, ...] | None:
     """Only replay evidence crosses files: a native ID, or stamped text.
 
-    Pi persists an entry id, CC a UUID, and Codex can carry a response item
-    id. Legacy rows with no native id need both original timestamp and text;
+    Pi persists an entry id and OAR persists stable normalized message ids.
+    Legacy rows with no native id need both original timestamp and text;
     if there is no timestamp either, there is no evidence to merge them.
     """
-    payload = row.get("payload")
     if row.get("type") == "message":
         native = row.get("id")
-    elif row.get("type") == "assistant":
-        native = row.get("uuid")
-    elif isinstance(payload, dict):
-        native = payload.get("id") or payload.get("message_id")
     else:
-        native = None
+        candidate = event.get("message_id")
+        native = candidate if row.get("type") in {"oar_event", "oar_error"} else None
     if isinstance(native, str) and native:
         return "native", native
     ts = event.get("ts")
@@ -82,7 +76,6 @@ class UnreadLogIndex:
     read_off: int
     baseline_off: int
     replies: list[CompletedReply] = field(default_factory=list)
-    cc_pending: set[str] = field(default_factory=set)
     last_assistant_key: tuple[str, str] | None = None
     partial_size: int | None = None
     last_reply: CompletedReply | None = None
@@ -111,7 +104,7 @@ class UnreadLogIndex:
         changed = False
         for record in records:
             try:
-                event = _single_chat_event(record.obj, cc_pending_tool_ids=self.cc_pending)
+                event = _single_chat_event(record.obj)
             except (TypeError, ValueError):
                 continue  # One malformed backend record is not a listing failure.
             if not event:
@@ -134,8 +127,7 @@ class UnreadLogIndex:
                     self.replies.append(reply)
                     changed = True
             if replay_aware and self.last_reply is not None:
-                # Codex may replay one transport copy of a final. The canonical
-                # reply owns the native/stamped identities of all its copies.
+                # A replayed final owns the native/stamped identities of all copies.
                 identity = _reply_identity(record.obj, event)
                 if identity is not None and identity not in self.last_reply.identities:
                     self.last_reply.identities.add(identity)
@@ -143,12 +135,8 @@ class UnreadLogIndex:
         return changed
 
     def restore_context(self, *, agent_backend: str) -> None:
-        """Seed the preceding assistant key and CC's current pending tools.
-
-        Stop at the previous user/assistant, not a fixed byte lookbehind: a
-        Codex transport duplicate can straddle a horizon after a huge row.
-        """
-        needs_pending_tools = get_agent_backend(agent_backend).capabilities.requires_pending_tool_context
+        """Seed the preceding assistant key from the current transcript prefix."""
+        del agent_backend
         for record in _iter_jsonl_records_reverse(self.log_path, before=self.scan_off):
             try:
                 event = _single_chat_event(record.obj)
@@ -158,16 +146,11 @@ class UnreadLogIndex:
                     break
                 if event.get("role") != "assistant" or is_subagent_event_id(event.get("message_id")):
                     continue
-                if needs_pending_tools:
-                    before = _cc_pending_tool_ids_before(self.log_path, record.start)
-                    event = _single_chat_event(record.obj, cc_pending_tool_ids=before)
                 if event:
                     self.assistant_context(event)
                 break
             except (TypeError, ValueError):
                 continue
-        if needs_pending_tools:
-            self.cc_pending = _cc_pending_tool_ids_before(self.log_path, self.scan_off)
 
 
 @dataclass

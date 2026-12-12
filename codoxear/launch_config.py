@@ -1,32 +1,24 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .agent_backend.oar import OAR_DEFAULT_RUNTIME
+from .agent_backend.oar import OAR_DEFAULT_RUNTIME, OAR_SUPPORTED_RUNTIMES
 from .agent_backend import SUPPORTED_AGENT_BACKENDS, get_agent_backend
 from .agent_backend import normalize_agent_backend
-from .cc_log import CC_SUPPORTED_REASONING_EFFORTS
 from .pi_registry import PiRegistryModel
 from .pi_registry import pi_model_registry
 
-SUPPORTED_REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
 SUPPORTED_PI_REASONING_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-SUPPORTED_CC_REASONING_EFFORTS = CC_SUPPORTED_REASONING_EFFORTS
-CC_MODEL_ALIASES = ("sonnet", "opus", "fable", "haiku", "best", "default")
 
 
 @dataclass(frozen=True)
 class LaunchConfigPaths:
-    codex_config_path: Path
-    models_cache_path: Path
     pi_settings_path: Path
     pi_models_path: Path
     pi_auth_path: Path
-    cc_settings_path: Path
 
 
 class LaunchRequestValidationError(ValueError):
@@ -65,33 +57,12 @@ def normalize_requested_model(value: Any) -> str | None:
     return None if out.lower() == "default" else out
 
 
-def display_reasoning_effort(value: Any) -> str | None:
-    out = clean_optional_text(value)
-    if out is None:
-        return None
-    lowered = out.lower()
-    return lowered if lowered in SUPPORTED_REASONING_EFFORTS else None
-
-
 def display_pi_reasoning_effort(value: Any) -> str | None:
     out = clean_optional_text(value)
     if out is None:
         return None
     lowered = out.lower()
     return lowered if lowered in SUPPORTED_PI_REASONING_EFFORTS else None
-
-
-def normalize_requested_reasoning_effort(value: Any) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError("reasoning_effort must be a string")
-    out = value.strip().lower()
-    if not out:
-        return None
-    if out not in SUPPORTED_REASONING_EFFORTS:
-        raise ValueError(f"reasoning_effort must be one of {', '.join(SUPPORTED_REASONING_EFFORTS)}")
-    return out
 
 
 def clean_reasoning_effort_list(raw: Any, *, supported: tuple[str, ...]) -> list[str] | None:
@@ -216,19 +187,6 @@ def normalize_requested_pi_reasoning_effort(
     return out
 
 
-def normalize_requested_cc_reasoning_effort(value: Any) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError("reasoning_effort must be a string")
-    out = value.strip().lower()
-    if not out:
-        return None
-    if out not in SUPPORTED_CC_REASONING_EFFORTS:
-        raise ValueError(f"reasoning_effort must be one of {', '.join(SUPPORTED_CC_REASONING_EFFORTS)}")
-    return out
-
-
 def normalize_requested_model_provider(value: Any, *, allowed: set[str] | None = None) -> str | None:
     provider = clean_optional_text(value)
     if provider is None:
@@ -239,98 +197,10 @@ def normalize_requested_model_provider(value: Any, *, allowed: set[str] | None =
     return provider
 
 
-def normalize_requested_service_tier(value: Any) -> str | None:
-    tier = clean_optional_text(value)
-    if tier is None:
-        return None
-    if tier == "fast":
-        return "fast"
-    if tier in {"flex", "default"}:
-        # Codex no longer accepts its former implicit default as an explicit
-        # launch override.  Preserve old stored values by omitting the flag.
-        return None
-    raise ValueError("service_tier must be fast or omitted")
-
-
-def normalize_requested_preferred_auth_method(value: Any) -> str | None:
-    method = clean_optional_text(value)
-    if method is None:
-        return None
-    if method not in {"chatgpt", "apikey"}:
-        raise ValueError("preferred_auth_method must be one of chatgpt, apikey")
-    return method
-
-
-def configured_model_providers(data: dict[str, Any]) -> list[str]:
-    providers = ["openai"]
-    seen = {"openai"}
-    raw = data.get("model_providers")
-    if not isinstance(raw, dict):
-        return providers
-    for key, value in raw.items():
-        if not isinstance(key, str):
-            continue
-        name = key.strip()
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        providers.append(name)
-    return providers
-
-
-def provider_models_from_config(data: dict[str, Any]) -> dict[str, list[str]]:
-    """Extract model ids declared by each configured Codex provider."""
-    raw = data.get("model_providers")
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, list[str]] = {}
-    for provider, value in raw.items():
-        name = clean_optional_text(provider)
-        if name is None or not isinstance(value, dict):
-            continue
-        models = value.get("models")
-        if not isinstance(models, list):
-            continue
-        seen: set[str] = set()
-        entries: list[str] = []
-        for model in models:
-            model_id = clean_optional_text(model)
-            if model_id and model_id not in seen:
-                seen.add(model_id)
-                entries.append(model_id)
-        if entries:
-            out[name] = entries
-    return out
-
-
-def provider_models_from_config_flat(data: dict[str, Any]) -> list[str]:
-    """Extract unique model ids declared in Codex provider sections."""
-    out: list[str] = []
-    for models in provider_models_from_config(data).values():
-        for model in models:
-            if model not in out:
-                out.append(model)
-    return out
-
-
-def provider_choice_for_settings(*, model_provider: str | None, preferred_auth_method: str | None) -> str:
-    provider = model_provider or "openai"
-    if provider == "openai":
-        return "chatgpt" if preferred_auth_method == "chatgpt" else "openai-api"
-    return provider
-
-
-def fallback_codex_launch_defaults() -> dict[str, Any]:
-    return {
-        "model_provider": "openai",
-        "preferred_auth_method": "apikey",
-        "provider_choice": "openai-api",
-        "model": None,
-        "model_providers": ["chatgpt", "openai-api"],
-        "provider_models": {},
-        "service_tier": None,
-        "reasoning_effort": None,
-    }
+def provider_choice_for_settings(*, model_provider: str | None, preferred_auth_method: str | None) -> str | None:
+    """Project the selected Pi provider; legacy auth choices have no meaning."""
+    del preferred_auth_method
+    return clean_optional_text(model_provider)
 
 
 def fallback_pi_launch_defaults() -> dict[str, Any]:
@@ -348,121 +218,6 @@ def fallback_pi_launch_defaults() -> dict[str, Any]:
         "service_tier": None,
         "supports_fast": False,
     }
-
-
-def fallback_cc_launch_defaults() -> dict[str, Any]:
-    return {
-        "agent_backend": "cc",
-        "model_provider": None,
-        "preferred_auth_method": None,
-        "provider_choice": None,
-        "provider_choices": [],
-        "model": None,
-        "models": list(CC_MODEL_ALIASES),
-        "reasoning_effort": "medium",
-        "reasoning_efforts": list(SUPPORTED_CC_REASONING_EFFORTS),
-        # Claude Code settings expose no per-model effort capability map.
-        # Keep the empty shape so a future authoritative map can narrow the
-        # live composer picker without changing its API contract.
-        "reasoning_efforts_by_model": {},
-        "service_tier": None,
-        "supports_fast": False,
-    }
-
-
-def read_codex_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
-    configured_model = None
-    configured_effort = None
-    configured_provider = "openai"
-    configured_auth_method = "apikey"
-    configured_service_tier = None
-    configured_providers = ["chatgpt", "openai-api"]
-    provider_models: dict[str, list[str]] = {}
-    configured_model_list: list[str] = []
-
-    if paths.codex_config_path.exists():
-        data = tomllib.loads(paths.codex_config_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError(f"invalid Codex config in {paths.codex_config_path}")
-        configured_model = clean_optional_text(data.get("model"))
-        configured_effort = display_reasoning_effort(data.get("model_reasoning_effort"))
-        configured_auth_method = normalize_requested_preferred_auth_method(data.get("preferred_auth_method")) or configured_auth_method
-        configured_providers = ["chatgpt", "openai-api", *[p for p in configured_model_providers(data) if p != "openai"]]
-        configured_provider = normalize_requested_model_provider(
-            data.get("model_provider") or data.get("model_provider_id"),
-            allowed=set(["openai", *[p for p in configured_providers if p not in {"chatgpt", "openai-api"}]]),
-        ) or configured_provider
-        configured_service_tier = normalize_requested_service_tier(data.get("service_tier"))
-        provider_models = provider_models_from_config(data)
-        configured_model_list = provider_models_from_config_flat(data)
-    defaults: dict[str, Any] = {
-        "model_provider": configured_provider,
-        "preferred_auth_method": configured_auth_method,
-        "provider_choice": provider_choice_for_settings(model_provider=configured_provider, preferred_auth_method=configured_auth_method),
-        "model": configured_model,
-        "model_providers": configured_providers,
-        "models": list(configured_model_list),
-        "provider_models": dict(provider_models),
-        "reasoning_efforts_by_model": {},
-        "service_tier": configured_service_tier,
-    }
-    if not paths.models_cache_path.exists():
-        defaults["reasoning_effort"] = configured_effort
-        return defaults
-    cache = json.loads(paths.models_cache_path.read_text(encoding="utf-8"))
-    models = cache.get("models") if isinstance(cache, dict) else None
-    if not isinstance(models, list):
-        raise ValueError(f"invalid models cache in {paths.models_cache_path}")
-    rows: list[dict[str, Any]] = [row for row in models if isinstance(row, dict)]
-    cached_models: list[str] = []
-    efforts_by_model: dict[str, list[str]] = {}
-    for row in rows:
-        slug = clean_optional_text(row.get("slug"))
-        if slug is None or row.get("visibility") not in (None, "list"):
-            continue
-        if slug not in cached_models:
-            cached_models.append(slug)
-        raw_efforts = row.get("supported_reasoning_levels")
-        if not isinstance(raw_efforts, list):
-            continue
-        efforts = clean_reasoning_effort_list(
-            [item.get("effort") for item in raw_efforts if isinstance(item, dict)],
-            supported=SUPPORTED_REASONING_EFFORTS,
-        )
-        if efforts:
-            efforts_by_model[slug] = efforts
-    defaults["models"] = list(
-        dict.fromkeys([*configured_model_list, *(cached_models if configured_provider == "openai" else [])])
-    )
-    if configured_provider == "openai":
-        provider_choice = provider_choice_for_settings(
-            model_provider=configured_provider,
-            preferred_auth_method=configured_auth_method,
-        )
-        defaults["provider_models"][provider_choice] = list(cached_models)
-
-    defaults["reasoning_efforts_by_model"] = efforts_by_model if configured_provider == "openai" else {}
-    if configured_effort is not None:
-        defaults["reasoning_effort"] = configured_effort
-        return defaults
-    if not rows:
-        defaults["reasoning_effort"] = None
-        return defaults
-    if configured_model is not None:
-        for row in rows:
-            names = {clean_optional_text(row.get("slug")), clean_optional_text(row.get("display_name"))}
-            if configured_model in names:
-                defaults["reasoning_effort"] = display_reasoning_effort(row.get("default_reasoning_level"))
-                return defaults
-    ranked = sorted(
-        rows,
-        key=lambda row: (
-            int(row.get("priority")) if isinstance(row.get("priority"), int) else 999999,
-            clean_optional_text(row.get("slug")) or "",
-        ),
-    )
-    defaults["reasoning_effort"] = display_reasoning_effort(ranked[0].get("default_reasoning_level"))
-    return defaults
 
 
 def _pi_registry_catalog(
@@ -618,37 +373,6 @@ def read_pi_launch_defaults(
     }
 
 
-def read_cc_launch_defaults(paths: LaunchConfigPaths) -> dict[str, Any]:
-    configured_model: str | None = None
-    configured_effort: str | None = "medium"
-    if paths.cc_settings_path.exists():
-        data = json.loads(paths.cc_settings_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError(f"invalid Claude Code settings in {paths.cc_settings_path}")
-        configured_model = clean_optional_text(data.get("model")) or clean_optional_text(data.get("defaultModel"))
-        configured_effort = normalize_requested_cc_reasoning_effort(data.get("effortLevel") or data.get("effort") or data.get("thinkingLevel")) or configured_effort
-    model_choices: list[str] = []
-    for candidate in (configured_model, *CC_MODEL_ALIASES):
-        if candidate and candidate not in model_choices:
-            model_choices.append(candidate)
-    return {
-        "agent_backend": "cc",
-        "model_provider": None,
-        "preferred_auth_method": None,
-        "provider_choice": None,
-        "provider_choices": [],
-        "model": configured_model,
-        "models": model_choices,
-        "reasoning_effort": configured_effort,
-        "reasoning_efforts": list(SUPPORTED_CC_REASONING_EFFORTS),
-        # CC JSONL exposes assistant message.model, but no effort field. The
-        # server therefore has no model-specific capability evidence to send.
-        "reasoning_efforts_by_model": {},
-        "service_tier": None,
-        "supports_fast": False,
-    }
-
-
 def launch_defaults_warning(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
@@ -687,7 +411,6 @@ def parse_new_session_launch_request(
     obj: dict[str, Any],
     *,
     default_agent_backend: str,
-    codex_launch_defaults_provider: Callable[[], dict[str, Any]],
     pi_launch_defaults_provider: Callable[[], dict[str, Any]],
 ) -> NewSessionLaunchRequest:
     try:
@@ -703,12 +426,7 @@ def parse_new_session_launch_request(
         model=model,
         validation_error_type=LaunchRequestValidationError,
         normalize_model_provider=normalize_requested_model_provider,
-        normalize_preferred_auth_method=normalize_requested_preferred_auth_method,
-        normalize_reasoning_effort=normalize_requested_reasoning_effort,
         normalize_pi_reasoning_effort=normalize_requested_pi_reasoning_effort,
-        normalize_cc_reasoning_effort=normalize_requested_cc_reasoning_effort,
-        normalize_service_tier=normalize_requested_service_tier,
-        codex_launch_defaults_provider=codex_launch_defaults_provider,
         pi_launch_defaults_provider=pi_launch_defaults_provider,
     )
     model_provider = options["model_provider"]
@@ -745,8 +463,8 @@ def parse_new_session_launch_request(
     else:
         raise LaunchRequestValidationError("args must be a list of strings")
     runtime = obj.get("oar_runtime", OAR_DEFAULT_RUNTIME)
-    if not isinstance(runtime, str) or runtime != OAR_DEFAULT_RUNTIME:
-        raise LaunchRequestValidationError("unsupported OAR runtime")
+    if not isinstance(runtime, str) or runtime not in OAR_SUPPORTED_RUNTIMES:
+        raise LaunchRequestValidationError(f"unsupported OAR runtime: {runtime}")
     return NewSessionLaunchRequest(
         cwd=cwd,
         args=args_list,

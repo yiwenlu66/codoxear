@@ -8,7 +8,6 @@ from typing import Any, Iterator
 from .agent_backend import get_agent_backend
 from .agent_backend import infer_agent_backend_from_log_path
 from . import rollout_log as _rollout_log
-from .rollout_chat_events import _build_no_response_event
 
 
 TRANSCRIPT_SEARCH_MAX_LINE_BYTES = int(os.environ.get("CODEX_WEB_TRANSCRIPT_SEARCH_MAX_LINE_BYTES", str(4 * 1024 * 1024)))
@@ -23,7 +22,7 @@ def session_log_paths_for_search(log_path: Path, *, agent_backend: str | None = 
     prevents unrelated sessions in the same tree from entering the projection.
     """
     current = Path(log_path)
-    backend = get_agent_backend(agent_backend or infer_agent_backend_from_log_path(current) or "codex")
+    backend = get_agent_backend(agent_backend or infer_agent_backend_from_log_path(current) or "pi")
     sid = session_id or backend.session_id_from_log_path(current)
     if not sid:
         return [current]
@@ -263,32 +262,6 @@ def iter_jsonl_records_forward_bounded(
             yield _rollout_log.JsonlRecord(start=start, end=offset, obj=obj)
 
 
-def _search_record_user_byte(obj: dict[str, Any], record_start: int) -> int | None:
-    typ = obj.get("type")
-    if typ == "event_msg":
-        payload = obj.get("payload")
-        if not isinstance(payload, dict):
-            return None
-        if payload.get("type") == "user_message" and isinstance(payload.get("message"), str) and payload["message"].strip():
-            return int(record_start)
-        return None
-    if typ == "user":
-        user_text = _rollout_log.cc_user_text(obj)
-        if isinstance(user_text, str) and user_text:
-            return int(record_start)
-    return None
-
-
-def _search_record_closes_turn(obj: dict[str, Any]) -> bool:
-    typ = obj.get("type")
-    if typ == "event_msg":
-        payload = obj.get("payload")
-        return isinstance(payload, dict) and payload.get("type") in {"task_complete", "turn_complete"}
-    if typ == "system":
-        return _rollout_log.cc_is_turn_end(obj) or _rollout_log.cc_system_api_error_is_terminal(obj)
-    return False
-
-
 def _position_search_event(event: dict[str, Any], *, record_start: int, record_end: int) -> dict[str, Any]:
     positioned = _rollout_log._with_chat_position(event, before_byte=record_start)
     positioned["_after_byte"] = int(record_end)
@@ -303,24 +276,11 @@ def iter_positioned_chat_events_forward(
     before_byte: int | None = None,
     start_byte: int = 0,
 ) -> Iterator[dict[str, Any]]:
-    # Search must project the same visible rows as tail/history/live without
-    # first building whole-log record and event lists. The two batch transforms
-    # used historically are stream-local: adjacent assistant dedupe is one
-    # previous assistant key (reset on user), and no-response injection is the
-    # currently open user turn plus whether a deduped assistant row has been
-    # emitted since that user. Close records are processed after their own
-    # visible event is emitted so terminal error rows suppress generic
-    # no-response injection exactly as the batch injector did.
+    # Search uses the same visible projection as tail/history/live, with only
+    # stream-local adjacent assistant dedupe carried across records.
     stop_before = None if before_byte is None else max(0, int(before_byte))
     start_at = max(0, int(start_byte))
-    cc_pending_tool_ids: set[str] = _rollout_log._cc_pending_tool_ids_before(log_path, start_at) if start_at > 0 else set()
     last_assistant_key: tuple[str, str] | None = None
-    previous_compaction_source: str | None = None
-    if start_at > 0:
-        open_user_byte, open_turn_has_assistant = _rollout_log._prior_open_turn_context(log_path, start_at)
-    else:
-        open_user_byte, open_turn_has_assistant = None, False
-
     for record in iter_jsonl_records_forward_bounded(
         log_path,
         max_line_bytes=max_line_bytes,
@@ -330,55 +290,23 @@ def iter_positioned_chat_events_forward(
     ):
         if stop_before is not None and record.start >= stop_before:
             break
-        emitted_assistant = False
         try:
-            raw_event = _rollout_log._single_chat_event(record.obj, cc_pending_tool_ids=cc_pending_tool_ids)
+            raw_event = _rollout_log._single_chat_event(record.obj)
         except Exception:
             raw_event = None
-        source = _rollout_log.codex_compaction_source(record.obj)
-        if source == "notification":
-            if previous_compaction_source == "checkpoint":
-                raw_event = None
-            else:
-                prior = _rollout_log._preceding_codex_checkpoint(log_path, record.start)
-                if prior is not None:
-                    raw_event = _rollout_log._with_chat_position(_rollout_log._single_chat_event(prior.obj), before_byte=prior.start)
-                    record = prior
-        if source:
-            previous_compaction_source = source
-        elif raw_event is not None:
-            previous_compaction_source = None
-        if raw_event is not None:
-            role = raw_event.get("role")
-            if role == "user":
-                last_assistant_key = None
+        if raw_event is None:
+            continue
+        role = raw_event.get("role")
+        if role == "user":
+            last_assistant_key = None
+            yield _position_search_event(raw_event, record_start=record.start, record_end=record.end)
+        elif role == "assistant":
+            key = _rollout_log._chat_assistant_dedupe_key(raw_event)
+            if key is None or key != last_assistant_key:
+                last_assistant_key = key
                 yield _position_search_event(raw_event, record_start=record.start, record_end=record.end)
-            elif role == "assistant":
-                key = _rollout_log._chat_assistant_dedupe_key(raw_event)
-                if key is None or key != last_assistant_key:
-                    last_assistant_key = key
-                    emitted_assistant = True
-                    yield _position_search_event(raw_event, record_start=record.start, record_end=record.end)
-            else:
-                yield _position_search_event(raw_event, record_start=record.start, record_end=record.end)
-
-        user_byte = _search_record_user_byte(record.obj, record.start)
-        if user_byte is not None:
-            open_user_byte = user_byte
-            open_turn_has_assistant = False
-        elif emitted_assistant and open_user_byte is not None:
-            open_turn_has_assistant = True
-
-        if _search_record_closes_turn(record.obj):
-            if open_user_byte is not None and not open_turn_has_assistant:
-                no_response = _position_search_event(
-                    _build_no_response_event(record.obj),
-                    record_start=record.start,
-                    record_end=record.end,
-                )
-                yield no_response
-            open_user_byte = None
-            open_turn_has_assistant = False
+        else:
+            yield _position_search_event(raw_event, record_start=record.start, record_end=record.end)
 
 
 def search_chat_log_bounded(

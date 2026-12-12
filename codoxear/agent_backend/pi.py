@@ -139,21 +139,13 @@ class PiBackend(AgentBackend):
         log_path: Path,
         *,
         read_pi_run_settings: Callable[[Path], tuple[str | None, str | None, str | None]],
-        read_cc_run_settings: Callable[[Path], tuple[str | None, str | None, str | None]],
-        read_session_meta_or_none_func: Callable[..., dict[str, Any] | None],
-        clean_optional_text: Callable[[Any], str | None],
-        display_reasoning_effort: Callable[[Any], str | None],
-        find_latest_turn_context: Callable[..., Any],
     ) -> tuple[str | None, str | None, str | None]:
         return read_pi_run_settings(log_path)
 
     def run_settings_from_log_rows(
         self,
         objs: list[dict[str, Any]],
-        *,
-        turn_context_run_settings: Callable[[Any], tuple[str | None, str | None]],
     ) -> tuple[str | None, str | None, str | None]:
-        del turn_context_run_settings
         provider = None
         model = None
         effort = None
@@ -179,12 +171,7 @@ class PiBackend(AgentBackend):
         model: str | None,
         validation_error_type: type[ValueError],
         normalize_model_provider: Callable[..., str | None],
-        normalize_preferred_auth_method: Callable[[Any], str | None],
-        normalize_reasoning_effort: Callable[[Any], str | None],
         normalize_pi_reasoning_effort: Callable[..., str | None],
-        normalize_cc_reasoning_effort: Callable[[Any], str | None],
-        normalize_service_tier: Callable[[Any], str | None],
-        codex_launch_defaults_provider: Callable[[], dict[str, Any]],
         pi_launch_defaults_provider: Callable[[], dict[str, Any]],
     ) -> dict[str, str | None]:
         pi_launch_defaults = pi_launch_defaults_provider()
@@ -219,7 +206,7 @@ class PiBackend(AgentBackend):
             return True
         return (pi_assistant_thinking_count(row) > 0) or (pi_assistant_tool_use_count(row) > 0)
 
-    def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
+    def chat_event_from_log_row(self, obj: Mapping[str, Any]) -> dict[str, Any] | None:
         from ..pi_log import pi_assistant_error_text
         from ..pi_log import pi_assistant_is_aborted_turn
         from ..pi_log import pi_assistant_is_final_turn_end
@@ -319,7 +306,6 @@ class PiBackend(AgentBackend):
         self,
         *,
         spawn_cwd: Path,
-        codex_trust_override: str,
         model_provider: str | None = None,
         preferred_auth_method: str | None = None,
         model: str | None = None,

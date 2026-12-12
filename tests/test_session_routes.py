@@ -103,8 +103,8 @@ def _deps(**overrides):
         metrics_snapshot=lambda: {"api_sessions_ms": {"count": 1}},
         record_metric=lambda name, value: metrics.append((name, value)),
         perf_counter=lambda: next(counter),
-        normalize_agent_backend=lambda raw, *, default="codex": raw or default,
-        default_agent_backend="codex",
+        normalize_agent_backend=lambda raw, *, default="pi": raw or default,
+        default_agent_backend="pi",
         resolve_dir_target=lambda raw, *, field_name: Path(raw),
         describe_session_cwd=lambda cwd: {"cwd": str(cwd), "exists": True},
         list_resume_candidates_for_cwd=lambda cwd, *, agent_backend: [{"session_id": "s1", "log_path": "/tmp/log.jsonl"}],
@@ -112,7 +112,7 @@ def _deps(**overrides):
         parse_new_session_launch_request=lambda obj: SimpleNamespace(
             cwd="/repo",
             args=["--search"],
-            agent_backend="codex",
+            agent_backend="pi",
             resume_session_id=None,
             worktree_branch=None,
             model_provider="openai",
@@ -383,7 +383,7 @@ def test_handle_session_post_route_spawns_with_launch_request_fields() -> None:
     assert manager.spawn_args == {
         "cwd": "/repo",
         "args": ["--search"],
-        "agent_backend": "codex",
+        "agent_backend": "pi",
         "resume_session_id": None,
         "worktree_branch": None,
         "model_provider": "openai",

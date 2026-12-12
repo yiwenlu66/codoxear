@@ -46,7 +46,6 @@ def _runtime(session: Session) -> SessionLogRuntimeCoordinator:
         lock=threading.Lock(),
         sessions=lambda: sessions,
         analyze_log_chunk=_analyze_log_chunk,
-        turn_context_run_settings=lambda _payload: (None, None),
         compute_idle_from_log=lambda _path: False,
         read_jsonl_from_offset=read_jsonl_from_offset,
         find_latest_token_update=lambda _path: None,
@@ -107,27 +106,6 @@ def _codex_token_count(total_reasoning_tokens: int) -> dict:
     }
 
 
-def test_codex_cumulative_reasoning_tokens_persist_across_scans_and_reset_by_episode(tmp_path: Path) -> None:
-    log_path = tmp_path / "codex.jsonl"
-    log_path.touch()
-    session = _session(log_path, thinking=0, thinking_tokens=0, tools=0, turn_open=True, agent_backend="codex")
-    session.meta_codex_reasoning_total = 100
-    runtime = _runtime(session)
-
-    _append(log_path, _codex_token_count(130))
-    runtime.update_meta_counters()
-    assert (session.meta_thinking_tokens, session.meta_codex_reasoning_total) == (30, 130)
-
-    # The next snapshot reports the whole rollout total; only its increase is
-    # added, and a queued user turn replaces the public episode counter.
-    _append(
-        log_path,
-        {"type": "event_msg", "payload": {"type": "turn_complete"}},
-        {"type": "event_msg", "payload": {"type": "user_message", "message": "next turn"}},
-        _codex_token_count(150),
-    )
-    runtime.update_meta_counters()
-    assert (session.meta_thinking_tokens, session.meta_codex_reasoning_total) == (20, 150)
 
 
 def test_subagent_delivery_reopens_turn_without_resetting_episode_counters(tmp_path: Path) -> None:

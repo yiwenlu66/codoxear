@@ -57,6 +57,8 @@ import time
 from typing import Any, Callable, Iterable
 import uuid
 
+from .agent_backend import normalize_agent_backend
+
 
 SNAPSHOT_VERSION = 1
 SNAPSHOT_FILENAME = "session_snapshot.json"
@@ -280,6 +282,13 @@ def _parse_state(obj: Any) -> SnapshotState:
         raise SnapshotCorrupt("snapshot entries must be a list")
     entries: dict[EntryKey, SnapshotEntry] = {}
     for raw in raw_entries:
+        if isinstance(raw, dict) and _clean_text(raw.get("agent_backend")) is not None:
+            try:
+                normalize_agent_backend(raw.get("agent_backend"))
+            except ValueError:
+                # Legacy backends are obsolete persisted state, not corruption
+                # of the Pi/OAR entries that must remain restorable.
+                continue
         entry = SnapshotEntry.from_dict(raw)
         entries[entry.key] = entry
     intents = []

@@ -213,7 +213,6 @@ def reset_session_log_caches(session: Session, *, meta_log_off: int) -> None:
     session.interrupted_idle_suppressed = False
     session.meta_thinking = 0
     session.meta_thinking_tokens = 0
-    session.meta_codex_reasoning_total = None
     session.meta_tools = 0
     session.meta_system = 0
     session.meta_turn_open = False
@@ -268,20 +267,15 @@ def session_run_settings_from_meta(
     log_path: Path | None,
     agent_backend: str,
     clean_optional_text: Callable[[Any], str | None],
-    normalize_requested_preferred_auth_method: Callable[[Any], str | None],
-    display_reasoning_effort: Callable[[Any], str | None],
     display_pi_reasoning_effort: Callable[[Any], str | None],
-    normalize_requested_cc_reasoning_effort: Callable[[Any], str | None],
     read_run_settings_from_log: Callable[..., tuple[str | None, str | None, str | None]],
 ) -> tuple[str | None, str | None, str | None, str | None]:
     backend_name = normalize_agent_backend(agent_backend)
     model_provider = clean_optional_text(meta.get("model_provider"))
-    preferred_auth_method = normalize_requested_preferred_auth_method(meta.get("preferred_auth_method"))
+    preferred_auth_method = clean_optional_text(meta.get("preferred_auth_method"))
     model = clean_optional_text(meta.get("model"))
     effort_normalizers = {
-        "codex": display_reasoning_effort,
         "pi": display_pi_reasoning_effort,
-        "cc": normalize_requested_cc_reasoning_effort,
         "none": lambda _value: None,
         "native": clean_optional_text,
     }
@@ -301,10 +295,7 @@ def session_run_settings_from_meta(
         raw_live_effort = live.get("reasoning_effort")
         live_effort = normalize_effort(raw_live_effort)
     # A live sidecar value is direct evidence from the currently-running
-    # backend and therefore wins over launch intent and delayed JSONL replay.
-    # This includes CC: its effort is observed from a post-launch
-    # ``settings.json`` revision because CC JSONL deliberately has no effort
-    # field to replay.
+    # backend and wins over launch intent and delayed JSONL replay.
     if live_provider:
         model_provider = live_provider
     if live_model:
@@ -487,7 +478,7 @@ def build_runtime_enriched_session_rows(
             try:
                 log_provider, log_model, log_effort = probes.read_run_settings_from_log(
                     log_path_obj,
-                    str(it.get("agent_backend") or "codex"),
+                    str(it.get("agent_backend") or "pi"),
                 )
             except (FileNotFoundError, ValueError):
                 log_provider = log_model = log_effort = None
@@ -537,7 +528,7 @@ def build_runtime_enriched_session_rows(
         )
         if bool(it.get("lost")):
             busy_out = False
-        elif get_agent_backend(str(it.get("agent_backend") or "codex")).capabilities.busy_authority == "control":
+        elif get_agent_backend(str(it.get("agent_backend") or "pi")).capabilities.busy_authority == "control":
             busy_out = broker_runtime.busy
         else:
             try:
@@ -754,9 +745,7 @@ def resolve_runtime_status(
     else:
         busy = not (bool(log_idle) or broker.allows_interrupted_idle_override)
 
-    # A real turn requires a bound transcript log. Pre-log broker busy (e.g. the
-    # Codex TUI "esc to interrupt" startup hint recorded by the turn-state
-    # reducer before any rollout log exists) is startup noise, not a real turn:
+    # A real turn requires a bound transcript log. Pre-log broker busy is startup
     # it must not gate first input, and there is no log-watcher idle path to ever
     # clear it. Broker busy therefore gates readiness only once a log is bound
     # (handled by the log_idle branch above); the unresolved-send-boundary path

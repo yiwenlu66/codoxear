@@ -36,7 +36,7 @@ def _macos_descendants(root_pid: int) -> list[int]:
     return out
 
 
-def _macos_open_rollout_logs(root_pid: int, *, agent_backend: str = "codex") -> set[Path]:
+def _macos_open_rollout_logs(root_pid: int, *, agent_backend: str = "pi") -> set[Path]:
     import subprocess
     backend = get_agent_backend(agent_backend)
     sessions_dir = backend.sessions_dir()
@@ -130,7 +130,7 @@ def _fd_has_write_intent(flags: int) -> bool:
     return access_mode in (int(os.O_WRONLY), int(os.O_RDWR))
 
 
-def proc_open_rollout_logs(proc_root: Path, root_pid: int, *, agent_backend: str = "codex") -> set[Path]:
+def proc_open_rollout_logs(proc_root: Path, root_pid: int, *, agent_backend: str = "pi") -> set[Path]:
     return proc_open_rollout_logs_for_backend(proc_root, root_pid, agent_backend=agent_backend)
 
 
@@ -167,7 +167,7 @@ def proc_open_rollout_logs_for_backend(proc_root: Path, root_pid: int, *, agent_
     return out
 
 
-def proc_open_writable_rollout_logs(proc_root: Path, root_pid: int, *, agent_backend: str = "codex") -> set[Path]:
+def proc_open_writable_rollout_logs(proc_root: Path, root_pid: int, *, agent_backend: str = "pi") -> set[Path]:
     return proc_open_writable_rollout_logs_for_backend(proc_root, root_pid, agent_backend=agent_backend)
 
 

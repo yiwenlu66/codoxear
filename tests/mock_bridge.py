@@ -52,7 +52,9 @@ for line in sys.stdin:
     with audit.open("a") as stream:
         stream.write(json.dumps(command) + "\n")
     if command["t"] == "open":
-        assert command["cwd"] and command["runtime"] == "antigravity"
+        assert command["cwd"] and command["runtime"] in {
+            "antigravity", "claude", "codex", "codebuddy", "dsh", "grok", "kimi", "opencode", "qoder", "qwen",
+        }
         assert set(command["options"]) <= {"model", "effort"}
         assert os.environ["PATH"].split(os.pathsep)[0] == str(Path.home() / ".local/bin")
         if mode in ("slow", "slow-auth"):

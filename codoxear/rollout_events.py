@@ -39,23 +39,6 @@ def _strip_oai_mem_citation_tail(text: str) -> str:
     return _OAI_MEM_CITATION_TAIL_RE.sub("", text)
 
 
-def _codex_error_affects_turn_status(payload: dict[str, Any]) -> bool:
-    info = payload.get("codex_error_info")
-    if info == "thread_rollback_failed":
-        return False
-    return not (isinstance(info, dict) and "thread_rollback_failed" in info)
-
-
-def _codex_event_text(payload: dict[str, Any]) -> str | None:
-    msg = payload.get("message")
-    if not isinstance(msg, str) or not msg.strip():
-        return None
-    details = payload.get("additional_details")
-    if isinstance(details, str) and details.strip() and details.strip() != msg.strip():
-        return f"{msg.strip()}\n\n{details.strip()}"
-    return msg.strip()
-
-
 def _text_message_id(*, message_class: str, text: str, ts: float | None) -> str:
     ts_ms = int(round(ts * 1000.0)) if isinstance(ts, (int, float)) else None
     payload = json.dumps({"class": message_class, "text": " ".join(text.split()), "ts_ms": ts_ms}, ensure_ascii=False, sort_keys=True)
@@ -73,8 +56,7 @@ _INTERRUPTED_TEXT = "The backend turn was interrupted before completion."
 def _build_interrupted_event(obj: dict[str, Any], *, partial_text: str | None = None) -> dict[str, Any]:
     """Build a persistent assistant transcript event for an interrupted turn.
 
-    Used by both the Pi and Codex backend adapters so aborted/interrupted
-    turns render the same normalized outcome across tail/history/live/search/
+    Used by the Pi backend adapter so aborted turns render the same normalized outcome across tail/history/live/search/
     export. ``message_class`` is "error" so the renderer surfaces it with error
     styling. When ``partial_text`` is present (a Pi aborted turn that already
     streamed some content) it is appended under a clear label so the partial

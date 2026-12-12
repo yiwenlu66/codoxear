@@ -52,11 +52,7 @@ def test_pi_without_a_live_registry_keeps_existing_builtin_projection():
     assert slash_commands_for_backend("pi", None, pi_bridge_capable=True) == default_slash_commands("pi")
 
 
-def test_codex_only_exposes_broker_advertised_live_controls():
-    assert slash_commands_for_backend("codex") == []
-    assert names(slash_commands_for_backend("codex", [{"name": "model"}, {"name": "effort"}])) == ["model", "effort"]
-
-
-def test_non_pi_defaults_are_backend_specific():
-    assert names(default_slash_commands("cc"))[:2] == ["model", "effort"]
-    assert default_slash_commands("codex") == []
+def test_oar_does_not_expose_terminal_slash_commands():
+    assert slash_commands_for_backend("oar") == []
+    assert slash_commands_for_backend("oar", [{"name": "model"}, {"name": "effort"}]) == []
+    assert default_slash_commands("oar") == []

@@ -422,27 +422,10 @@ def _project_live_record_window(
     """
     objs = [record.obj for record in records]
     had_activity, activity = scan_window_activity(objs)
-    initial_cc_pending = (
-        _rollout_log._cc_pending_tool_ids_before(log_path, after_byte)
-        if records and after_byte > 0 and _rollout_log._records_contain_claude_code_rows(records)
-        else set()
-    )
-    events, meta_delta, flags, _diag = _rollout_log._extract_chat_events(
-        objs,
-        initial_cc_pending_tool_ids=initial_cc_pending,
-    )
+    events, meta_delta, flags, _diag = _rollout_log._extract_chat_events(objs)
     token_update = _rollout_log._extract_token_observation(objs)
     pi_turn_boundaries, pi_turn_activity = _pi_live_turn_state(objs)
-    prior_user_byte, prior_turn_has_assistant = (
-        _rollout_log._prior_open_turn_context(log_path, after_byte) if records and after_byte > 0 else (None, False)
-    )
-    events = _rollout_log._extract_positioned_chat_events(
-        records,
-        initial_cc_pending_tool_ids=initial_cc_pending,
-        prior_user_byte=prior_user_byte,
-        prior_turn_has_assistant=prior_turn_has_assistant,
-        log_path=log_path,
-    )
+    events = _rollout_log._extract_positioned_chat_events(records)
     if objs:
         if source_revision is not None:
             manager.mark_log_delta(

@@ -45,13 +45,10 @@ from unittest.mock import patch
 
 from codoxear import git_ops
 from codoxear import server
-from codoxear.cc_log import cc_user_text
-from codoxear.launch_path_runtime import codex_trust_override_for_path as _codex_trust_override_for_path_impl
 from codoxear.launch_path_runtime import load_env_file as _load_env_file_impl
 from codoxear.launch_path_runtime import resolve_dir_target as _resolve_dir_target_impl
 from codoxear.pi_log import pi_user_text
 from codoxear.rollout_delivery import _extract_delivery_messages
-from codoxear.rollout_log import _cc_pending_tool_ids_before
 from codoxear.session_discovery import DiscoveryDeps
 from codoxear.session_discovery import discover_sessions
 from codoxear.session_errors import SessionLaunchError
@@ -60,7 +57,6 @@ from codoxear.session_launcher import wait_for_spawned_broker_meta as _wait_for_
 from codoxear.session_lifecycle import SessionLifecycleCoordinator
 from codoxear.session_model import Session
 from codoxear.session_refresh import SessionRefreshCoordinator
-from codoxear.session_refresh import broker_tail_has_session_detach_marker
 from codoxear.session_resume import first_user_message_preview_from_log as _first_user_message_preview_from_log_impl
 from codoxear.session_resume import list_resume_candidates_for_cwd as _list_resume_candidates_for_cwd_impl
 from codoxear.session_resume import resume_candidate_from_log as _resume_candidate_from_log_impl
@@ -69,7 +65,6 @@ from codoxear.session_runtime import broker_interrupted_idle
 from codoxear.session_runtime import reset_session_log_caches
 from codoxear.session_web_launch import SessionWebLaunchCoordinator
 from codoxear.sidecar_metadata import _clean_optional_text as _sidecar_clean_optional_text
-from codoxear.util import is_subagent_session_meta
 from codoxear.voice_runtime import VoiceRuntimeCoordinator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -92,11 +87,10 @@ def _resume_candidate(log_path: Path, *, agent_backend: str) -> dict | None:
         log_path,
         agent_backend=agent_backend,
         read_session_meta=server._read_session_meta,
-        is_subagent_session_meta=is_subagent_session_meta,
     )
 
 
-def _list_resume_candidates(cwd: str, logs: list[Path], *, agent_backend: str = "codex", limit: int = 12) -> list[dict]:
+def _list_resume_candidates(cwd: str, logs: list[Path], *, agent_backend: str = "pi", limit: int = 12) -> list[dict]:
     """``list_resume_candidates_for_cwd`` with ``iter_session_logs`` injected so
     the test controls which logs are seen, instead of patching the module
     global ``codoxear.server._iter_session_logs``."""
@@ -115,7 +109,6 @@ def _first_user_message_preview(log_path: Path) -> str:
     return _first_user_message_preview_from_log_impl(
         log_path,
         pi_user_text=pi_user_text,
-        cc_user_text=cc_user_text,
     )
 
 
@@ -157,7 +150,6 @@ def _web_launch_coordinator(**overrides) -> SessionWebLaunchCoordinator:
     defaults = dict(
         resolve_dir_target=_resolve_dir_target_impl,
         create_git_worktree=server._create_git_worktree,
-        codex_trust_override_for_path=_codex_trust_override_for_path_impl,
         list_resume_candidates_for_cwd=lambda cwd, *, agent_backend, limit: _list_resume_candidates_for_cwd_impl(
             cwd,
             agent_backend=agent_backend,
@@ -170,7 +162,7 @@ def _web_launch_coordinator(**overrides) -> SessionWebLaunchCoordinator:
         load_env_file=_load_env_file_impl,
         environ=dict(os.environ),
         dotenv_path=Path("/nonexistent-codoxear-dotenv-test"),
-        homes={"codex": server.CODEX_HOME, "pi": server.PI_HOME, "cc": server.CC_HOME},
+        homes={"pi": server.PI_HOME, "oar": server.APP_DIR},
         python_executable=sys.executable,
         tmux_session_name="codoxear",
         repo_root=REPO_ROOT,
@@ -225,33 +217,15 @@ def _read_session_meta_or_none_adapted(log_path, *args, **kwargs):
     return server._read_session_meta_or_none(log_path, agent_backend=agent_backend, context=context)
 
 
-def _refresh_coordinator(
-    *,
-    sessions: dict[str, Session],
-    proc_root: Path,
-    proc_find_open_rollout_log,
-    sock_call,
-    broker_tail_has_session_detach_marker=broker_tail_has_session_detach_marker,
-    pid_alive=lambda _pid: True,
-    read_session_meta_or_none=_read_session_meta_or_none_adapted,
-    coerce_main_thread_log=lambda **kw: (kw["thread_id"], kw["log_path"]),
-) -> SessionRefreshCoordinator:
+def _refresh_coordinator(*, sessions: dict[str, Session]) -> SessionRefreshCoordinator:
     return SessionRefreshCoordinator(
         lock=threading.Lock(),
         sessions=lambda: sessions,
         prune_stale_socket_without_metadata=lambda _sid, _sock: None,
         log_invalid_sidecar_metadata=lambda _ctx, _sock, _exc: None,
         session_transport=lambda **_kw: (None, None, None),
-        sock_call=sock_call,
-        broker_tail_has_session_detach_marker=broker_tail_has_session_detach_marker,
-        pid_alive=pid_alive,
-        proc_find_open_rollout_log=proc_find_open_rollout_log,
-        proc_root=proc_root,
-        read_session_meta_or_none=read_session_meta_or_none,
-        coerce_main_thread_log=coerce_main_thread_log,
         clean_optional_text=_sidecar_clean_optional_text,
         session_run_settings=lambda **_kw: (None, None, None, None),
-        normalize_requested_service_tier=lambda _value: None,
         reset_log_caches=lambda session, log_off: reset_session_log_caches(session, meta_log_off=log_off),
         queue_len=lambda _sid: 0,
         maybe_drain_session_queue=lambda _sid: None,
@@ -260,17 +234,11 @@ def _refresh_coordinator(
 
 def _discovery_deps(
     *,
-    proc_find_open_rollout_log,
     pid_alive=lambda _pid: True,
     sock_call=lambda *a, **kw: {"busy": False, "queue_len": 0, "token": None},
-    read_session_meta_or_none=_read_session_meta_or_none_adapted,
-    coerce_main_thread_log=lambda thread_id, log_path: (thread_id, log_path),
 ) -> DiscoveryDeps:
     return DiscoveryDeps(
         pid_alive=pid_alive,
-        proc_find_open_rollout_log=proc_find_open_rollout_log,
-        read_session_meta_or_none=read_session_meta_or_none,
-        coerce_main_thread_log=coerce_main_thread_log,
         session_transport=lambda _meta: (None, None, None),
         session_run_settings=lambda *_a, **_kw: (None, None, None, None),
         sock_call=sock_call,
@@ -386,26 +354,11 @@ class TestSessionResumeCandidates(unittest.TestCase):
             same_new = root / "rollout-2026-03-08T01-00-00-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl"
             same_old = root / "rollout-2026-03-07T01-00-00-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl"
             other = root / "rollout-2026-03-08T02-00-00-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl"
-            child = root / "rollout-2026-03-08T03-00-00-cccccccc-cccc-cccc-cccc-cccccccccccc.jsonl"
+            _write_jsonl(same_new, [{"type": "session", "id": "resume-a", "cwd": "/repo", "timestamp": "2026-03-08T01:00:00Z"}])
+            _write_jsonl(same_old, [{"type": "session", "id": "resume-a", "cwd": "/repo", "timestamp": "2026-03-07T01:00:00Z"}])
+            _write_jsonl(other, [{"type": "session", "id": "resume-b", "cwd": "/elsewhere", "timestamp": "2026-03-08T02:00:00Z"}])
 
-            _write_jsonl(same_new, [{"type": "session_meta", "payload": {"id": "resume-a", "cwd": "/repo", "timestamp": "2026-03-08T01:00:00Z", "source": "cli"}}])
-            _write_jsonl(same_old, [{"type": "session_meta", "payload": {"id": "resume-a", "cwd": "/repo", "timestamp": "2026-03-07T01:00:00Z", "source": "cli"}}])
-            _write_jsonl(other, [{"type": "session_meta", "payload": {"id": "resume-b", "cwd": "/elsewhere", "timestamp": "2026-03-08T02:00:00Z", "source": "cli"}}])
-            _write_jsonl(
-                child,
-                [
-                    {
-                        "type": "session_meta",
-                        "payload": {
-                            "id": "resume-child",
-                            "cwd": "/repo",
-                            "source": {"subagent": {"thread_spawn": {"parent_thread_id": "resume-a", "depth": 1}}},
-                        },
-                    }
-                ],
-            )
-
-            rows = _list_resume_candidates("/repo", [same_new, child, other, same_old], limit=10)
+            rows = _list_resume_candidates("/repo", [same_new, other, same_old], limit=10)
 
         self.assertEqual([row["session_id"] for row in rows], ["resume-a"])
         self.assertEqual(rows[0]["cwd"], "/repo")
@@ -417,31 +370,9 @@ class TestSessionResumeCandidates(unittest.TestCase):
             _write_jsonl(
                 log_path,
                 [
-                    {"type": "session_meta", "payload": {"id": "resume-a", "cwd": "/repo", "source": "cli"}},
-                    {
-                        "type": "response_item",
-                        "payload": {
-                            "type": "message",
-                            "role": "user",
-                            "content": [
-                                {"type": "input_text", "text": "# AGENTS.md instructions for /repo\n..."},
-                                {"type": "input_text", "text": "<environment_context>\n  <cwd>/repo</cwd>\n</environment_context>"},
-                            ],
-                        },
-                    },
-                    {
-                        "type": "response_item",
-                        "payload": {
-                            "type": "message",
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "input_text",
-                                    "text": "Is it possible to extract something like the conversation title or at least the first user message?",
-                                }
-                            ],
-                        },
-                    },
+                    {"type": "session", "id": "resume-a", "cwd": "/repo"},
+                    {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "# AGENTS.md instructions for /repo\n...\n<environment_context>\n  <cwd>/repo</cwd>\n</environment_context>"}]}},
+                    {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "Is it possible to extract something like the conversation title or at least the first user message?"}]}},
                 ],
             )
 
@@ -451,45 +382,6 @@ class TestSessionResumeCandidates(unittest.TestCase):
             preview,
             "Is it possible to extract something like the conversation title or at least the first user message?",
         )
-
-    def test_list_cc_resume_candidates_filters_same_cwd(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            same = root / "11111111-2222-3333-4444-555555555555.jsonl"
-            other = root / "22222222-2222-3333-4444-555555555555.jsonl"
-            _write_jsonl(
-                same,
-                [
-                    {
-                        "type": "user",
-                        "sessionId": "cc-a",
-                        "cwd": "/repo",
-                        "timestamp": "2026-03-08T01:00:00Z",
-                        "gitBranch": "feature/cc",
-                        "message": {"role": "user", "content": "hello from cc"},
-                    }
-                ],
-            )
-            _write_jsonl(
-                other,
-                [
-                    {
-                        "type": "user",
-                        "sessionId": "cc-b",
-                        "cwd": "/elsewhere",
-                        "timestamp": "2026-03-08T02:00:00Z",
-                        "message": {"role": "user", "content": "hello elsewhere"},
-                    }
-                ],
-            )
-
-            rows = _list_resume_candidates("/repo", [same, other], agent_backend="cc", limit=10)
-
-            self.assertEqual([row["session_id"] for row in rows], ["cc-a"])
-            self.assertEqual(rows[0]["agent_backend"], "cc")
-            self.assertEqual(rows[0]["git_branch"], "feature/cc")
-            self.assertEqual(rows[0]["log_path"], str(same))
-            self.assertEqual(_first_user_message_preview(same), "hello from cc")
 
     def test_list_pi_resume_candidates_filters_same_cwd(self) -> None:
         with TemporaryDirectory() as td:
@@ -542,7 +434,6 @@ def _voice_coordinator(*, sessions: dict[str, Session], voice_push) -> VoiceRunt
         refresh_session_meta=lambda _sid: None,
         read_jsonl_from_offset=lambda _path, _off, **_kw: ([], 0),
         extract_delivery_messages=_extract_delivery_messages,
-        cc_pending_tool_ids_before=_cc_pending_tool_ids_before,
     )
 
 
@@ -559,25 +450,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             result = coordinator.spawn_web_session(cwd=str(target))
             self.assertTrue(target.is_dir())
 
-        trust_override = f'projects={{ {json.dumps(str(target.resolve()))} = {{ trust_level = "trusted" }} }}'
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                str(target.resolve()),
-                "--",
-                "-c",
-                trust_override,
-                "-c",
-                "check_for_update_on_startup=false",
-                "--disable",
-                "goals",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-        )
+        self.assertEqual(popen.argv, [ANY, "-m", "codoxear.broker", "--cwd", str(target.resolve()), "--"])
         self.assertEqual(result, {"broker_pid": 2468})
         self.assertEqual(thread_starts, ["start"])
 
@@ -588,7 +461,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"cwd could not be created: .*Permission denied"):
                 coordinator.spawn_web_session(cwd=str(target))
 
-    def test_spawn_web_session_marks_spawn_cwd_trusted(self) -> None:
+    def test_spawn_web_session_forwards_pi_arguments(self) -> None:
         thread_starts, start_fn = _capture_thread_starts()
         popen = _PopenRecorder(_FakeProc(3210))
         coordinator = _web_launch_coordinator(
@@ -598,26 +471,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
         with TemporaryDirectory() as td, patch.object(threading.Thread, "start", start_fn):
             result = coordinator.spawn_web_session(cwd=td, args=["--search"])
 
-        trust_override = f'projects={{ {json.dumps(str(Path(td).resolve()))} = {{ trust_level = "trusted" }} }}'
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                td,
-                "--",
-                "-c",
-                trust_override,
-                "-c",
-                "check_for_update_on_startup=false",
-                "--disable",
-                "goals",
-                "--dangerously-bypass-approvals-and-sandbox",
-                "--search",
-            ],
-        )
+        self.assertEqual(popen.argv, [ANY, "-m", "codoxear.broker", "--cwd", td, "--", "--search"])
         self.assertEqual(result, {"broker_pid": 3210})
         self.assertEqual(thread_starts, ["start"])
 
@@ -636,28 +490,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 resume_session_id="resume-a",
             )
 
-        trust_override = f'projects={{ {json.dumps(str(Path(td).resolve()))} = {{ trust_level = "trusted" }} }}'
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                td,
-                "--",
-                "-c",
-                trust_override,
-                "-c",
-                "check_for_update_on_startup=false",
-                "--disable",
-                "goals",
-                "--dangerously-bypass-approvals-and-sandbox",
-                "resume",
-                "resume-a",
-                "--search",
-            ],
-        )
+        self.assertEqual(popen.argv, [ANY, "-m", "codoxear.broker", "--cwd", td, "--", "--session", "resume-a", "--search"])
         self.assertEqual(popen.env["CODEX_WEB_RESUME_SESSION_ID"], "resume-a")
         self.assertEqual(result, {"broker_pid": 4321})
         self.assertEqual(thread_starts, ["start"])
@@ -670,7 +503,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 thread_id="resume-a",
                 broker_pid=111,
                 codex_pid=222,
-                agent_backend="codex",
+                agent_backend="pi",
                 owned=True,
                 start_ts=1.0,
                 cwd=td,
@@ -718,46 +551,15 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             result = coordinator.spawn_web_session(
                 cwd=td,
                 model_provider="bytecat",
-                preferred_auth_method="apikey",
                 model="gpt-5.4",
                 reasoning_effort="xhigh",
-                service_tier="fast",
             )
 
-        trust_override = f'projects={{ {json.dumps(str(Path(td).resolve()))} = {{ trust_level = "trusted" }} }}'
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                td,
-                "--",
-                "-c",
-                trust_override,
-                "-c",
-                "check_for_update_on_startup=false",
-                "--disable",
-                "goals",
-                "--dangerously-bypass-approvals-and-sandbox",
-                "--model",
-                "gpt-5.4",
-                "-c",
-                'model_reasoning_effort="xhigh"',
-                "-c",
-                'model_provider="bytecat"',
-                "-c",
-                'preferred_auth_method="apikey"',
-                "-c",
-                'service_tier="fast"',
-            ],
-        )
+        self.assertEqual(popen.argv, [ANY, "-m", "codoxear.broker", "--cwd", td, "--", "--provider", "bytecat", "--model", "gpt-5.4", "--thinking", "xhigh"])
+        self.assertEqual(popen.env["CODEX_WEB_AGENT_BACKEND"], "pi")
         self.assertEqual(popen.env["CODEX_WEB_MODEL_PROVIDER"], "bytecat")
-        self.assertEqual(popen.env["CODEX_WEB_PREFERRED_AUTH_METHOD"], "apikey")
         self.assertEqual(popen.env["CODEX_WEB_MODEL"], "gpt-5.4")
         self.assertEqual(popen.env["CODEX_WEB_REASONING_EFFORT"], "xhigh")
-        self.assertEqual(popen.env["CODEX_WEB_SERVICE_TIER"], "fast")
         self.assertEqual(result, {"broker_pid": 6543})
         self.assertEqual(thread_starts, ["start"])
 
@@ -782,9 +584,8 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             result = coordinator.spawn_web_session(
                 cwd=td,
                 model_provider="crs",
-                preferred_auth_method="apikey",
                 model="gpt-5.4",
-                service_tier="fast",
+                reasoning_effort="high",
                 create_in_tmux=True,
             )
 
@@ -802,16 +603,15 @@ class TestSpawnWebSessionResume(unittest.TestCase):
         self.assertIn("CODEX_WEB_TMUX_SESSION=codoxear", shell_cmd)
         self.assertIn("CODEX_WEB_TMUX_WINDOW=", shell_cmd)
         self.assertIn("CODEX_WEB_LAUNCH_ID=", shell_cmd)
-        self.assertIn("unset CODEX_HOME PI_HOME CLAUDE_CONFIG_DIR CODEX_BIN PI_BIN CLAUDE_BIN CODEX_WEB_OWNER", shell_cmd)
+        self.assertIn("unset PI_HOME OAR_HOME PI_BIN OAR_NODE_BIN CODEX_WEB_OWNER", shell_cmd)
         self.assertIn("CODEX_WEB_RESUME_SESSION_ID", shell_cmd)
         self.assertNotIn("CODEX_WEB_RESUME_SESSION_ID=", shell_cmd)
+        self.assertIn("CODEX_WEB_AGENT_BACKEND=pi", shell_cmd)
         self.assertIn("CODEX_WEB_MODEL_PROVIDER=crs", shell_cmd)
-        self.assertIn("CODEX_WEB_PREFERRED_AUTH_METHOD=apikey", shell_cmd)
         self.assertIn("CODEX_WEB_MODEL=gpt-5.4", shell_cmd)
-        self.assertIn("CODEX_WEB_SERVICE_TIER=fast", shell_cmd)
-        self.assertIn("check_for_update_on_startup=false", shell_cmd)
-        self.assertIn("--disable", shell_cmd)
-        self.assertIn("goals", shell_cmd)
+        self.assertIn("CODEX_WEB_REASONING_EFFORT=high", shell_cmd)
+        self.assertIn("--provider", shell_cmd)
+        self.assertIn("--thinking", shell_cmd)
         self.assertIn("codoxear.broker", shell_cmd)
 
     def test_tmux_metadata_delay_returns_pending_with_real_snapshot_shape(self) -> None:
@@ -883,82 +683,6 @@ class TestSpawnWebSessionResume(unittest.TestCase):
         self.assertNotIn("--disable", popen.argv)
         self.assertNotIn("goals", popen.argv)
         self.assertEqual(result, {"broker_pid": 7654})
-        self.assertEqual(thread_starts, ["start"])
-
-    def test_spawn_web_session_passes_cc_backend_to_broker(self) -> None:
-        thread_starts, start_fn = _capture_thread_starts()
-        popen = _PopenRecorder(_FakeProc(8765))
-        coordinator = _web_launch_coordinator(
-            wait_or_raise=lambda *a, **kw: None,
-            popen=popen,
-        )
-        with TemporaryDirectory() as td, patch.object(threading.Thread, "start", start_fn):
-            result = coordinator.spawn_web_session(
-                cwd=td,
-                agent_backend="cc",
-                model="claude-haiku-4-5",
-                reasoning_effort="max",
-            )
-
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                td,
-                "--",
-                "--dangerously-skip-permissions",
-                "--settings",
-                ANY,
-                "--model",
-                "claude-haiku-4-5",
-                "--effort",
-                "max",
-            ],
-        )
-        self.assertEqual(popen.env["CODEX_WEB_AGENT_BACKEND"], "cc")
-        self.assertEqual(popen.env["CLAUDE_CONFIG_DIR"], str(Path.home() / ".claude"))
-        self.assertEqual(popen.env["CODEX_WEB_MODEL"], "claude-haiku-4-5")
-        self.assertEqual(popen.env["CODEX_WEB_REASONING_EFFORT"], "max")
-        self.assertNotIn("CODEX_HOME", popen.env)
-        self.assertNotIn("PI_HOME", popen.env)
-        self.assertEqual(result, {"broker_pid": 8765})
-        self.assertEqual(thread_starts, ["start"])
-
-    def test_spawn_web_session_passes_cc_resume_id(self) -> None:
-        thread_starts, start_fn = _capture_thread_starts()
-        popen = _PopenRecorder(_FakeProc(8766))
-        coordinator = _web_launch_coordinator(
-            list_resume_candidates_for_cwd=lambda cwd, *, agent_backend, limit: [{"session_id": "resume-cc"}],
-            wait_or_raise=lambda *a, **kw: None,
-            popen=popen,
-        )
-        with TemporaryDirectory() as td, patch.object(threading.Thread, "start", start_fn):
-            result = coordinator.spawn_web_session(
-                cwd=td,
-                agent_backend="cc",
-                resume_session_id="resume-cc",
-            )
-
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                td,
-                "--",
-                "--dangerously-skip-permissions",
-                "--settings",
-                ANY,
-                "--resume",
-                "resume-cc",
-            ],
-        )
-        self.assertEqual(result, {"broker_pid": 8766})
         self.assertEqual(thread_starts, ["start"])
 
     def test_spawn_web_session_uses_pi_session_arg_without_resume_log_env(self) -> None:
@@ -1038,25 +762,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             with patch.object(threading.Thread, "start", start_fn):
                 result = coordinator.spawn_web_session(cwd=td, worktree_branch="feature/test-worktree")
 
-        trust_override = f'projects={{ {json.dumps(str((Path(td) / "repo-worktree").resolve()))} = {{ trust_level = "trusted" }} }}'
-        self.assertEqual(
-            popen.argv,
-            [
-                ANY,
-                "-m",
-                "codoxear.broker",
-                "--cwd",
-                str(Path(td) / "repo-worktree"),
-                "--",
-                "-c",
-                trust_override,
-                "-c",
-                "check_for_update_on_startup=false",
-                "--disable",
-                "goals",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-        )
+        self.assertEqual(popen.argv, [ANY, "-m", "codoxear.broker", "--cwd", str(Path(td) / "repo-worktree"), "--"])
         self.assertEqual(result, {"broker_pid": 5432})
         self.assertEqual(thread_starts, ["start"])
 
@@ -1083,13 +789,8 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             meta_path = sock_path.with_suffix(".json")
 
             replay_row = {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "assistant",
-                    "phase": "final_answer",
-                    "content": [{"type": "output_text", "text": "historical replay reply"}],
-                },
+                "type": "message",
+                "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "historical replay reply"}]},
                 "ts": 1.0,
             }
             _write_jsonl(
@@ -1129,7 +830,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 thread_id="thread-1",
                 broker_pid=1,
                 codex_pid=2,
-                agent_backend="codex",
+                agent_backend="pi",
                 owned=True,
                 start_ts=100.0,
                 cwd=str(root),
@@ -1137,12 +838,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 sock_path=sock_path,
             )
             sessions = {session.session_id: session}
-            refresh = _refresh_coordinator(
-                sessions=sessions,
-                proc_root=root,
-                proc_find_open_rollout_log=lambda **_kw: None,
-                sock_call=lambda *a, **kw: {"tail": ""},
-            )
+            refresh = _refresh_coordinator(sessions=sessions)
             voice = _voice_coordinator(sessions=sessions, voice_push=voice_push)
 
             refresh.refresh_session_meta(session.session_id)
@@ -1152,13 +848,8 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             self.assertEqual(session.resume_session_id, "resume-old")
 
             fresh_row = {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "assistant",
-                    "phase": "final_answer",
-                    "content": [{"type": "output_text", "text": "fresh reply after resume"}],
-                },
+                "type": "message",
+                "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "fresh reply after resume"}]},
                 "ts": 2.0,
             }
             with log_path.open("a", encoding="utf-8") as handle:
@@ -1190,51 +881,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
             self.assertEqual(len(messages), 1)
             self.assertEqual(messages[0].text, "fresh reply after resume")
 
-    def test_claude_split_tool_delta_delivery_keeps_final_as_commentary(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            log_path = root / "claude.jsonl"
-            tool_row = {
-                "type": "assistant",
-                "sessionId": "cc-thread",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                    "stop_reason": "tool_use",
-                },
-            }
-            final_row = {
-                "type": "assistant",
-                "sessionId": "cc-thread",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            }
-            first = json.dumps(tool_row) + "\n"
-            log_path.write_text(first + json.dumps(final_row) + "\n", encoding="utf-8")
-
-            voice_push = _FakeVoicePush()
-            session = Session(
-                session_id="broker-cc",
-                thread_id="cc-thread",
-                broker_pid=1,
-                codex_pid=2,
-                agent_backend="cc",
-                owned=True,
-                start_ts=100.0,
-                cwd=str(root),
-                log_path=log_path,
-                sock_path=root / "broker.sock",
-            )
-            voice = _voice_coordinator(sessions={session.session_id: session}, voice_push=voice_push)
-
-            voice.observe_rollout_delta(
-                session.session_id, log_path=log_path, old_off=len(first), objs=[final_row], new_off=log_path.stat().st_size
-            )
-            self.assertEqual(len(voice_push.calls), 1)
-            messages = voice_push.calls[0]["messages"]
-            self.assertEqual(len(messages), 1)
-            self.assertEqual(messages[0].message_class, "commentary")
-
-    def test_discover_existing_binds_open_rollout_when_sidecar_has_no_log(self) -> None:
+    def test_discover_existing_waits_for_pi_sidecar_log_binding(self) -> None:
         with TemporaryDirectory() as td:
             root = Path(td)
             sock_dir = root / "socks"
@@ -1271,27 +918,17 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            deps = _discovery_deps(proc_find_open_rollout_log=lambda *a, **kw: log_path)
-            result = discover_sessions(sock_dir, proc_root=root, hidden_sessions=set(), deps=deps)
+            result = discover_sessions(sock_dir, proc_root=root, hidden_sessions=set(), deps=_discovery_deps())
             self.assertEqual(len(result.registrations), 1)
             reg = result.registrations[0]
-            self.assertEqual(reg.thread_id, "thread-1")
-            self.assertEqual(reg.log_path, log_path)
+            self.assertEqual(reg.thread_id, "broker-1")
+            self.assertIsNone(reg.log_path)
 
-            # Strengthen: a subsequent refresh against the discovered session
-            # keeps the log bound (proc_find_open_rollout_log returns it again).
             session = _registration_to_session(reg)
-            sessions = {session.session_id: session}
-            refresh = _refresh_coordinator(
-                sessions=sessions,
-                proc_root=root,
-                proc_find_open_rollout_log=lambda *a, **kw: log_path,
-                sock_call=lambda *a, **kw: {"tail": ""},
-            )
+            refresh = _refresh_coordinator(sessions={session.session_id: session})
             refresh.refresh_session_meta(session.session_id)
-
-            self.assertEqual(session.thread_id, "thread-1")
-            self.assertEqual(session.log_path, log_path)
+            self.assertEqual(session.thread_id, "broker-1")
+            self.assertIsNone(session.log_path)
 
     def test_discover_existing_does_not_rebind_ignored_detached_rollout(self) -> None:
         with TemporaryDirectory() as td:
@@ -1331,14 +968,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            def _find_open(*args, **kwargs):
-                ignored = kwargs.get("ignored_paths")
-                if ignored is None and len(args) >= 5:
-                    ignored = args[4]
-                self.assertEqual(ignored, {old_log})
-                return None
-
-            deps = _discovery_deps(proc_find_open_rollout_log=_find_open)
+            deps = _discovery_deps()
             result = discover_sessions(sock_dir, proc_root=root, hidden_sessions=set(), deps=deps)
             self.assertEqual(len(result.registrations), 1)
             reg = result.registrations[0]
@@ -1347,12 +977,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
 
             session = _registration_to_session(reg)
             sessions = {session.session_id: session}
-            refresh = _refresh_coordinator(
-                sessions=sessions,
-                proc_root=root,
-                proc_find_open_rollout_log=_find_open,
-                sock_call=lambda *a, **kw: {"tail": ""},
-            )
+            refresh = _refresh_coordinator(sessions=sessions)
             refresh.refresh_session_meta(session.session_id)
 
             self.assertEqual(session.thread_id, "broker-1")
@@ -1400,7 +1025,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 thread_id="old-thread",
                 broker_pid=11,
                 codex_pid=12,
-                agent_backend="codex",
+                agent_backend="pi",
                 owned=True,
                 start_ts=100.0,
                 cwd=str(root),
@@ -1408,30 +1033,13 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 sock_path=sock_path,
             )
 
-            def _sock_call(_sock: Path, req: dict[str, object], **_kwargs: object) -> dict[str, object]:
-                if req.get("cmd") == "tail":
-                    return {"tail": "To continue this session, run codex resume old-thread"}
-                return {"busy": False, "queue_len": 0, "token": None}
-
-            def _find_open(*args, **kwargs) -> Path | None:
-                ignored = kwargs.get("ignored_paths")
-                if ignored is None and len(args) >= 5:
-                    ignored = args[4]
-                self.assertEqual(ignored, {old_log})
-                return None
-
-            refresh = _refresh_coordinator(
-                sessions={session.session_id: session},
-                proc_root=root,
-                proc_find_open_rollout_log=_find_open,
-                sock_call=_sock_call,
-            )
+            refresh = _refresh_coordinator(sessions={session.session_id: session})
             refresh.refresh_session_meta(session.session_id)
 
             self.assertEqual(session.thread_id, "old-thread")
             self.assertIsNone(session.log_path)
 
-    def test_refresh_session_meta_still_repairs_stale_null_sidecar_without_detach_marker(self) -> None:
+    def test_refresh_session_meta_null_pi_sidecar_unbinds_existing_log(self) -> None:
         with TemporaryDirectory() as td:
             root = Path(td)
             sock_dir = root / "socks"
@@ -1473,7 +1081,7 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 thread_id="broker-1",
                 broker_pid=11,
                 codex_pid=12,
-                agent_backend="codex",
+                agent_backend="pi",
                 owned=True,
                 start_ts=100.0,
                 cwd=str(root),
@@ -1481,21 +1089,11 @@ class TestSpawnWebSessionResume(unittest.TestCase):
                 sock_path=sock_path,
             )
 
-            def _sock_call(_sock: Path, req: dict[str, object], **_kwargs: object) -> dict[str, object]:
-                if req.get("cmd") == "tail":
-                    return {"tail": "plain startup output"}
-                return {"busy": False, "queue_len": 0, "token": None}
-
-            refresh = _refresh_coordinator(
-                sessions={session.session_id: session},
-                proc_root=root,
-                proc_find_open_rollout_log=lambda *a, **kw: log_path,
-                sock_call=_sock_call,
-            )
+            refresh = _refresh_coordinator(sessions={session.session_id: session})
             refresh.refresh_session_meta(session.session_id)
 
-            self.assertEqual(session.thread_id, "thread-1")
-            self.assertEqual(session.log_path, log_path)
+            self.assertEqual(session.thread_id, "broker-1")
+            self.assertIsNone(session.log_path)
 
 
 if __name__ == "__main__":

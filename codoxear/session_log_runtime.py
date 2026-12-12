@@ -9,9 +9,6 @@ from .session_log_projection import LogDerivedSessionObservation
 from .session_log_projection import log_identity
 from .session_log_projection import log_revision
 from .session_model import Session
-from .util import _codex_sessions_dir_for_log
-from .util import scan_active_cc_subagents
-from .util import scan_active_codex_subagents
 from .util import scan_active_pi_subagents
 from .session_runtime import suppress_session_interrupted_idle
 from .token_signal import TOKEN_NONE
@@ -24,7 +21,6 @@ class SessionLogRuntimeCoordinator:
     lock: Any
     sessions: Callable[[], MutableMapping[str, Session]]
     analyze_log_chunk: Callable[..., tuple[Any, Any, Any, Any, Any, Any, Any, Any]]
-    turn_context_run_settings: Callable[[Any], tuple[str | None, str | None]]
     compute_idle_from_log: Callable[[Path], bool | None]
     read_jsonl_from_offset: Callable[..., tuple[list[dict[str, Any]], int]]
     find_latest_token_update: Callable[[Path], dict[str, Any] | None]
@@ -42,10 +38,7 @@ class SessionLogRuntimeCoordinator:
     ) -> LogDerivedSessionObservation:
         """Normalize one backend-native JSONL range into the registry schema."""
         _thinking, _thinking_tokens, _tools, _system, last_ts, token_update, _chat_events, _turn_state = self.analyze_log_chunk(objs)
-        provider, model, effort = get_agent_backend(agent_backend).run_settings_from_log_rows(
-            objs,
-            turn_context_run_settings=self.turn_context_run_settings,
-        )
+        provider, model, effort = get_agent_backend(agent_backend).run_settings_from_log_rows(objs)
         return LogDerivedSessionObservation(
             log_path=log_path,
             revision=revision,
@@ -202,7 +195,6 @@ class SessionLogRuntimeCoordinator:
             total_system = 0
             turn_open = bool(session.meta_turn_open)
             counters_reset = False
-            codex_reasoning_total = session.meta_codex_reasoning_total
             latest_chat_ts: float | None = None
             latest_token_observation: TokenObservation = TOKEN_NONE
             processed_rows = False
@@ -223,11 +215,9 @@ class SessionLogRuntimeCoordinator:
                 ) = self.analyze_log_chunk(
                     objs,
                     initial_turn_open=turn_open,
-                    initial_codex_reasoning_total=codex_reasoning_total,
                 )
                 if objs:
                     processed_rows = True
-                codex_reasoning_total = chunk_turn_state.codex_reasoning_total
                 token_observation = coerce_token_observation(token_update)
                 if chunk_turn_state.counters_reset:
                     # A user row arrived while the scanner's persisted turn was
@@ -285,7 +275,6 @@ class SessionLogRuntimeCoordinator:
                 current = self.sessions().get(sid)
                 if not current or current.log_path != log_path:
                     continue
-                current.meta_codex_reasoning_total = codex_reasoning_total
                 # Broker liveness can lag a just-written Pi log row. The log
                 # establishes the counting window: never discard tool/thinking
                 # deltas merely because the contemporaneous broker snapshot
@@ -311,18 +300,6 @@ class SessionLogRuntimeCoordinator:
                     # monotonically instead of showing a mid-episode reset.
                     if get_agent_backend(current.agent_backend).capabilities.subagent_source == "pi":
                         subagents_active = bool(scan_active_pi_subagents().get(str(log_path)))
-                    elif get_agent_backend(current.agent_backend).capabilities.subagent_source == "codex":
-                        sessions_dir = _codex_sessions_dir_for_log(log_path)
-                        subagents_active = bool(
-                            sessions_dir is not None
-                            and scan_active_codex_subagents(sessions_dirs=(sessions_dir,)).get(current.thread_id)
-                        )
-                    elif get_agent_backend(current.agent_backend).capabilities.subagent_source == "cc":
-                        subagents_active = bool(
-                            current.owned
-                            and current.thread_id
-                            and scan_active_cc_subagents(parent_broker_pids={current.thread_id: current.broker_pid}).get(current.thread_id)
-                        )
                     else:
                         subagents_active = False
                     if not subagents_active:

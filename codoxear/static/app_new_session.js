@@ -382,7 +382,7 @@ function requireFunction(value, name) {
       const fallback = String(CodoxearLaunch.defaultsForAgentBackend(backend(), defaultsSource()).reasoning_effort || "").trim().toLowerCase();
       const resolved = choices.includes(next) ? next : choices.includes(fallback) ? fallback : choices[0] || (backend() === "oar" ? "" : "high");
       assignReasoningEffort(resolved);
-      setPickerButtonContent(reasoningBtn, resolved);
+      setPickerButtonContent(reasoningBtn, backend() === "oar" && !resolved ? "Runtime default" : resolved);
     }
 
     function setNewSessionProvider(value) {
@@ -425,18 +425,7 @@ function requireFunction(value, name) {
 
     function launchPresetProviderChoice(s) {
       if (!s || typeof s !== "object") return "";
-      const backendValue = CodoxearLaunch.sessionAgentBackend(s, defaultsSource());
-      const prov = typeof s.model_provider === "string" ? s.model_provider.trim() : "";
-      if (backendValue === "pi") return prov;
-      if (backendValue === "cc" || backendValue === "oar") return "";
-      const explicit = typeof s.provider_choice === "string" ? s.provider_choice.trim() : "";
-      if (explicit) return explicit;
-      if (!prov) return "";
-      if (backendValue === "codex" && prov === "openai") {
-        const auth = typeof s.preferred_auth_method === "string" ? s.preferred_auth_method.trim() : "";
-        return auth === "chatgpt" ? "chatgpt" : "openai-api";
-      }
-      return prov;
+      return CodoxearLaunch.sessionProviderChoice(s, defaultsSource());
     }
 
     function applyNewSessionLaunchPreset(sessionInfo) {
@@ -958,8 +947,9 @@ function requireFunction(value, name) {
     const sourceWorkspace = requireFunction(options.sourceWorkspace, "sourceWorkspace");
 
     let backend = "pi";
-    let provider = "chatgpt";
+    let provider = "";
     let reasoningEffort = "high";
+    let oarRuntime = "";
     let fast = false;
     let literalModelInputValue = "";
     let launchPresetProviderAbsent = false;
@@ -1016,7 +1006,8 @@ function requireFunction(value, name) {
     const modelLabel = el("span", { class: "fieldLabel", text: "Provider / model" });
     const backendTabs = el("div", { class: "agentBackendTabs", id: "newSessionBackendTabs" });
     const backendName = el("span", { class: "agentBackendTabName", id: "newSessionBackendName" });
-    const runtimeLabel = el("div", { id: "newSessionOarRuntime", class: "fieldHint" });
+    const runtimeSelect = el("select", { id: "newSessionOarRuntimeSelect", "aria-label": "Runtime" });
+    const runtimeControl = el("label", { id: "newSessionOarRuntime", class: "field" }, [el("span", { class: "fieldLabel", text: "Runtime" }), runtimeSelect]);
     const reasoningBtn = el("button", { id: "newSessionReasoningBtn", class: "filePickerBtn dialogPickerBtn sidePickerBtn", type: "button", "aria-label": "Choose reasoning effort", "aria-haspopup": "menu", "aria-expanded": "false" });
     const reasoningMenu = el("div", { id: "newSessionReasoningMenu", class: "filePickerMenu dialogPickerMenu" });
     const reasoningField = el("div", { class: "pickerField comboboxField pickerButtonField", id: "newSessionReasoningField" }, [el("span", { class: "cwdComboboxIcon", html: iconSvg("chevronDown"), "aria-hidden": "true" }), reasoningBtn]);
@@ -1036,7 +1027,7 @@ function requireFunction(value, name) {
       el("div", { class: "queueHeader" }, [el("div", { class: "newSessionHeaderLead" }, [el("div", { class: "title", text: "New session" }), backendTabs, backendName]), el("div", { class: "actions" }, [closeBtn])]),
       status,
       el("div", { class: "formBody" }, [
-        runtimeLabel,
+        runtimeControl,
         el("div", { class: "field" }, [el("div", { class: "sourceWorkspaceHeading" }, [el("label", { class: "fieldLabel", for: "newSessionCwdInput", text: "Working directory" }), sourceButton]), cwdField, cwdHint, sourceContext, sourceStatus, sourceSetup]),
         el("label", { class: "field" }, [el("span", { class: "fieldLabel", text: "Session name" }), nameInput]),
         el("div", { class: "formGrid newSessionRunConfigRow" }, [el("label", { class: "field" }, [modelLabel, modelField]), reasoningControl, fastField]),
@@ -1062,8 +1053,9 @@ function requireFunction(value, name) {
     function renderReasoningMenu() {
       reasoningMenu.innerHTML = "";
       for (const value of controller.currentReasoningChoices()) {
-        const btn = el("button", { class: "fileMenuItem" + (reasoningEffort === value ? " active" : ""), type: "button", title: value });
-        btn.appendChild(el("span", { class: "fileMenuPath", text: value }));
+        const label = backend === "oar" && !value ? "Runtime default" : value;
+        const btn = el("button", { class: "fileMenuItem" + (reasoningEffort === value ? " active" : ""), type: "button", title: label });
+        btn.appendChild(el("span", { class: "fileMenuPath", text: label }));
         btn.onclick = () => { controller.setNewSessionReasoningEffort(value); reasoningMenuOpen = false; applyDialogMenus(); };
         reasoningMenu.appendChild(btn);
       }
@@ -1242,9 +1234,14 @@ function requireFunction(value, name) {
       modelLabel.textContent = hasProviders ? "Provider / model" : "Model";
       const isOar = backend === "oar";
       modelInput.placeholder = hasProviders ? "provider/model or model" : isOar ? "Runtime default" : "Model";
-      const runtimeName = isOar ? CodoxearLaunch.oarRuntimeDisplayName(defaults.oar_runtime) : "";
-      runtimeLabel.textContent = runtimeName ? `${runtimeName} (agy)` : "";
-      runtimeLabel.style.display = runtimeName ? "" : "none";
+      runtimeControl.style.display = isOar ? "" : "none";
+      if (isOar) {
+        runtimeSelect.innerHTML = "";
+        for (const item of CodoxearLaunch.oarRuntimeChoices(defaultsSource())) {
+          runtimeSelect.appendChild(el("option", { value: item.id, text: `${item.label}${item.available ? "" : " (not installed)"}` }));
+        }
+        runtimeSelect.value = oarRuntime;
+      }
       reasoningControl.style.display = !isOar || controller.currentReasoningChoices().length ? "" : "none";
       modelChevron.style.display = isOar ? "none" : "";
       for (const className of ["comboboxField", "cwdComboboxField"]) modelField.classList.toggle(className, !isOar);
@@ -1266,6 +1263,7 @@ function requireFunction(value, name) {
       const next = CodoxearLaunch.normalizeAgentBackendName(value, defaultsSource());
       const previous = backend;
       backend = next;
+      if (next === "oar" && (resetSelections || previous !== next)) oarRuntime = CodoxearLaunch.loadRememberedOarRuntime(defaultsSource());
       CodoxearLaunch.rememberBackendChoice(next, defaultsSource());
       const defaults = CodoxearLaunch.defaultsForAgentBackend(next, defaultsSource());
       const providers = CodoxearLaunch.providerChoicesForBackend(next, defaultsSource());
@@ -1286,7 +1284,7 @@ function requireFunction(value, name) {
       }
       const choices = controller.currentReasoningChoices();
       const defaultEffort = String(defaults.reasoning_effort || "").trim().toLowerCase();
-      controller.setNewSessionReasoningEffort((resetSelections || previous !== next || !choices.includes(reasoningEffort)) ? defaultEffort || choices[0] || "high" : reasoningEffort);
+      controller.setNewSessionReasoningEffort((resetSelections || previous !== next || !choices.includes(reasoningEffort)) ? defaultEffort || choices[0] || (next === "oar" ? "" : "high") : reasoningEffort);
       if (resetSelections || previous !== next) { fast = String(defaults.service_tier || "").trim().toLowerCase() === "fast"; fastToggle.checked = fast; }
       syncRunConfigUi(); renderBackendTabs(); renderReasoningMenu(); renderModelMenu(); controller.scheduleNewSessionResumeLoad();
     }
@@ -1321,6 +1319,10 @@ function requireFunction(value, name) {
       status.textContent = String(statusText || controller.newSessionDefaultsWarningText() || ""); cwdInput.value = initialCwd; nameInput.value = ""; modelInput.value = ""; literalModelInputValue = ""; launchPresetProviderAbsent = false; browseRestoreText = null; modelQueryDirty = false; cwdBrowseRestore = null; cwdQueryDirty = false;
       controller.syncNewSessionNamePlaceholder(); controller.clearNewSessionResumeCandidates(); controller.setNewSessionResumeSelection(null); controller.setNewSessionCwdError(""); controller.clearNewSessionCwdInfo();
       tmuxToggle.checked = tmuxAvailable(); worktreeToggle.checked = false; worktreeInput.value = ""; worktreeInput.disabled = true; worktreeInput.style.display = "none"; worktreeField.style.display = "none"; closeMenus(); controller.renderRecentCwdMenu(); setBackend(initialBackend, { resetSelections: true }); if (like) controller.applyNewSessionLaunchPreset(like); controller.renderNewSessionResumeMenu();
+      if (backend === "oar") {
+        oarRuntime = CodoxearLaunch.resolveOarRuntime(launchPreset?.oarRuntime || like?.oar_runtime || oarRuntime, defaultsSource());
+        syncRunConfigUi();
+      }
       if (launchPreset) {
         controller.setNewSessionProvider(launchPreset.providerAbsent ? "" : launchPreset.providerChoice);
         modelInput.value = backend === "oar" ? launchPreset.model : controller.newSessionProviderModelDisplay(launchPreset.model, launchPreset.providerAbsent ? "" : launchPreset.providerChoice);
@@ -1387,10 +1389,10 @@ function requireFunction(value, name) {
       CodoxearLaunch.rememberProviderModelChoice(agentBackend, providerChoice, model, { providerAbsent: Boolean(parsed.providerAbsent), defaultsSource: defaultsSource() });
       const resumeSessionId = (controller.currentResumeSelection() || {}).session_id || null; const createInTmux = !tmuxToggle.disabled && !!tmuxToggle.checked; const worktreeBranch = !resumeSessionId && worktreeToggle.checked ? String(worktreeInput.value || "").trim() : null;
       if (worktreeToggle.checked && !worktreeBranch) { status.textContent = "Branch name is required."; return; }
-      const launchRecord = { backend: agentBackend, providerChoice, model, providerAbsent: Boolean(parsed.providerAbsent), reasoningEffort, fast, tmux: createInTmux };
+      const launchRecord = { backend: agentBackend, providerChoice, model, providerAbsent: Boolean(parsed.providerAbsent), reasoningEffort, fast, tmux: createInTmux, ...(agentBackend === "oar" ? { oarRuntime } : {}) };
       status.textContent = resumeSessionId ? "Resuming..." : worktreeBranch ? "Creating worktree..." : createInTmux ? "Starting in tmux..." : "Starting...";
       let cwdStartError = false; let startErrorText = ""; startBusy = true; startBtn.disabled = true;
-      Promise.resolve(spawnSession(cwd, resumeSessionId, worktreeBranch, String(nameInput.value || "").trim(), providerChoice, model, reasoningEffort, fast, createInTmux, (error) => { if (error && error.obj && error.obj.field === "cwd") { cwdStartError = true; status.textContent = ""; controller.setNewSessionCwdError(error.message); return; } const launchId = error && error.obj && error.obj.launch_id ? String(error.obj.launch_id) : ""; startErrorText = launchId ? `${error.message} (${launchId})` : error && error.message ? error.message : "Start failed."; }, agentBackend)).then((brokerPid) => { if (brokerPid) { CodoxearLaunch.rememberLastLaunch(launchRecord); close(); } else if (!cwdStartError) status.textContent = startErrorText || "Start failed."; }).finally(() => { startBusy = false; startBtn.disabled = false; });
+      Promise.resolve(spawnSession(cwd, resumeSessionId, worktreeBranch, String(nameInput.value || "").trim(), providerChoice, model, reasoningEffort, fast, createInTmux, (error) => { if (error && error.obj && error.obj.field === "cwd") { cwdStartError = true; status.textContent = ""; controller.setNewSessionCwdError(error.message); return; } const launchId = error && error.obj && error.obj.launch_id ? String(error.obj.launch_id) : ""; startErrorText = launchId ? `${error.message} (${launchId})` : error && error.message ? error.message : "Start failed."; }, agentBackend, undefined, oarRuntime)).then((brokerPid) => { if (brokerPid) { CodoxearLaunch.rememberLastLaunch(launchRecord); close(); } else if (!cwdStartError) status.textContent = startErrorText || "Start failed."; }).finally(() => { startBusy = false; startBtn.disabled = false; });
     }
 
     closeBtn.onclick = close; cancelBtn.onclick = close; backdrop.onclick = close; viewer.onclick = (event) => event.stopPropagation();
@@ -1430,6 +1432,12 @@ function requireFunction(value, name) {
     modelInput.onkeydown = (event) => { if (backend === "oar") return; const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !modelMenuOpen) beginModelBrowse(); const items = renderModelMenu(); if (arrow) { if (!items.length) return; event.preventDefault(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; modelMenuFocus = modelMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (modelMenuFocus + delta + items.length) % items.length; renderModelMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionModelOption-${modelMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && modelMenuOpen && modelMenuFocus >= 0 && items[modelMenuFocus]) { event.preventDefault(); chooseModel(items[modelMenuFocus]); return; } if (event.key === "Escape" && modelMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); applyDialogMenus(); } else if (event.key === "Tab" && modelMenuOpen) { dismissModelPicker(); applyDialogMenus(); } };
     worktreeToggle.onchange = () => { controller.syncNewSessionWorktreeUi(); if (worktreeToggle.checked) worktreeInput.focus(); }; worktreeInput.oninput = () => controller.syncNewSessionWorktreeUi(); fastToggle.onchange = () => { fast = !!fastToggle.checked; };
     reasoningBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); dismissCwdPicker(); renderReasoningMenu(); reasoningMenuOpen = !reasoningMenuOpen; resumeMenuOpen = false; applyDialogMenus(); };
+    // Hint mode calls click(); unlike a pointer click, select.click() does not focus.
+    runtimeSelect.onclick = () => runtimeSelect.focus();
+    runtimeSelect.onchange = () => {
+      oarRuntime = CodoxearLaunch.resolveOarRuntime(runtimeSelect.value, defaultsSource());
+      CodoxearLaunch.rememberOarRuntime(oarRuntime);
+    };
     startBtn.onclick = start;
     addEvent(doc, "mousedown", (event) => { if (!(cwdMenuOpen || modelMenuOpen || reasoningMenuOpen || resumeMenuOpen)) return; const target = event.target; const anchors = [modelField, reasoningBtn, resumeBtn, cwdInput]; if (anchors.some((node) => node.contains(target)) || [modelMenu, reasoningMenu, resumeMenu, cwdMenu].some((node) => node.contains(target))) return; event.preventDefault(); event.stopPropagation(); closeMenus(); applyDialogMenus(); }, true);
     // A full model list is the first menu here whose tail a keyboard opening

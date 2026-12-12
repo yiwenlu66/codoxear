@@ -26,39 +26,26 @@ SHELL_PRE_EXEC_MARKER_BYTES = SHELL_PRE_EXEC_MARKER.encode("utf-8")
 
 
 def _resume_session_id_from_args(args: list[str], *, agent_backend: str) -> str | None:
-    backend = normalize_agent_backend(agent_backend)
-    resume_style = get_agent_backend(backend).capabilities.resume_style
-    if resume_style == "session_flag":
-        for idx, token in enumerate(args):
-            if token != "--session":
-                continue
-            if (idx + 1) >= len(args):
-                return None
-            resume_id = str(args[idx + 1] or "").strip()
-            if not resume_id:
-                return None
-            if resume_id.endswith(".jsonl"):
-                try:
-                    payload = _read_session_meta_payload(Path(resume_id), agent_backend="pi", timeout_s=0.0)
-                except Exception:
-                    return None
-                if isinstance(payload, dict):
-                    sid = payload.get("id")
-                    if isinstance(sid, str) and sid:
-                        return sid
-                return None
-            return resume_id
-        return None
-    if resume_style not in ("resume_flag", "subcommand"):
-        return None
+    normalize_agent_backend(agent_backend)
     for idx, token in enumerate(args):
-        expected = "--resume" if resume_style == "resume_flag" else "resume"
-        if token != expected:
+        if token != "--session":
             continue
         if (idx + 1) >= len(args):
             return None
         resume_id = str(args[idx + 1] or "").strip()
-        return resume_id or None
+        if not resume_id:
+            return None
+        if resume_id.endswith(".jsonl"):
+            try:
+                payload = _read_session_meta_payload(Path(resume_id), agent_backend="pi", timeout_s=0.0)
+            except Exception:
+                return None
+            if isinstance(payload, dict):
+                sid = payload.get("id")
+                if isinstance(sid, str) and sid:
+                    return sid
+            return None
+        return resume_id
     return None
 
 

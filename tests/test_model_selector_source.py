@@ -167,49 +167,10 @@ class TestComposerModelPicker(unittest.TestCase):
             textarea.value = "ordinary text";
             await form.onsubmit({{ preventDefault() {{}} }});
             if (state.sent[3] !== "ordinary text") throw new Error("non-/thinking message behavior changed");
-            state.backend = "cc";
-            state.thinkingCapability = false;
-            textarea.value = "/model hai";
-            textarea.dispatch("input");
-            if (modelPicker.style.display !== "block" || modelPicker.children.length !== 1 || modelPicker.children[0].textContent !== "haiku") throw new Error("CC /model did not filter aliases from launch defaults");
-            const ccModelEnter = {{ key: "Enter", defaultPrevented: false, preventDefault() {{ this.defaultPrevented = true; }} }};
-            textarea.dispatch("keydown", ccModelEnter);
-            if (!ccModelEnter.defaultPrevented) throw new Error("CC model picker Enter was not consumed");
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            if (state.sent[4] !== "/model haiku") throw new Error("CC model picker did not send the selected alias");
-            textarea.value = "/effort";
-            textarea.dispatch("input");
-            if (modelPicker.style.display !== "block" || modelPicker.children.length !== 3 || modelPicker.children[0].textContent !== "high") throw new Error("CC /effort did not use the selected-model effort set");
-            textarea.value = "/effort au";
-            textarea.dispatch("input");
-            if (modelPicker.children.length !== 1 || modelPicker.children[0].textContent !== "auto") throw new Error("CC /effort did not include auto");
-            const ccEffortEnter = {{ key: "Enter", defaultPrevented: false, preventDefault() {{ this.defaultPrevented = true; }} }};
-            textarea.dispatch("keydown", ccEffortEnter);
-            if (!ccEffortEnter.defaultPrevented) throw new Error("CC effort picker Enter was not consumed");
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            if (state.sent[5] !== "/effort auto") throw new Error("CC effort picker did not send /effort auto");
-            state.backend = "codex";
-            textarea.value = "/model mini";
-            textarea.dispatch("input");
-            if (modelPicker.style.display !== "block" || modelPicker.children.length !== 2 || modelPicker.children[1].textContent !== "gpt-5.4-mini") throw new Error("Codex session did not expose the active provider and advertised model picker");
-            const codexModelEnter = {{ key: "Enter", defaultPrevented: false, preventDefault() {{ this.defaultPrevented = true; }} }};
-            textarea.dispatch("keydown", codexModelEnter);
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            if (!codexModelEnter.defaultPrevented || state.settingsCalls[0].path !== "/api/sessions/sid/settings" || state.settingsCalls[0].body.model !== "gpt-5.4-mini") throw new Error("Codex model picker did not use typed settings route");
-            textarea.value = "/effort";
-            textarea.dispatch("input");
-            if (modelPicker.style.display !== "block" || modelPicker.children.length !== 3 || modelPicker.children[0].textContent !== "high") throw new Error("Codex effort picker did not use model-scoped levels/current-first ordering");
-            textarea.value = "/effort max";
-            textarea.dispatch("input");
-            const codexEffortEnter = {{ key: "Enter", defaultPrevented: false, preventDefault() {{ this.defaultPrevented = true; }} }};
-            textarea.dispatch("keydown", codexEffortEnter);
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            if (state.settingsCalls[1].body.effort !== "max") throw new Error("Codex effort picker did not use typed settings route");
-            if (state.sent.length !== 6) throw new Error("Codex typed settings leaked into PTY text send");
-            state.codexCapability = false;
+            state.backend = "oar";
             textarea.value = "/model";
             textarea.dispatch("input");
-            if (modelPicker.style.display !== "none") throw new Error("Codex session without advertised protocol capability opened picker");
+            if (modelPicker.style.display !== "none") throw new Error("OAR must not expose Pi live controls");
             process.stdout.write(JSON.stringify({{ sent: state.sent, settingsCalls: state.settingsCalls, selected: modelPicker.style.display }}));
             """
         ) + "\n})();"
@@ -226,11 +187,8 @@ class TestComposerModelPicker(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout),
             {
-                "sent": ["/model openai/gpt-5", "/effort low", "/thinking high", "ordinary text", "/model haiku", "/effort auto"],
-                "settingsCalls": [
-                    {"path": "/api/sessions/sid/settings", "body": {"model": "gpt-5.4-mini"}},
-                    {"path": "/api/sessions/sid/settings", "body": {"effort": "max"}},
-                ],
+                "sent": ["/model openai/gpt-5", "/effort low", "/thinking high", "ordinary text"],
+                "settingsCalls": [],
                 "selected": "none",
             },
         )

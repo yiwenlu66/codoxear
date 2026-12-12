@@ -16,7 +16,7 @@ def test_session_model_preserves_defaults_for_runtime_state() -> None:
         thread_id="thread",
         broker_pid=1,
         codex_pid=2,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=123.0,
         cwd="/tmp/work",

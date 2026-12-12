@@ -88,7 +88,7 @@
   function diagnosticsProviderDisplay(d, backend) {
     if (!d || typeof d !== "object") return "-";
     if (backend === "pi") return typeof d.model_provider === "string" && d.model_provider.trim() ? d.model_provider.trim() : "-";
-    if (backend === "cc") return "-";
+    if (backend === "oar") return "-";
     if (typeof d.provider_choice === "string" && d.provider_choice.trim()) return d.provider_choice.trim();
     if (typeof d.model_provider === "string" && d.model_provider.trim()) return d.model_provider.trim();
     return "-";

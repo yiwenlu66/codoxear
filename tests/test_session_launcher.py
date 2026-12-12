@@ -25,8 +25,8 @@ from codoxear.session_launcher import wait_or_raise
 def _request(*, create_in_tmux: bool = False) -> LaunchProcessRequest:
     return LaunchProcessRequest(
         argv=[sys.executable, "-m", "codoxear.broker", "--cwd", "/tmp/work", "--", "--flag"],
-        env={"CODEX_WEB_AGENT_BACKEND": "codex", "CODEX_HOME": "/tmp/codex-home"},
-        agent_backend="codex",
+        env={"CODEX_WEB_AGENT_BACKEND": "pi", "PI_HOME": "/tmp/pi-home"},
+        agent_backend="pi",
         spawn_cwd=Path("/tmp/work"),
         launch_id="launch-test",
         spawn_nonce="nonce1234567890",
@@ -72,7 +72,7 @@ def _deps(**overrides) -> LaunchProcessDeps:
 
 def test_prepare_launch_process_context_sets_env_record_and_request() -> None:
     records: list[dict] = []
-    env = {"CODEX_WEB_AGENT_BACKEND": "codex"}
+    env = {"CODEX_WEB_AGENT_BACKEND": "pi"}
     token_calls: list[int] = []
 
     def token_hex(nbytes: int) -> str:
@@ -83,7 +83,7 @@ def test_prepare_launch_process_context_sets_env_record_and_request() -> None:
         LaunchContextRequest(
             argv=["python", "-m", "codoxear.broker", "--cwd", "/tmp/work", "--"],
             env=env,
-            agent_backend="codex",
+            agent_backend="pi",
             spawn_cwd=Path("/tmp/work"),
             requested_cwd="/tmp/requested",
             create_in_tmux=True,
@@ -120,7 +120,7 @@ def test_prepare_launch_process_context_sets_env_record_and_request() -> None:
     assert persisted == {
         "launch_id": "launch-123456-abcd1234",
         "state": "starting",
-        "agent_backend": "codex",
+        "agent_backend": "pi",
         "cwd": "/tmp/work",
         "requested_cwd": "/tmp/requested",
         "created_ts": 123.456,
@@ -290,7 +290,7 @@ def test_launch_broker_process_direct_records_spawn_and_starts_wait_thread() -> 
     assert records[1]["transport"] == "direct"
     assert records[1]["broker_pid"] == 2468
     assert popen_calls[0][0][0] == _request().argv
-    assert popen_calls[0][1]["env"]["CODEX_WEB_AGENT_BACKEND"] == "codex"
+    assert popen_calls[0][1]["env"]["CODEX_WEB_AGENT_BACKEND"] == "pi"
     assert popen_calls[0][1]["start_new_session"] is True
     assert len(thread_targets) == 1
 
@@ -356,7 +356,7 @@ def test_launch_broker_process_tmux_metadata_delay_returns_pending_and_records_c
     shell_cmd = tmux_argv[-1]
     assert "CODEX_WEB_TRANSPORT=tmux" in shell_cmd
     assert "CODEX_WEB_LAUNCH_ID=launch-test" in shell_cmd
-    assert "unset CODEX_HOME PI_HOME CLAUDE_CONFIG_DIR" in shell_cmd
+    assert "unset PI_HOME OAR_HOME PI_BIN OAR_NODE_BIN" in shell_cmd
 
 
 def test_launch_broker_process_direct_spawn_failure_raises_record() -> None:

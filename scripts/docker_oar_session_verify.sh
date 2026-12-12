@@ -366,6 +366,13 @@ browser_started=1
     browser wait '#newSessionBackendTabs button[aria-label="OAR"]' &&
     browser click '#newSessionBackendTabs button[aria-label="OAR"]' &&
     browser wait '#newSessionBackendTabs button.active[aria-label="OAR"]' &&
+    browser eval '({tabs:[...document.querySelectorAll("#newSessionBackendTabs button")].map(n=>n.getAttribute("aria-label")), runtimes:[...document.querySelectorAll("#newSessionOarRuntimeSelect option")].map(n=>n.value)})' --json > "$artifacts/ui-choices.json" &&
+    python3 - "$artifacts/ui-choices.json" <<'PYUI' || fail "wrong backend tabs or runtime choices"
+import json, sys
+result = json.load(open(sys.argv[1]))["data"]["result"]
+assert result["tabs"] == ["Pi", "OAR"], result
+assert set(result["runtimes"]) == {"antigravity", "claude", "codex", "codebuddy", "dsh", "grok", "kimi", "opencode", "qoder", "qwen"}, result
+PYUI
     browser snapshot && browser screenshot "$artifacts/oar-tab.png"
 } > "$artifacts/browser-oar-tab.txt" 2>&1 || fail "OAR tab missing or not selectable in the New Session dialog"
 echo 'PASS UI: New Session shows a selectable OAR tab'

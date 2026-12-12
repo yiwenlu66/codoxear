@@ -9,7 +9,6 @@ import pytest
 from codoxear import rollout_log
 from codoxear.activity_peek import scan_window_activity
 from codoxear.broker_turn_state import State, _apply_rollout_obj_to_state
-from codoxear.cc_log import cc_message_role, cc_user_text
 from codoxear.message_routes import _read_chat_export_events
 from codoxear.rollout_chat_events import _single_chat_event, _chat_assistant_dedupe_key
 from codoxear.transcript_search import search_chat_logs_bounded, read_chat_window_around
@@ -81,25 +80,9 @@ def test_tail_enrichment_does_not_add_pi_file_reads(tmp_path):
     assert compaction_reads == read.call_count
 
 
-def test_cc_boundary_and_summary_exclusion_everywhere(tmp_path):
-    objects = rows("cc.jsonl")
-    events, _, _, _ = rollout_log._extract_chat_events(objects)
-    boundary, = markers(events)
-    assert boundary["tokens_before"] == 167189 and boundary["trigger"] == "auto"
-    assert len([ev for ev in events if ev["role"] == "user"]) == 2
-    summary = next(o for o in objects if o.get("isCompactSummary"))
-    assert cc_user_text(summary) is None and cc_message_role(summary) is None
-    assert _single_chat_event(summary) is None
-    assert not rollout_log._extract_chat_events([summary])[2]["turn_start"]
-    path = write_log(tmp_path / "cc.jsonl", objects)
-    assert search_chat_logs_bounded([path], "REDACTED")[0] == 0
-    count, users, _ = search_chat_logs_bounded([path], "*", role="user", match_all=True)
-    assert count == 2 and [u["text"] for u in users] == ["Before compaction", "After compaction"]
-    assert all("REDACTED" not in str(e) for e in _read_chat_export_events(path, max_bytes=100000))
-    assert _single_chat_event({**objects[2], "compactMetadata": {"trigger": "manual"}})["trigger"] == "manual"
 
 
-@pytest.mark.parametrize("name", ["pi-real.jsonl", "cc.jsonl", "codex.jsonl"])
+@pytest.mark.parametrize("name", ["pi-real.jsonl"])
 def test_boundaries_are_neutral_to_turn_dedupe_voice_and_activity(name, tmp_path):
     objects = [o for o in rows(name) if _single_chat_event(o) and _single_chat_event(o).get("kind") == "compaction" or o.get("isCompactSummary")]
     events, meta, flags, _ = rollout_log._extract_chat_events(objects)
@@ -115,40 +98,8 @@ def test_boundaries_are_neutral_to_turn_dedupe_voice_and_activity(name, tmp_path
     assert st.last_turn_activity_ts == 0
 
 
-@pytest.mark.parametrize("variant", ["checkpoint", "notification", "wrapped", "paired"])
-def test_codex_forms_and_pair_dedupe(variant, tmp_path):
-    objects = rows("codex.jsonl")
-    checkpoint, notification = objects[1:3]
-    variants = {"checkpoint": [checkpoint], "notification": [notification], "wrapped": [{**checkpoint, "type": "response_item", "payload": {"type": "compacted", "message": "REDACTED"}}], "paired": [checkpoint, notification]}
-    selected = variants[variant]
-    assert len(markers(rollout_log._extract_chat_events(selected)[0])) == 1
-    path = write_log(tmp_path / f"{variant}.jsonl", selected)
-    assert len(markers(rollout_log._read_chat_tail_page(path, limit=10)[0])) == 1
-    assert len(markers(_read_chat_export_events(path, max_bytes=100000))) == 1
 
 
-@pytest.mark.parametrize("summary_bytes", [0, 100000])
-def test_codex_pair_split_across_live_and_history_boundaries(tmp_path, summary_bytes):
-    objects = rows("codex.jsonl")
-    if summary_bytes:
-        objects[1]["payload"]["message"] = "x" * summary_bytes
-    path = write_log(tmp_path / "codex.jsonl", objects[:2])
-    first, after, *_ = rollout_log._read_chat_live_delta(path, after_byte=0)
-    first_marker, = markers(first)
-    with path.open("a") as file:
-        file.write(json.dumps(objects[2]) + "\n")
-    second, *_ = rollout_log._read_chat_live_delta(path, after_byte=after)
-    assert markers(second)[0]["message_id"] == first_marker["message_id"]
-    # A one-row tail canonicalizes to the checkpoint even when it initially
-    # reads only the notification. Its older cursor cannot re-read the pair.
-    tail, before, _, older = rollout_log._read_chat_tail_page(path, limit=1)
-    assert markers(tail)[0]["message_id"] == first_marker["message_id"]
-    history = rollout_log._read_chat_history_page(path, before_byte=before, limit=10)[0]
-    assert not markers(history)
-    assert older
-    window, *_ = read_chat_window_around(path, position_byte=after, before_limit=10, after_limit=10)
-    assert len(markers(window)) == 1
-    assert markers(window)[0]["message_id"] == first_marker["message_id"]
 
 
 def test_pi_compaction_skips_zero_usage_tooluse_and_error_rows_for_tokens_after():

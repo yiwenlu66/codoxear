@@ -1,3 +1,4 @@
+import * as CodoxearLaunch from "./app_launch.js";
 
   function requireFunction(value, name) {
     if (typeof value !== "function") throw new TypeError(`session lifecycle dependency missing: ${name}`);
@@ -9,7 +10,7 @@
     // and this only explains what happened to the backend's own title.
     if (!propagation || typeof propagation !== "object" || propagation.ok === true) return "";
     const backend = String(propagation.backend || "").toLowerCase();
-    const label = backend === "pi" ? "Pi" : backend === "codex" ? "Codex" : backend === "cc" ? "Claude Code" : "the backend";
+    const label = backend === "pi" ? "Pi" : backend === "oar" ? "OAR" : "the backend";
     const reason = String(propagation.reason || "");
     if (reason === "unsupported") {
       return backend === "pi"
@@ -374,7 +375,7 @@
       }
     }
 
-    async function spawnSessionWithCwd(cwd, resumeSessionId = null, worktreeBranch = null, sessionName = "", providerChoice = "chatgpt", model = "default", reasoningEffort = "high", fast = false, createInTmux = false, errorHandler = null, agentBackend = "codex", selectLaunchedSession = selectSession) {
+    async function spawnSessionWithCwd(cwd, resumeSessionId = null, worktreeBranch = null, sessionName = "", providerChoice = "", model = "default", reasoningEffort = "high", fast = false, createInTmux = false, errorHandler = null, agentBackend = "pi", selectLaunchedSession = selectSession, oarRuntime = null) {
       if (!cwd || !String(cwd).trim()) {
         setToast("cwd unavailable");
         return null;
@@ -392,7 +393,7 @@
         const effortName = backend === "oar" ? effort : effort.toLowerCase();
         setToast(modeLabel);
         const body = { cwd: String(cwd), agent_backend: backend };
-        if (backend === "oar") body.oar_runtime = defaultsSource.backends.oar.oar_runtime;
+        if (backend === "oar") body.oar_runtime = CodoxearLaunch.resolveOarRuntime(oarRuntime || CodoxearLaunch.loadRememberedOarRuntime(defaultsSource), defaultsSource);
         if (resumeSessionId) body.resume_session_id = String(resumeSessionId);
         if (worktreeBranch) body.worktree_branch = String(worktreeBranch);
         if (providerSettings.model_provider) body.model_provider = providerSettings.model_provider;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -11,6 +12,10 @@ from codoxear.message_cursor import encode_message_cursor
 from codoxear.message_routes import MessageRouteDeps
 from codoxear.message_routes import handle_messages_window
 from codoxear.session_model import Session
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 _SECRET = b"messages-window-test-secret"
@@ -44,7 +49,7 @@ def _session(tmpdir: str, log_path: Path) -> Session:
         thread_id="thread-1",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=tmpdir,

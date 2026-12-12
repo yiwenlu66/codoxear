@@ -59,7 +59,6 @@ from codoxear.session_discovery import DiscoveryRegistration
 from codoxear.session_discovery_registry import SessionDiscoveryRegistryCoordinator
 from codoxear.session_lifecycle import SessionLifecycleCoordinator
 from codoxear.session_list import SessionListCoordinator
-from codoxear.session_log_metadata import turn_context_run_settings
 from codoxear.session_log_projection import log_revision
 from codoxear.session_log_runtime import SessionLogRuntimeCoordinator
 from codoxear.session_model import Session
@@ -209,7 +208,7 @@ def _session(*, sid: str, start_ts: float, last_chat_ts: float | None = None, ow
         thread_id=sid,
         broker_pid=100,
         codex_pid=200,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=owned,
         start_ts=start_ts,
         cwd=f"/tmp/{sid}",
@@ -389,9 +388,9 @@ class TestSessionSidebarPriority(unittest.TestCase):
             current.reasoning_effort = None
             sessions = {current.session_id: current}
 
-            def read_settings(_path: Path, agent_backend: str = "codex") -> tuple[str, str, str]:
+            def read_settings(_path: Path, agent_backend: str = "pi") -> tuple[str, str, str]:
                 self.assertFalse(lock.locked())
-                self.assertEqual(agent_backend, "codex")
+                self.assertEqual(agent_backend, "pi")
                 return "openai", "gpt-5.4", "high"
 
             coordinator = _list_coordinator(
@@ -426,11 +425,6 @@ class TestSessionSidebarPriority(unittest.TestCase):
                 lock=lock,
                 sessions=lambda: sessions,
                 analyze_log_chunk=_analyze_log_chunk,
-                turn_context_run_settings=lambda payload: turn_context_run_settings(
-                    payload,
-                    clean_optional_text=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-                    display_reasoning_effort=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-                ),
                 compute_idle_from_log=_compute_idle_from_log,
                 read_jsonl_from_offset=read_jsonl_from_offset,
                 find_latest_token_update=_find_latest_token_update,
@@ -719,26 +713,10 @@ class TestSessionSidebarPriority(unittest.TestCase):
             log_path.write_text(
                 "\n".join(
                     [
-                        json.dumps({"type": "session_meta", "payload": {"id": "current", "source": "cli"}}),
-                        json.dumps(
-                            {
-                                "type": "event_msg",
-                                "payload": {"type": "user_message", "message": "real turn"},
-                                "ts": user_ts,
-                            }
-                        ),
-                        json.dumps(
-                            {
-                                "type": "response_item",
-                                "payload": {
-                                    "type": "function_call",
-                                    "name": "tool",
-                                    "arguments": {"blob": "x" * (400 * 1024)},
-                                },
-                                "ts": now - 20,
-                            }
-                        ),
-                        json.dumps({"type": "response_item", "payload": {"type": "reasoning"}, "ts": now - 10}),
+                        json.dumps({"type": "session", "id": "current"}),
+                        json.dumps({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "real turn"}]}, "ts": user_ts}),
+                        json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "name": "tool", "arguments": {"blob": "x" * (400 * 1024)}}]}, "ts": now - 20}),
+                        json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "thinking", "thinking": ""}]}, "ts": now - 10}),
                     ]
                 )
                 + "\n",
@@ -889,9 +867,7 @@ class TestSessionSidebarPriority(unittest.TestCase):
             self.assertEqual(rows[0]["tmux_window"], "current-abcd12")
 
     def test_list_sessions_falls_back_to_log_run_settings(self) -> None:
-        # Real ``_read_run_settings_from_log`` probe + a real log file carrying
-        # a ``turn_context`` payload: run-settings backfill fills model and
-        # reasoning effort. No module-global patch.
+        # Real Pi model/thinking rows backfill settings without a module-global patch.
         with TemporaryDirectory() as td:
             store = _store(Path(td))
             lock = threading.Lock()
@@ -901,8 +877,9 @@ class TestSessionSidebarPriority(unittest.TestCase):
             log_path.write_text(
                 "\n".join(
                     [
-                        '{"type":"session_meta","payload":{"id":"current","cwd":"/tmp/current","timestamp":"2026-03-17T00:00:00Z"}}',
-                        '{"type":"turn_context","payload":{"model":"gpt-5.4","reasoning_effort":"high"}}',
+                        '{"type":"session","id":"current","cwd":"/tmp/current","timestamp":"2026-03-17T00:00:00Z"}',
+                        '{"type":"model_change","provider":"openai","modelId":"gpt-5.4"}',
+                        '{"type":"thinking_level_change","thinkingLevel":"high"}',
                     ]
                 )
                 + "\n",
@@ -917,7 +894,7 @@ class TestSessionSidebarPriority(unittest.TestCase):
             self.assertEqual(rows[0]["model"], "gpt-5.4")
             self.assertEqual(rows[0]["reasoning_effort"], "high")
 
-    def test_list_sessions_replays_codex_turn_context_over_launch_metadata(self) -> None:
+    def test_list_sessions_replays_pi_settings_over_launch_metadata(self) -> None:
         with TemporaryDirectory() as td:
             store = _store(Path(td))
             lock = threading.Lock()
@@ -926,8 +903,9 @@ class TestSessionSidebarPriority(unittest.TestCase):
             log_path.write_text(
                 "\n".join(
                     [
-                        '{"type":"session_meta","payload":{"id":"current","cwd":"/tmp/current","model":"launch-model","reasoning_effort":"low"}}',
-                        '{"type":"turn_context","payload":{"model":"turn-model","reasoning_effort":"high"}}',
+                        '{"type":"session","id":"current","cwd":"/tmp/current"}',
+                        '{"type":"model_change","provider":"openai","modelId":"turn-model"}',
+                        '{"type":"thinking_level_change","thinkingLevel":"high"}',
                     ]
                 )
                 + "\n",
@@ -946,7 +924,7 @@ class TestSessionSidebarPriority(unittest.TestCase):
                 self.assertEqual(rows[0]["model"], "turn-model")
                 self.assertEqual(rows[0]["reasoning_effort"], "high")
 
-    def test_list_sessions_replays_cc_assistant_model_over_launch_metadata(self) -> None:
+    def test_list_sessions_replays_pi_model_over_launch_metadata(self) -> None:
         with TemporaryDirectory() as td:
             store = _store(Path(td))
             lock = threading.Lock()
@@ -955,8 +933,8 @@ class TestSessionSidebarPriority(unittest.TestCase):
             log_path.write_text(
                 "\n".join(
                     [
-                        '{"type":"assistant","message":{"role":"assistant","model":"launch-model","content":[{"type":"text","text":"first"}]}}',
-                        '{"type":"assistant","message":{"role":"assistant","model":"observed-model","content":[{"type":"text","text":"latest"}]}}',
+                        '{"type":"model_change","provider":"openai","modelId":"launch-model"}',
+                        '{"type":"model_change","provider":"openai","modelId":"observed-model"}',
                     ]
                 )
                 + "\n",
@@ -965,7 +943,7 @@ class TestSessionSidebarPriority(unittest.TestCase):
 
             for session_id in ("current", "replayed"):
                 current = _session(sid=session_id, start_ts=now - 100, last_chat_ts=now - 5)
-                current.agent_backend = "cc"
+                current.agent_backend = "pi"
                 current.log_path = log_path
                 current.model = "launch-model"
                 current.reasoning_effort = "max"

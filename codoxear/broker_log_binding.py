@@ -8,20 +8,13 @@ from codoxear.agent_backend import get_agent_backend, normalize_agent_backend
 from codoxear.broker_turn_state import State
 from codoxear.broker_turn_state import _clear_pi_error_probe
 from codoxear.broker_turn_state import _close_turn_state
-from codoxear.broker_turn_state import _hint_seen_in_new_text
 from codoxear.broker_turn_state import mark_backend_ready
-from codoxear.cc_log import cc_current_turn_state_before as _cc_current_turn_state_before
 from codoxear.pi_log import PiPendingToolCallId as _PiPendingToolCallId
 from codoxear.pi_log import pi_complete_jsonl_offset_before as _pi_complete_jsonl_offset_before
 from codoxear.pi_log import pi_current_turn_ends_in_error_before as _pi_current_turn_ends_in_error_before
 from codoxear.pi_log import pi_current_turn_state_before as _pi_current_turn_state_before
 from codoxear.util import _paths_match
-from codoxear.util import find_session_log_for_session_id as _find_session_log_for_session_id
-from codoxear.util import is_subagent_session_meta as _is_subagent_session_meta
 from codoxear.util import read_session_meta_payload as _read_session_meta_payload
-from codoxear.util import subagent_parent_thread_id as _subagent_parent_thread_id
-
-_DETACH_TRIGGER_PHRASES: dict[str, tuple[str, ...]] = {"codex": ("To continue this session, run ",)}
 
 
 @dataclass(frozen=True)
@@ -42,55 +35,6 @@ class BrokerLogSeed:
 class BrokerLogStateApplyResult:
     have_sock: bool
     previous_log_path: Path | None
-
-
-@dataclass(frozen=True)
-class CcFallbackLog:
-    session_id: str
-    log_path: Path
-
-
-FindNewSessionLogFunc = Callable[..., tuple[str, Path] | None]
-
-
-def cc_fallback_session_log(
-    *,
-    sessions_dir: Path,
-    cwd: str,
-    after_ts: float,
-    preexisting: set[Path],
-    exclude_paths: set[Path],
-    find_new_session_log_func: FindNewSessionLogFunc,
-) -> CcFallbackLog | None:
-    """Discover a freshly-written CC session log when the proc-fd scan misses it.
-
-    Claude Code does not expose Pi's active-session bridge, so the broker falls
-    back to scanning ``~/.claude/projects`` for a new log. The cwd-scoped lookup
-    can miss even though the transcript exists on disk: a login shell
-    profile/rc may ``cd`` before ``exec`` so Claude records a different cwd than
-    the broker's ``--cwd``, and a third-party gateway may omit the per-row cwd
-    field entirely. The on-disk log is still the session transcript and must be
-    bound, so after the cwd-scoped lookup misses we retry without cwd. The
-    preexisting snapshot, the ``after_ts`` freshness window and the
-    single-match rule inside ``find_new_session_log`` keep disambiguation
-    honest: an ambiguous bind (two concurrent fresh logs) returns None rather
-    than guessing.
-    """
-    for query_cwd in (cwd, None):
-        found = find_new_session_log_func(
-            sessions_dir=sessions_dir,
-            agent_backend="cc",
-            cwd=query_cwd,
-            after_ts=after_ts,
-            preexisting=preexisting,
-            exclude_paths=exclude_paths,
-            timeout_s=0.0,
-        )
-        if found is None:
-            continue
-        sid, log_path = found
-        return CcFallbackLog(session_id=sid, log_path=log_path)
-    return None
 
 
 def _resolve_broker_log_binding(
@@ -116,21 +60,6 @@ def _resolve_broker_log_binding(
     payload = _read_session_meta_payload(lp, agent_backend=backend, timeout_s=1.5)
     if not payload:
         return None
-    if adapter.capabilities.coerce_main_thread_log and _is_subagent_session_meta(payload):
-        parent = _subagent_parent_thread_id(payload)
-        if not parent:
-            return None
-        parent_log = _find_session_log_for_session_id(sessions_dir, parent, agent_backend=backend)
-        if not parent_log:
-            return None
-        parent_payload = _read_session_meta_payload(parent_log, agent_backend=backend, timeout_s=0.2)
-        if not parent_payload:
-            return None
-        if _is_subagent_session_meta(parent_payload):
-            return None
-        lp = parent_log
-        payload = parent_payload
-
     sid = payload.get("id")
     if not isinstance(sid, str) or not sid:
         sid = session_id_from_rollout_path(lp)
@@ -220,9 +149,7 @@ def _detach_current_session_binding(st: "State") -> None:
 
 
 def _detach_trigger_seen(*, agent_backend: str, tail: str, cleaned: str) -> bool:
-    for phrase in _DETACH_TRIGGER_PHRASES.get(agent_backend, ()):
-        if _hint_seen_in_new_text(tail=tail, cleaned=cleaned, phrase=phrase):
-            return True
+    del agent_backend, tail, cleaned
     return False
 
 

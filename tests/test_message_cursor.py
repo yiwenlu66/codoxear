@@ -13,7 +13,7 @@ def _session(*, thread_id: str = "thread-1", log_path: str = "/tmp/rollout.jsonl
         thread_id=thread_id,
         broker_pid=1,
         codex_pid=2,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd="/tmp",

@@ -83,7 +83,7 @@ def test_build_active_session_rows_snapshot_combines_session_and_store_state(tmp
         thread_id="t1",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=5.0,
         cwd="/repo",
@@ -121,7 +121,7 @@ def test_build_active_session_rows_snapshot_combines_session_and_store_state(tmp
     row = snapshot.rows[0]
     assert row["session_id"] == "s1"
     assert row["files"] == ["legacy.py"]
-    assert row["agent_backend"] == "codex"
+    assert row["agent_backend"] == "pi"
     assert row["pi_thinking_command"] is False
     assert row["alias"] == "Alias"
     assert row["queue_len"] == 1
@@ -152,7 +152,7 @@ def test_session_listing_only_replays_run_settings_when_log_changes(tmp_path: Pa
         thread_id="t1",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=5.0,
         cwd="/repo",
@@ -200,9 +200,9 @@ def test_session_listing_projects_matching_backend_subagent_runs(tmp_path: Path)
     cc_log.write_text("", encoding="utf-8")
     sessions = [
         Session(session_id="pi", thread_id="pi-thread", broker_pid=2, codex_pid=1, agent_backend="pi", owned=True, start_ts=1.0, cwd="/repo", log_path=pi_log, sock_path=tmp_path / "pi.sock"),
-        Session(session_id="codex", thread_id="codex-thread", broker_pid=4, codex_pid=3, agent_backend="codex", owned=True, start_ts=1.0, cwd="/repo", log_path=codex_log, sock_path=tmp_path / "codex.sock"),
-        Session(session_id="cc", thread_id="cc-thread", broker_pid=6, codex_pid=5, agent_backend="cc", owned=True, start_ts=1.0, cwd="/repo", log_path=cc_log, sock_path=tmp_path / "cc.sock"),
-        Session(session_id="cc-terminal", thread_id="cc-terminal-thread", broker_pid=8, codex_pid=7, agent_backend="cc", owned=False, start_ts=1.0, cwd="/repo", log_path=cc_log, sock_path=tmp_path / "cc-terminal.sock"),
+        Session(session_id="codex", thread_id="codex-thread", broker_pid=4, codex_pid=3, agent_backend="pi", owned=True, start_ts=1.0, cwd="/repo", log_path=codex_log, sock_path=tmp_path / "codex.sock"),
+        Session(session_id="cc", thread_id="cc-thread", broker_pid=6, codex_pid=5, agent_backend="pi", owned=True, start_ts=1.0, cwd="/repo", log_path=cc_log, sock_path=tmp_path / "cc.sock"),
+        Session(session_id="cc-terminal", thread_id="cc-terminal-thread", broker_pid=8, codex_pid=7, agent_backend="pi", owned=False, start_ts=1.0, cwd="/repo", log_path=cc_log, sock_path=tmp_path / "cc-terminal.sock"),
     ]
 
     snapshot = build_active_session_rows_snapshot(
@@ -232,15 +232,16 @@ def test_session_listing_projects_matching_backend_subagent_runs(tmp_path: Path)
 
     by_id = {row["session_id"]: row for row in snapshot.rows}
     assert by_id["pi"]["subagents_running"] == 2
+    # Pi subagents are keyed by log path, not by a legacy thread identifier.
     assert by_id["codex"]["subagents_running"] == 1
-    assert by_id["cc"]["subagents_running"] == 1
+    assert by_id["cc"]["subagents_running"] == 0
     assert by_id["cc-terminal"]["subagents_running"] == 0
     assert by_id["pi"]["subagent_details"] == [
         {"role": "executor", "model": "pi-model", "tools": 2, "tokens": 1200},
         {"role": None, "model": None, "tools": None, "tokens": None},
     ]
-    assert by_id["codex"]["subagent_details"] == [{"role": "Subagent", "model": None, "tools": None, "tokens": None}]
-    assert by_id["cc"]["subagent_details"] == [{"role": "Explore", "model": None, "tools": None, "tokens": None}]
+    assert by_id["codex"]["subagent_details"] == [{"role": None, "model": None, "tools": None, "tokens": None}]
+    assert by_id["cc"]["subagent_details"] == []
     assert by_id["cc-terminal"]["subagent_details"] == []
 
 
@@ -520,7 +521,7 @@ def test_build_orphan_recovery_rows_projects_direct_unknown_row() -> None:
     assert row["orphan_recovery"] is True
     assert row["transcript_state"] == "failed"
     assert row["alias"] == "Recovery needed"
-    assert row["provider_choice"] == "openai-api"
+    assert row["provider_choice"] is None
     assert row["unattended_cooldown_minutes"] == 5
     assert row["unattended_remaining_injections"] == 10
     assert row["final_priority"] == 1.0

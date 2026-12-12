@@ -31,7 +31,7 @@ def _fresh_probe_cache():
 
 
 def _pi_launch_args(*extra: str) -> list[str]:
-    return [*build_backend_args(agent_backend="pi", spawn_cwd=Path("/tmp"), codex_trust_override="", model="m", reasoning_effort="high"), *extra]
+    return [*build_backend_args(agent_backend="pi", spawn_cwd=Path("/tmp"), model="m", reasoning_effort="high"), *extra]
 
 
 def test_pi_launch_and_resume_args_gain_approve_when_pi_supports_it() -> None:
@@ -83,11 +83,11 @@ def test_probe_runs_once_per_binary() -> None:
         assert (Path(td) / "pi.calls").read_text(encoding="utf-8").splitlines() == ["--help"]
 
 
-@pytest.mark.parametrize("backend", ["codex", "cc"])
+@pytest.mark.parametrize("backend", ["oar"])
 def test_other_backends_never_get_approve_and_never_probe(backend: str) -> None:
     with TemporaryDirectory() as td:
         cli = _fake_cli(Path(td), backend, "--approve")
-        args = build_backend_args(agent_backend=backend, spawn_cwd=Path("/tmp"), codex_trust_override="trust=1")
+        args = build_backend_args(agent_backend=backend, spawn_cwd=Path("/tmp"))
         resume = build_backend_resume_args(agent_backend=backend, resume_id="abc")
 
         assert _ensure_pi_approve_args(args=args, agent_backend=backend, agent_bin=str(cli)) == args
@@ -102,7 +102,7 @@ def test_broker_wrapper_applies_to_the_broker_backend_and_binary(monkeypatch) ->
         monkeypatch.setattr(broker_module, "AGENT_BIN", str(pi))
         assert broker_module._ensure_pi_approve_args(args=["--session", "s"]) == ["--session", "s", "--approve"]
 
-        monkeypatch.setattr(broker_module, "AGENT_BACKEND", "cc")
+        monkeypatch.setattr(broker_module, "AGENT_BACKEND", "oar")
         assert broker_module._ensure_pi_approve_args(args=["--resume", "s"]) == ["--resume", "s"]
 
 

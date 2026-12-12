@@ -48,32 +48,6 @@ def _pi_user(text):
     return {"type": "message", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
 
 
-def _cc_assistant(text, *, stop_reason="end_turn", tools=()):
-    content = []
-    for tool_id in tools:
-        content.append({"type": "tool_use", "id": tool_id, "name": "Read", "input": {}})
-    content.append({"type": "text", "text": text})
-    return {"type": "assistant", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "assistant", "stop_reason": stop_reason, "content": content}}
-
-
-def _cc_user(text):
-    return {"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "user", "content": text}}
-
-
-def _cc_tool_result(tool_id):
-    return {"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}}
-
-
-def _codex_message(text, *, phase="final_answer", via="event_msg"):
-    if via == "event_msg":
-        return {"type": "event_msg", "timestamp": "2026-01-01T00:00:00Z", "payload": {"type": "agent_message", "message": text, "phase": phase}}
-    return {
-        "type": "response_item",
-        "timestamp": "2026-01-01T00:00:01Z",
-        "payload": {"type": "message", "role": "assistant", "phase": phase, "content": [{"type": "output_text", "text": text}]},
-    }
-
-
 # Every synthetic row is timestamped 2026-01-01, so these epochs select the
 # feature-introduction rule directly: 0 makes every transcript "born after the
 # cutoff", a far-future value makes every existing transcript "historical".
@@ -200,14 +174,14 @@ class TestCompletedReplyCounting(unittest.TestCase):
         self.assertTrue(log.ack(log.cursor()))
         self.assertEqual(log.advance(), 0)
 
-    def test_migration_cutoff_preserves_cc_open_tool_context(self):
-        log = _Log(self.root, epoch_ts=None, backend="cc")
+    def test_migration_cutoff_preserves_pi_open_tool_context(self):
+        log = _Log(self.root, epoch_ts=None, backend="pi")
         epoch = log.store.epoch()
-        _write([{**_cc_user("look it up"), "timestamp": epoch - 2},
-                {**_cc_assistant("checking", stop_reason="tool_use", tools=("tool-1",)), "timestamp": epoch - 1},
-                {**_cc_assistant("still working"), "timestamp": epoch + 1},
-                {**_cc_tool_result("tool-1"), "timestamp": epoch + 2},
-                {**_cc_assistant("answer"), "timestamp": epoch + 3}], log.path)
+        _write([{**_pi_user("look it up"), "timestamp": epoch - 2},
+                {**_pi_assistant("checking", stop="toolUse", tools=1), "timestamp": epoch - 1},
+                {**_pi_assistant("still working", stop="toolUse"), "timestamp": epoch + 1},
+                {"type": "message", "timestamp": epoch + 2, "message": {"role": "toolResult", "toolCallId": "call-0", "content": []}},
+                {**_pi_assistant("answer"), "timestamp": epoch + 3}], log.path)
         self.assertEqual(log.advance(), 1)
 
     def test_pi_commentary_tool_use_and_thinking_are_not_unread(self):
@@ -247,38 +221,15 @@ class TestCompletedReplyCounting(unittest.TestCase):
         )
         self.assertEqual(log.advance(), 0)
 
-    def test_codex_duplicate_transport_rows_count_as_one_reply(self):
-        log = _Log(self.root, backend="codex", thread="codex-thread")
+    def test_pi_tool_turn_counts_only_the_final_reply(self):
+        log = _Log(self.root, backend="pi")
         log.advance()
-        log.append(_codex_message("the answer", via="event_msg"), _codex_message("the answer", via="response_item"))
-        self.assertEqual(log.advance(), 1)
-
-    def test_codex_commentary_phase_is_not_unread(self):
-        log = _Log(self.root, backend="codex", thread="codex-thread")
-        log.advance()
-        log.append(_codex_message("I will look at the files", phase="commentary"))
-        self.assertEqual(log.advance(), 0)
-
-    def test_cc_split_assistant_blocks_count_one_reply(self):
-        """CC writes one logical reply as a text row plus tool_use rows."""
-        log = _Log(self.root, backend="cc", thread="cc-thread")
-        log.advance()
-        log.append(_cc_user("read the file"))
-        log.append(_cc_assistant("Let me read that.", stop_reason="tool_use", tools=("tool-1",)))
-        log.append(_cc_tool_result("tool-1"))
+        log.append(_pi_user("read the file"))
+        log.append(_pi_assistant("Let me read that.", stop="toolUse", tools=1))
+        log.append({"type": "message", "message": {"role": "toolResult", "toolCallId": "call-0", "content": []}})
         self.assertEqual(log.advance(), 0, "a tool-use block opens a pending turn")
-        log.append(_cc_assistant("Here is the answer.", stop_reason="end_turn"))
+        log.append(_pi_assistant("Here is the answer."))
         self.assertEqual(log.advance(), 1)
-
-    def test_cc_end_turn_while_tool_pending_is_commentary(self):
-        log = _Log(self.root, backend="cc", thread="cc-thread")
-        log.advance()
-        log.append(_cc_user("go"), _cc_assistant("working", stop_reason="tool_use", tools=("tool-1",)))
-        log.advance()
-        # No tool_result yet: a text row that ends its message is still inside
-        # the pending tool turn, exactly as the transcript renders it.
-        log.append(_cc_assistant("almost", stop_reason="end_turn"))
-        self.assertEqual(log.advance(), 0)
 
     def test_subagent_commentary_rows_are_not_unread(self):
         log = _Log(self.root)
@@ -449,32 +400,22 @@ class TestReadHorizon(unittest.TestCase):
         self.assertEqual(log.advance(), 1)
 
 
-@pytest.mark.parametrize("backend", ["pi", "codex", "cc"])
 @pytest.mark.parametrize("acknowledged_replay", [False, True])
-def test_rotation_keeps_old_unread_but_does_not_resurrect_read_replay(tmp_path, backend, acknowledged_replay):
+def test_rotation_keeps_old_unread_but_does_not_resurrect_read_replay(tmp_path, acknowledged_replay):
+    backend = "pi"
     # Use the real search/discovery authority: the restart has not seen the
     # old binding, and the archived log may not yet have a stored horizon.
     thread = "12345678-1234-1234-1234-123456789abc"
-    root = tmp_path / ("projects" if backend == "cc" else "sessions")
+    root = tmp_path / "sessions"
     root.mkdir()
-    if backend == "codex":
-        old, current = (root / f"rollout-2026-01-0{i}T00-00-00-{thread}.jsonl" for i in (1, 2))
-    else:
-        old, current = (root / f"{name}.jsonl" for name in ("old", "current"))
+    old, current = (root / f"{name}.jsonl" for name in ("old", "current"))
 
     def rows(turn, ts):
-        if backend == "pi":
-            return [{**_pi_user(turn), "id": turn + "-user", "timestamp": ts},
-                    {**_pi_assistant("identical answer"), "id": turn + "-assistant", "timestamp": ts + 1}]
-        if backend == "cc":
-            return [{**_cc_user(turn), "uuid": turn + "-user", "sessionId": thread, "timestamp": ts},
-                    {**_cc_assistant("identical answer"), "uuid": turn + "-assistant", "sessionId": thread, "timestamp": ts + 1}]
-        return [{"type": "event_msg", "timestamp": ts, "payload": {"type": "user_message", "message": turn}},
-                {**_codex_message("identical answer"), "timestamp": ts + 1},
-                {**_codex_message("identical answer", via="response_item"), "timestamp": ts + 2}]
+        return [{**_pi_user(turn), "id": turn + "-user", "timestamp": ts},
+                {**_pi_assistant("identical answer"), "id": turn + "-assistant", "timestamp": ts + 1}]
 
     def header(ts):
-        return [{"type": "session", "id": thread, "timestamp": ts}] if backend == "pi" else []
+        return [{"type": "session", "id": thread, "timestamp": ts}]
 
     def advance(registry, path):
         return registry.advance_session(agent_backend=backend, thread_id=thread, log_path=path)
@@ -490,11 +431,9 @@ def test_rotation_keeps_old_unread_but_does_not_resurrect_read_replay(tmp_path, 
     if acknowledged_replay:
         assert advance(registry, old) == 1
         assert ack(registry, old, old.stat().st_size)
-    # Codex can replay the response_item without the event_msg copy, so use
-    # that path to exercise cross-generation aliases for one logical reply.
-    replay = ([history[0], history[-1]] if backend == "codex" else history) if acknowledged_replay else []
+    replay = history if acknowledged_replay else []
     # Native IDs distinguish separate turns even if their clocks coincide.
-    new_ts = 201 if backend == "codex" else 150
+    new_ts = 150
     _write(header(200) + replay + rows("new", new_ts), current)
     os.utime(current, (205, 205))
     expected = 1 if acknowledged_replay else 2
@@ -552,25 +491,6 @@ class TestCommittedHorizon(unittest.TestCase):
     def test_no_complete_record_yields_zero(self):
         self.path.write_text('{"a": 1', encoding="utf-8")
         self.assertEqual(committed_record_boundary(self.path, self.path.stat().st_size), 0)
-
-    def test_resumed_index_does_not_recount_a_horizon_straddling_reply(self):
-        """A Codex duplicate pair split by the horizon must count once."""
-        root = Path(self._tmp.name)
-        log = _Log(root, backend="codex", thread="codex-thread")
-        log.advance()
-        answer = "the answer" * 75_000  # Longer than lookbehind and scan chunk budgets.
-        log.append(_codex_message(answer, via="event_msg"))
-        self.assertEqual(log.advance(), 1)
-        between = log.cursor()
-        log.append(_codex_message(answer, via="response_item"))
-        log.ack(between)
-
-        restarted = UnreadRegistry(UnreadStore(root / "session_unread.json"))
-        self.assertEqual(
-            restarted.advance_session(agent_backend="codex", thread_id="codex-thread", log_path=log.path),
-            0,
-            "the duplicate transport copy is still the same reply",
-        )
 
 
 class TestStoreShape(unittest.TestCase):

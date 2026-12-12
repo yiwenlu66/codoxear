@@ -22,7 +22,7 @@ def _make_session(session_id: str, cwd: str) -> Session:
         thread_id=f"thread-{session_id}",
         broker_pid=1,
         codex_pid=2,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=cwd,

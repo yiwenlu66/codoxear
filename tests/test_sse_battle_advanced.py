@@ -30,6 +30,10 @@ from codoxear.message_routes import handle_messages_live_stream
 from codoxear.message_routes import handle_messages_tail
 from codoxear.server_main import ThreadingHTTPServer
 from codoxear.session_model import Session
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,7 +73,7 @@ class _BrokerSession:
             thread_id="sse-battle-thread",
             broker_pid=1,
             codex_pid=1,
-            agent_backend="codex",
+            agent_backend="pi",
             owned=False,
             start_ts=time.time(),
             cwd=str(root),

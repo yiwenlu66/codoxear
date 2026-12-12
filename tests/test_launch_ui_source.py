@@ -21,15 +21,19 @@ def eval_launch_ui() -> dict:
         vm.createContext(ctx);
         for (const source of {json.dumps(programs)}) vm.runInContext(source, ctx);
         const launch = ctx.window.CodoxearLaunch;
-        launch.rememberBackendChoice("claude-code");
+        const stale = ["codex", "cc"].map(value => {{
+          localStorage.setItem("codoxear.newSessionBackend", value);
+          return launch.loadRememberedBackendChoice();
+        }});
         launch.rememberProviderModelChoice("pi", "anthropic", "claude-haiku-4-5");
         process.stdout.write(JSON.stringify({{
-          rememberedBackend: launch.loadRememberedBackendChoice(),
+          stale,
+          tabs: launch.backendMetadata().map(item => item.display_name),
+          partialTabs: launch.backendMetadata({{ backend_metadata: [{{ name: "pi", display_name: "Pi" }}, {{ name: "cc", display_name: "Claude" }}] }}).map(item => item.display_name),
           rememberedModel: launch.loadRememberedProviderModelChoice("pi"),
           pi: launch.providerChoiceToSettings("anthropic", "pi"),
-          codex: launch.providerChoiceToSettings("openai-api", "codex"),
-          cc: launch.providerChoiceToSettings("anthropic", "cc"),
-          logo: launch.agentBackendLogoPath("cc"),
+          oar: launch.providerChoiceToSettings("anthropic", "oar"),
+          logo: launch.agentBackendLogoPath("oar"),
           modelLabel: launch.providerModelDisplay("gpt-5.4", "crs", {{hasProviderChoices:true}}),
           redacted: launch.redactedLaunchErrorText("API_TOKEN=secret Authorization: Bearer tokenvalue"),
         }}));
@@ -41,11 +45,12 @@ def eval_launch_ui() -> dict:
 
 def test_launch_ui_projects_backend_choices_and_safe_labels() -> None:
     result = eval_launch_ui()
-    assert result["rememberedBackend"] == "cc"
+    assert result["stale"] == ["pi", "pi"]
+    assert result["tabs"] == ["Pi", "OAR"]
+    assert result["partialTabs"] == ["Pi", "OAR"]
     assert result["rememberedModel"] == "anthropic/claude-haiku-4-5"
     assert result["pi"] == {"model_provider": "anthropic", "preferred_auth_method": None}
-    assert result["codex"] == {"model_provider": "openai", "preferred_auth_method": "apikey"}
-    assert result["cc"] == {"model_provider": None, "preferred_auth_method": None}
-    assert result["logo"] == "http://host/codoxear/static/logos/cc.svg?v=v1"
+    assert result["oar"] == {"model_provider": None, "preferred_auth_method": None}
+    assert result["logo"] == "http://host/codoxear/static/logos/oar.svg?v=v1"
     assert result["modelLabel"] == "crs/gpt-5.4"
     assert result["redacted"] == "API_TOKEN=[redacted] Authorization: [redacted]"
