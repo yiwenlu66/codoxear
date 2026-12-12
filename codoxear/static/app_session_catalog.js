@@ -11,7 +11,7 @@
 
 const INITIAL_DEFAULTS = Object.freeze({
   default_backend: "pi",
-  backends: Object.freeze({ codex: null, pi: null, cc: null }),
+  backends: Object.freeze({ pi: null, oar: null }),
 });
 
 const INITIAL_STATE = Object.freeze({

@@ -264,10 +264,6 @@ const global = window;
       function sidebarEffortCode(effort, agentBackend) {
         const normalized = typeof effort === "string" ? effort.trim().toLowerCase() : "";
         const code = SIDEBAR_REASONING_EFFORT_CODES[normalized] || "";
-        // Claude Code logs carry no effort evidence: the value is launch-time
-        // metadata, not verified current state, so mark it instead of
-        // presenting it as live.
-        if (agentBackend === "cc" && code) return `${code}*`;
         return code;
       }
 
@@ -374,14 +370,8 @@ const global = window;
       function sessionAgentBackend(session, defaultsSource = null) {
         return CodoxearLaunch.sessionAgentBackend(session, defaultsSource);
       }
-      function legacyCodexLaunchDefaults(seed = {}) {
-        return CodoxearLaunch.legacyCodexLaunchDefaults(seed);
-      }
       function emptyPiLaunchDefaults(seed = {}) {
         return CodoxearLaunch.emptyPiLaunchDefaults(seed);
-      }
-      function emptyCcLaunchDefaults(seed = {}) {
-        return CodoxearLaunch.emptyCcLaunchDefaults(seed);
       }
       function redactedLaunchErrorText(value) {
         return CodoxearLaunch.redactedLaunchErrorText(value);
@@ -398,7 +388,7 @@ const global = window;
         return CodoxearSessionHelpers.sessionIsFast(s);
       }
 
-      function providerChoiceToSettings(choice, agentBackend = "codex", defaultsSource = null) {
+      function providerChoiceToSettings(choice, agentBackend = "pi", defaultsSource = null) {
         return CodoxearLaunch.providerChoiceToSettings(choice, agentBackend, defaultsSource);
       }
       function sessionProviderChoice(session, defaultsSource = null) {
@@ -621,8 +611,8 @@ const global = window;
         sessionLaunchPending, sessionHasUnknownSend, sessionIsOrphanRecovery,
         sessionHasOrphanQueueRecovery, sidebarSessionEntries,
         sidebarRenderSignature, sessionSelectable, diagnosticsProviderDisplay, diagnosticsCopyText, codoxearPolling: CodoxearPolling, codoxearNetwork: CodoxearNetwork, copyConversationFailureToast, normalizeAgentBackendName,
-        agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend, legacyCodexLaunchDefaults,
-        emptyPiLaunchDefaults, emptyCcLaunchDefaults, redactedLaunchErrorText, sessionLaunchLabel,
+        agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend,
+        emptyPiLaunchDefaults, redactedLaunchErrorText, sessionLaunchLabel,
         sessionIsFast, providerChoiceToSettings, sessionProviderChoice, fmtRelativeAge, sessionTitleWithId, stripPathLocationSuffix,
         isTextFileKind, isDiffableFileKind, blockedFileMessage, formatPriorityOffset,
         normalizeDraftFilePath, filePickerSectionLabel,

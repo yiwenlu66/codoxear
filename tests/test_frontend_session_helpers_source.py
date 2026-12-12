@@ -58,7 +58,7 @@ def eval_session_helpers() -> dict:
           fast: helpers.sessionIsFast(sessions[3]),
           notFast: helpers.sessionIsFast({{ service_tier: "standard" }}),
           diagnosticsPiProvider: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "chatgpt" }}, "pi"),
-          diagnosticsCcProvider: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "anthropic" }}, "cc"),
+          diagnosticsCcProvider: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "anthropic" }}, "oar"),
           diagnosticsCodexProvider: helpers.diagnosticsProviderDisplay({{ model_provider: "openai", provider_choice: "chatgpt" }}, "codex"),
           diagnosticsCopyText: helpers.diagnosticsCopyText("sid-1", [["CWD", "/tmp/repo"], ["Empty", ""]]),
           queueModern: helpers.normalizeQueueItems({{ items: [

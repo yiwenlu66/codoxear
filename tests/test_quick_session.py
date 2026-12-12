@@ -231,19 +231,20 @@ await scenario('select','/other');
 def test_backend_metadata_drives_launch_helpers():
     run(r"""
       const source={backend_metadata:[{name:'pi',display_name:'Pi',logo_path:'/static/pi.svg'},
-        {name:'future',display_name:'Future agent',logo_path:'/static/future.svg'}],
-        backends:{future:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
-      assert.equal(L.normalizeAgentBackendName('future',source),'future');
-      assert.equal(L.agentBackendDisplayName('future',source),'Future agent');
-      assert.equal(L.agentBackendLogoPath('future',source),'/static/future.svg');
-      assert.equal(L.defaultsForAgentBackend('future',source).model,'m');
-      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','codex','cc']);
+        {name:'oar',display_name:'OAR',logo_path:'/static/oar.svg'}],
+        backends:{oar:{model:'m',provider_choices:[],reasoning_efforts:['low']}}};
+      assert.equal(L.normalizeAgentBackendName('oar',source),'oar');
+      assert.equal(L.normalizeAgentBackendName('codex',source),'pi');
+      assert.equal(L.agentBackendDisplayName('oar',source),'OAR');
+      assert.equal(L.agentBackendLogoPath('oar',source),'/static/oar.svg');
+      assert.equal(L.defaultsForAgentBackend('oar',source).model,'m');
+      assert.deepEqual(Array.from(L.backendMetadata({}),x=>x.name),['pi','oar']);
     """)
 
 
 def test_oar_dialog_and_quick_launch_are_headless_and_providerless():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backend_metadata = L.backendMetadata();
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', provider_choices:[], reasoning_efforts:[], supports_fast:false, supports_tmux:false};
 assert.equal(L.normalizeAgentBackendName(' OAR ',defaults),'oar');
 assert.equal(L.defaultsForAgentBackend('oar',defaults),defaults.backends.oar);
@@ -251,15 +252,15 @@ const h=dialogHarness(); h.setResult(42); h.controller.open({cwd:'/tmp/project'}
 const tabs=()=>nodes.get('newSessionBackendTabs').children;
 const runtime=nodes.get('newSessionOarRuntime');
 const model=nodes.get('newSessionModelInput');
-assert.deepEqual(tabs().map(x=>x.title), ['Pi','Codex','Claude','OAR']);
+assert.deepEqual(tabs().map(x=>x.title), ['Pi','OAR']);
 assert.equal(nodes.get('newSessionBackendName').textContent,'Pi');
-for(const title of ['Pi','Codex','Claude']) {
+for(const title of ['Pi']) {
   tabs().find(x=>x.title===title).onclick();
   assert.equal(runtime.style.display,'none');
   assert.equal(model.role,'combobox');
 }
-assert.equal(tabs()[3].children[0].src,'/static/logos/oar.svg');
-tabs()[3].onclick();
+assert.equal(tabs()[1].children[0].src,'/static/logos/oar.svg');
+tabs()[1].onclick();
 assert.equal(runtime.style.display,'');
 const selector=nodes.get('newSessionOarRuntimeSelect');
 assert.equal(selector.value,'antigravity');
@@ -288,7 +289,7 @@ await quick.resolve(); await starting;
 
 def test_oar_launch_posts_selected_runtime_without_codex_defaults():
     run(r"""
-defaults.backend_metadata = [...L.backendMetadata(), {name:'oar', display_name:'OAR', logo_path:'/static/logos/oar.svg'}];
+defaults.backend_metadata = L.backendMetadata();
 defaults.backends.oar = {agent_backend:'oar', oar_runtime:'antigravity', supports_fast:false, supports_tmux:false};
 const requests=[];
 const deps={sessionCatalog:catalog, sessionState:state,
@@ -304,18 +305,18 @@ const lifecycle=ctx.window.CodoxearSessionLifecycle.createSessionLifecycleContro
 const start=(backend,model,effort,runtime)=>lifecycle.spawnSessionWithCwd('/tmp/project',null,null,'','',model,effort,true,true,null,backend,noop,runtime);
 assert.equal(await start('oar','',''), 5);
 assert.equal(await start('oar','org/model','CustomEffort','claude'), 5);
-assert.equal(await start('codex','gpt','High'), 5);
+assert.equal(await start('pi','gpt','High'), 5);
 assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
   {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'antigravity'},
   {cwd:'/tmp/project',agent_backend:'oar',oar_runtime:'claude',model:'org/model',reasoning_effort:'CustomEffort'},
-  {cwd:'/tmp/project',agent_backend:'codex',model_provider:'openai',preferred_auth_method:'chatgpt',model:'gpt',reasoning_effort:'high',service_tier:'fast',create_in_tmux:true},
+  {cwd:'/tmp/project',agent_backend:'pi',model:'gpt',reasoning_effort:'high',create_in_tmux:true},
 ]);
 """)
 
 
 def test_oar_runtime_picker_metadata_effort_and_persistence_reach_quick_launch():
     run(r"""
-defaults.backend_metadata=[...L.backendMetadata(),{name:'oar',display_name:'OAR'}];
+defaults.backend_metadata=L.backendMetadata();
 const rows=L.oarRuntimeChoices().map(row=>({...row,available:row.id==='codex'}));
 defaults.backends.oar={oar_runtime:'codex',oar_runtimes:[rows[2],...rows.filter(row=>row.id!=='codex')],supports_fast:false,supports_tmux:false};
 const h=dialogHarness();h.setResult(10);h.controller.open({cwd:'/work',launchPreset:{...record,backend:'oar',model:'',reasoningEffort:'',oarRuntime:'codex'}});
@@ -361,7 +362,7 @@ def test_all_oar_runtime_names_and_legacy_launch_records_have_fallbacks():
 const names={antigravity:'Antigravity',claude:'Claude Code',codex:'Codex',codebuddy:'CodeBuddy',dsh:'DeepSeek Harness',grok:'Grok',kimi:'Kimi',opencode:'OpenCode',qoder:'Qoder',qwen:'Qwen'};
 for(const [id,label] of Object.entries(names))assert.equal(L.oarRuntimeDisplayName(id),label);
 assert.equal(L.oarRuntimeDisplayName('unknown'),'');
-defaults.backend_metadata=[...L.backendMetadata(),{name:'oar',display_name:'OAR'}];
+defaults.backend_metadata=L.backendMetadata();
 defaults.backends.oar={oar_runtime:'codex',supports_fast:false,supports_tmux:false,oar_runtimes:[{id:'codex',label:'Codex test metadata',available:true}]};
 assert.equal(L.oarRuntimeDisplayName('codex',defaults),'Codex test metadata');
 assert.equal(L.oarRuntimeDisplayName('claude',defaults),'Claude Code');

@@ -148,24 +148,23 @@ function resolveAppUrl(path) {
 
   const FALLBACK_BACKENDS = [
     { name: "pi", display_name: "Pi", logo_path: "/static/logos/pi.svg" },
-    { name: "codex", display_name: "Codex", logo_path: "/static/logos/codex.svg" },
-    { name: "cc", display_name: "Claude", logo_path: "/static/logos/cc.svg" },
+    { name: "oar", display_name: "OAR", logo_path: "/static/logos/oar.svg" },
   ];
 
   function backendMetadata(defaultsSource = null) {
     const metadata = defaultsSource && defaultsSource.backend_metadata;
-    return Array.isArray(metadata) && metadata.length ? metadata : FALLBACK_BACKENDS;
+    const supported = Array.isArray(metadata) ? metadata.filter((item) => item && (item.name === "pi" || item.name === "oar")) : [];
+    return supported.length ? supported : FALLBACK_BACKENDS;
   }
 
   function normalizeAgentBackendName(value, defaultsSource = null) {
     const raw = String(value || "").trim().toLowerCase();
-    const canonical = raw === "claude" || raw === "claude-code" ? "cc" : raw;
-    return backendMetadata(defaultsSource).some((item) => item.name === canonical) ? canonical : "codex";
+    return backendMetadata(defaultsSource).some((item) => item.name === raw) ? raw : "pi";
   }
 
   function agentBackendDisplayName(value, defaultsSource = null) {
     const backend = normalizeAgentBackendName(value, defaultsSource);
-    return backendMetadata(defaultsSource).find((item) => item.name === backend)?.display_name || "Codex";
+    return backendMetadata(defaultsSource).find((item) => item.name === backend)?.display_name || "Pi";
   }
 
   function versionedStaticAssetPath(path) {
@@ -182,30 +181,8 @@ function resolveAppUrl(path) {
   }
 
   function sessionAgentBackend(s, defaultsSource = null) {
-    if (!s || typeof s !== "object") return "codex";
+    if (!s || typeof s !== "object") return "pi";
     return normalizeAgentBackendName(s.agent_backend, defaultsSource);
-  }
-
-  function legacyCodexLaunchDefaults(seed = {}) {
-    const raw = seed && typeof seed === "object" ? seed : {};
-    const modelProviders = Array.isArray(raw.model_providers) ? raw.model_providers.slice() : ["chatgpt", "openai-api"];
-    if (!modelProviders.includes("chatgpt")) modelProviders.unshift("chatgpt");
-    if (!modelProviders.includes("openai-api")) modelProviders.splice(Math.min(1, modelProviders.length), 0, "openai-api");
-    return {
-      agent_backend: "codex",
-      model_provider: typeof raw.model_provider === "string" ? raw.model_provider : "openai",
-      preferred_auth_method: typeof raw.preferred_auth_method === "string" ? raw.preferred_auth_method : "chatgpt",
-      provider_choice: typeof raw.provider_choice === "string" ? raw.provider_choice : "chatgpt",
-      provider_choices: modelProviders,
-      model: typeof raw.model === "string" ? raw.model : null,
-      models: Array.isArray(raw.models) ? raw.models.slice() : [],
-      model_providers: modelProviders,
-      provider_models: raw.provider_models && typeof raw.provider_models === "object" ? raw.provider_models : null,
-      reasoning_effort: typeof raw.reasoning_effort === "string" ? raw.reasoning_effort : "high",
-      reasoning_efforts: Array.isArray(raw.reasoning_efforts) ? raw.reasoning_efforts.slice() : ["xhigh", "high", "medium", "low"],
-      service_tier: typeof raw.service_tier === "string" ? raw.service_tier : "flex",
-      supports_fast: raw.supports_fast !== false,
-    };
   }
 
   function emptyPiLaunchDefaults(seed = {}) {
@@ -229,40 +206,12 @@ function resolveAppUrl(path) {
     };
   }
 
-  function emptyCcLaunchDefaults(seed = {}) {
-    const raw = seed && typeof seed === "object" ? seed : {};
-    const modelChoices = Array.isArray(raw.models) ? raw.models.slice() : [];
-    return {
-      agent_backend: "cc",
-      model_provider: null,
-      preferred_auth_method: null,
-      provider_choice: null,
-      provider_choices: [],
-      model: typeof raw.model === "string" ? raw.model : null,
-      models: modelChoices,
-      reasoning_effort: typeof raw.reasoning_effort === "string" ? raw.reasoning_effort : "medium",
-      reasoning_efforts: Array.isArray(raw.reasoning_efforts) ? raw.reasoning_efforts.slice() : ["low", "medium", "high", "xhigh", "max", "auto"],
-      reasoning_efforts_by_model: raw.reasoning_efforts_by_model && typeof raw.reasoning_efforts_by_model === "object" ? raw.reasoning_efforts_by_model : {},
-      service_tier: null,
-      supports_fast: false,
-    };
-  }
-
   function defaultsForAgentBackend(backend, defaultsSource = null) {
     const normalized = normalizeAgentBackendName(backend, defaultsSource);
     const raw = defaultsSource && typeof defaultsSource === "object" ? defaultsSource : {};
-    if (raw.backends && typeof raw.backends === "object") {
-      const item = raw.backends[normalized];
-      if (item && typeof item === "object") {
-        if (normalized === "pi") return emptyPiLaunchDefaults(item);
-        if (normalized === "cc") return emptyCcLaunchDefaults(item);
-        if (normalized === "codex") return legacyCodexLaunchDefaults(item);
-        return item;
-      }
-    }
-    if (normalized === "pi") return emptyPiLaunchDefaults();
-    if (normalized === "cc") return emptyCcLaunchDefaults();
-    return legacyCodexLaunchDefaults(raw);
+    const item = raw.backends && typeof raw.backends === "object" ? raw.backends[normalized] : null;
+    if (normalized === "pi") return emptyPiLaunchDefaults(item || {});
+    return item && typeof item === "object" ? item : {};
   }
 
   function providerChoicesForBackend(backend, defaultsSource = null) {
@@ -303,28 +252,15 @@ function resolveAppUrl(path) {
     return !!defaultsForAgentBackend(backend, defaultsSource).supports_fast;
   }
 
-  function providerChoiceToSettings(choice, agentBackend = "codex", defaultsSource = null) {
+  function providerChoiceToSettings(choice, agentBackend = "pi", defaultsSource = null) {
     const backend = normalizeAgentBackendName(agentBackend, defaultsSource);
-    const rawChoice = String(choice || "").trim();
-    if (backend === "pi") return { model_provider: rawChoice || null, preferred_auth_method: null };
-    if (backend === "cc" || backend === "oar") return { model_provider: null, preferred_auth_method: null };
-    const codexChoice = rawChoice || "chatgpt";
-    if (codexChoice === "chatgpt") return { model_provider: "openai", preferred_auth_method: "chatgpt" };
-    if (codexChoice === "openai-api") return { model_provider: "openai", preferred_auth_method: "apikey" };
-    return { model_provider: codexChoice, preferred_auth_method: "apikey" };
+    const provider = String(choice || "").trim();
+    return { model_provider: backend === "pi" ? provider || null : null, preferred_auth_method: null };
   }
 
   function sessionProviderChoice(s, defaultsSource = null) {
-    if (!s || typeof s !== "object") return "chatgpt";
-    const backend = sessionAgentBackend(s, defaultsSource);
-    const provider = typeof s.model_provider === "string" ? s.model_provider.trim() : "";
-    if (backend === "pi") return provider;
-    if (backend === "cc" || backend === "oar") return "";
-    const explicit = typeof s.provider_choice === "string" ? s.provider_choice.trim() : "";
-    if (explicit) return explicit;
-    const auth = typeof s.preferred_auth_method === "string" ? s.preferred_auth_method.trim() : "";
-    if (provider === "openai") return auth === "chatgpt" ? "chatgpt" : "openai-api";
-    return provider || "chatgpt";
+    if (!s || typeof s !== "object" || sessionAgentBackend(s, defaultsSource) === "oar") return "";
+    return typeof s.model_provider === "string" ? s.model_provider.trim() : "";
   }
 
   function modelOptionMatches(option, query) {
@@ -353,4 +289,4 @@ function resolveAppUrl(path) {
     return text;
   }
 
-export { oarRuntimeChoices, resolveOarRuntime, loadRememberedOarRuntime, rememberOarRuntime, oarRuntimeDisplayName, loadLastLaunch, rememberLastLaunch, lastProviderKey, lastProviderModelKey, loadRememberedBackendChoice, rememberBackendChoice, loadRememberedProviderChoice, rememberProviderChoice, loadRememberedProviderModelChoice, rememberedProviderModelAbsentChoice, rememberProviderModelChoice, backendMetadata, normalizeAgentBackendName, agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend, legacyCodexLaunchDefaults, emptyPiLaunchDefaults, emptyCcLaunchDefaults, defaultsForAgentBackend, providerChoicesForBackend, reasoningChoicesForBackend, backendSupportsFast, providerChoiceToSettings, sessionProviderChoice, modelOptionMatches, providerModelDisplay, redactedLaunchErrorText };
+export { oarRuntimeChoices, resolveOarRuntime, loadRememberedOarRuntime, rememberOarRuntime, oarRuntimeDisplayName, loadLastLaunch, rememberLastLaunch, lastProviderKey, lastProviderModelKey, loadRememberedBackendChoice, rememberBackendChoice, loadRememberedProviderChoice, rememberProviderChoice, loadRememberedProviderModelChoice, rememberedProviderModelAbsentChoice, rememberProviderModelChoice, backendMetadata, normalizeAgentBackendName, agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend, emptyPiLaunchDefaults, defaultsForAgentBackend, providerChoicesForBackend, reasoningChoicesForBackend, backendSupportsFast, providerChoiceToSettings, sessionProviderChoice, modelOptionMatches, providerModelDisplay, redactedLaunchErrorText };

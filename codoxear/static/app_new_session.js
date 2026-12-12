@@ -425,18 +425,7 @@ function requireFunction(value, name) {
 
     function launchPresetProviderChoice(s) {
       if (!s || typeof s !== "object") return "";
-      const backendValue = CodoxearLaunch.sessionAgentBackend(s, defaultsSource());
-      const prov = typeof s.model_provider === "string" ? s.model_provider.trim() : "";
-      if (backendValue === "pi") return prov;
-      if (backendValue === "cc" || backendValue === "oar") return "";
-      const explicit = typeof s.provider_choice === "string" ? s.provider_choice.trim() : "";
-      if (explicit) return explicit;
-      if (!prov) return "";
-      if (backendValue === "codex" && prov === "openai") {
-        const auth = typeof s.preferred_auth_method === "string" ? s.preferred_auth_method.trim() : "";
-        return auth === "chatgpt" ? "chatgpt" : "openai-api";
-      }
-      return prov;
+      return CodoxearLaunch.sessionProviderChoice(s, defaultsSource());
     }
 
     function applyNewSessionLaunchPreset(sessionInfo) {
@@ -958,7 +947,7 @@ function requireFunction(value, name) {
     const sourceWorkspace = requireFunction(options.sourceWorkspace, "sourceWorkspace");
 
     let backend = "pi";
-    let provider = "chatgpt";
+    let provider = "";
     let reasoningEffort = "high";
     let oarRuntime = "";
     let fast = false;

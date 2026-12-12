@@ -10,7 +10,7 @@ import * as CodoxearLaunch from "./app_launch.js";
     // and this only explains what happened to the backend's own title.
     if (!propagation || typeof propagation !== "object" || propagation.ok === true) return "";
     const backend = String(propagation.backend || "").toLowerCase();
-    const label = backend === "pi" ? "Pi" : backend === "codex" ? "Codex" : backend === "cc" ? "Claude Code" : "the backend";
+    const label = backend === "pi" ? "Pi" : backend === "oar" ? "OAR" : "the backend";
     const reason = String(propagation.reason || "");
     if (reason === "unsupported") {
       return backend === "pi"
@@ -375,7 +375,7 @@ import * as CodoxearLaunch from "./app_launch.js";
       }
     }
 
-    async function spawnSessionWithCwd(cwd, resumeSessionId = null, worktreeBranch = null, sessionName = "", providerChoice = "chatgpt", model = "default", reasoningEffort = "high", fast = false, createInTmux = false, errorHandler = null, agentBackend = "codex", selectLaunchedSession = selectSession, oarRuntime = null) {
+    async function spawnSessionWithCwd(cwd, resumeSessionId = null, worktreeBranch = null, sessionName = "", providerChoice = "", model = "default", reasoningEffort = "high", fast = false, createInTmux = false, errorHandler = null, agentBackend = "pi", selectLaunchedSession = selectSession, oarRuntime = null) {
       if (!cwd || !String(cwd).trim()) {
         setToast("cwd unavailable");
         return null;

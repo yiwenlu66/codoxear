@@ -28,7 +28,7 @@ def eval_diagnostics_helpers() -> dict:
           piActual: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "openai-api" }}, "pi"),
           codexChoice: helpers.diagnosticsProviderDisplay({{ model_provider: "openai", provider_choice: "chatgpt" }}, "codex"),
           codexModelProviderFallback: helpers.diagnosticsProviderDisplay({{ model_provider: "openai", provider_choice: "   " }}, "codex"),
-          ccIgnored: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "anthropic" }}, "cc"),
+          ccIgnored: helpers.diagnosticsProviderDisplay({{ model_provider: "anthropic", provider_choice: "anthropic" }}, "oar"),
           nullRow: helpers.diagnosticsProviderDisplay(null, "codex"),
           copyText,
           copyTextWithInsertedSession,

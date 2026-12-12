@@ -42,7 +42,7 @@ def test_session_catalog_initial_field_inventory() -> None:
         "recentCwds": [],
         "newSessionDefaults": {
             "default_backend": "pi",
-            "backends": {"codex": None, "pi": None, "cc": None},
+            "backends": {"pi": None, "oar": None},
         },
         "tmuxAvailable": False,
     }

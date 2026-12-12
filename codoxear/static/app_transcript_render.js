@@ -880,11 +880,8 @@ function pendingMatchKey(s) {
   return CodoxearMessageIdentity.pendingMatchKey(s);
 }
 
-      function isTranscriptRenewalCommand(raw, sessionId = sessionState.get("selected")) {
-const session = sessionId ? getSessionIndex().get(sessionId) : null;
-if (!session || sessionAgentBackend(session) !== "codex") return false;
-return String(raw || "").trim() === "/new";
-      }
+      // Pi transcript renewal is detected at the log-identity boundary, not from input text.
+      function isTranscriptRenewalCommand() { return false; }
 
       function takePendingUserMatch(ev, sessionId = sessionState.get("selected"), { allowUntimedCommit = true } = {}) {
 const slot = getSessionTranscriptSlot(sessionId);
