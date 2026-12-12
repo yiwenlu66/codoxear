@@ -153,8 +153,9 @@ function resolveAppUrl(path) {
 
   function backendMetadata(defaultsSource = null) {
     const metadata = defaultsSource && defaultsSource.backend_metadata;
-    const supported = Array.isArray(metadata) ? metadata.filter((item) => item && (item.name === "pi" || item.name === "oar")) : [];
-    return supported.length ? supported : FALLBACK_BACKENDS;
+    return FALLBACK_BACKENDS.map((fallback) =>
+      (Array.isArray(metadata) && metadata.find((item) => item && item.name === fallback.name)) || fallback
+    );
   }
 
   function normalizeAgentBackendName(value, defaultsSource = null) {

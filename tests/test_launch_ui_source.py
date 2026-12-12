@@ -29,6 +29,7 @@ def eval_launch_ui() -> dict:
         process.stdout.write(JSON.stringify({{
           stale,
           tabs: launch.backendMetadata().map(item => item.display_name),
+          partialTabs: launch.backendMetadata({{ backend_metadata: [{{ name: "pi", display_name: "Pi" }}, {{ name: "cc", display_name: "Claude" }}] }}).map(item => item.display_name),
           rememberedModel: launch.loadRememberedProviderModelChoice("pi"),
           pi: launch.providerChoiceToSettings("anthropic", "pi"),
           oar: launch.providerChoiceToSettings("anthropic", "oar"),
@@ -46,6 +47,7 @@ def test_launch_ui_projects_backend_choices_and_safe_labels() -> None:
     result = eval_launch_ui()
     assert result["stale"] == ["pi", "pi"]
     assert result["tabs"] == ["Pi", "OAR"]
+    assert result["partialTabs"] == ["Pi", "OAR"]
     assert result["rememberedModel"] == "anthropic/claude-haiku-4-5"
     assert result["pi"] == {"model_provider": "anthropic", "preferred_auth_method": None}
     assert result["oar"] == {"model_provider": None, "preferred_auth_method": None}
