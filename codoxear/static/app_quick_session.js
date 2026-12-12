@@ -23,7 +23,10 @@ function createQuickSessionController(options = {}) {
 
   const launchChoice = () => CodoxearLaunch.loadLastLaunch(sessionCatalog.get("newSessionDefaults"), sessionCatalog.get("tmuxAvailable"));
   function description(record) {
-    return [CodoxearLaunch.agentBackendDisplayName(record.backend, sessionCatalog.get("newSessionDefaults")), record.model, record.reasoningEffort].filter(Boolean).join(" · ");
+    const defaults = sessionCatalog.get("newSessionDefaults");
+    return [CodoxearLaunch.agentBackendDisplayName(record.backend, defaults),
+      record.backend === "oar" ? CodoxearLaunch.oarRuntimeDisplayName(record.oarRuntime, defaults) : "",
+      record.model, record.reasoningEffort].filter(Boolean).join(" · ");
   }
   function pendingWorkspaceName(run) {
     return run && run.reserved && run.reserved.name ? run.reserved.name : "a fresh workspace";
@@ -92,7 +95,7 @@ function createQuickSessionController(options = {}) {
       changed();
       const identity = await spawnSession(run.reserved.cwd, null, null, run.reserved.name, r.providerChoice, r.model,
         r.reasoningEffort, r.fast, r.tmux, (error) => { errorText = error && error.message || errorText; },
-        r.backend, (id) => ready(run, id));
+        r.backend, (id) => ready(run, id), r.oarRuntime);
       if (pending !== run || disposed) return;
       if (!identity) { fail(run, errorText); return; }
       run.identity = identity;

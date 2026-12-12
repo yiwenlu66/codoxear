@@ -493,8 +493,11 @@ See README “System dependencies” for platform maps, commands and boundaries.
 
 `codoxear.agent_backend.SUPPORTED_AGENT_BACKENDS` orders registered adapters;
 `BackendCapabilities` on each adapter supplies protocol traits and launch
-metadata. The reserved `oar` adapter is not launchable and is excluded from
-`new_session_defaults.backend_metadata` and the launch tabs until its host is
-implemented. Chat row dispatch uses each adapter's `transcript_row_types`;
+metadata. OAR is exposed in `new_session_defaults.backend_metadata` and the
+launch tabs through its headless host adapter. Chat row dispatch uses each adapter's `transcript_row_types`;
 Pi's harness filtering still precedes its row projection. Backend-specific
 branches remain elsewhere and must not be assumed migrated.
+
+### OAR runtime selection
+
+`agent_backend/oar.py` owns the ten built-in non-Pi runtime specs and executable-only launch availability; the Node bridge resolves an explicit runtime submodule allowlist lazily. No OAR root import or CLI startup belongs on session listing. The dialog owns the selected runtime, `app_launch.js` owns its persisted labels/choices, and both full/Quick launches forward it through the lifecycle spawn seam. Empty model/effort means native runtime default. See AGENTS.md's OAR launch/host continuity contracts and behavioral tests in `test_oar_bridge.mjs`, `test_host.py`, `test_oar_launch_plan.py`, `test_launch_defaults.py`, and `test_quick_session.py`.
