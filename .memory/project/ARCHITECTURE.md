@@ -1,5 +1,7 @@
 # Codoxear Architecture
 
+Codoxear supports two backends: Pi (interactive TUI/broker and bridge) and OAR (headless host, ten selectable non-Pi runtimes including Codex and Claude Code).
+
 ## Frontend
 
 ### State ownership
@@ -266,7 +268,7 @@ dependencies are focused dataclass records
   idle detection, token snapshots (all backends).
 - `codoxear/pi_log.py` — Pi-specific session headers, text extraction,
   final-turn detection, run settings, context usage.
-- `codoxear/cc_log.py` — Claude Code log parsing.
+- `codoxear/oar_host.py` — headless OAR control and normalized event persistence.
 
 ### Voice delivery invariants
 

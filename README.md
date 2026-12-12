@@ -8,12 +8,10 @@ Unofficial mobile handoff for local CLI agent sessions.
 
 Codoxear runs a small web server on your computer and exposes a phone-friendly UI for continuing the same live CLI agent session from mobile. Your environment stays local (filesystem, tools, credentials). The phone is a view/controller.
 
-Currently supported agent backends:
+Codoxear has two backends:
 
-- Codex
-- Pi (default backend)
-- Claude Code (`cc` backend; launches the `claude` CLI)
-- OAR (experimental headless backend for Antigravity, Grok, Kimi, OpenCode, and 10+ more via [@botiverse/oar](https://www.npmjs.com/package/@botiverse/oar))
+- **Pi** (`pi`, default): interactive PTY/TUI broker or headless sessiond, with the Pi extension bridge for `/model`, `/effort`, `/new`, session-name sync and subagents; tmux sessions mirror the sidebar.
+- **OAR** (`oar`): headless web-owned sessions via [@botiverse/oar](https://www.npmjs.com/package/@botiverse/oar). The New Session runtime picker offers Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`), CodeBuddy (`codebuddy`), DeepSeek Harness (`dsh`), Grok (`grok`), Kimi (`kimi`), OpenCode (`opencode`), Qoder (`qoder`), and Qwen (`qwen`). Quick Session remembers the chosen runtime. Codex and Claude Code run through OAR, not dedicated PTY brokers.
 
 Name: "codoxear" = "codex dogear" (dog-ear a page so you can pick up where you left off), meaning you can seamlessly continue the same work from different devices.
 
@@ -36,7 +34,7 @@ Not supported:
 
 Requires Python 3.10+.
 
-Install the agent CLI you intend to use (`pi`, `codex`, or `claude`) separately. See [System dependencies](#system-dependencies) for feature-specific prerequisites and the optional doctor/provisioning helper.
+Install Pi or the OAR runtime CLI you intend to use separately. See [System dependencies](#system-dependencies) for feature-specific prerequisites and the optional doctor/provisioning helper.
 
 Install Codoxear (installs `codoxear-server`, `codoxear-broker`, `codoxear-sessiond`, `codoxear-doctor`, and `codoxear-pi-extension`):
 
@@ -55,39 +53,13 @@ Install Codoxear (installs `codoxear-server`, `codoxear-broker`, `codoxear-sessi
     - Default bind: `::` (IPv6, usually reachable on LAN)
     - Default port: `8743`
 
-3. Add separate wrappers for terminal-owned brokered sessions (zsh/bash function, not an alias):
-
-   Never wrap or replace `codex()` or `pi()` themselves. Web-owned sessions launch the underlying CLI directly, so wrapping the original command to call `codoxear-broker` can recurse back into the broker and create an unbounded session-spawn loop.
-
-   Add to `~/.zshrc` or `~/.bashrc`:
+3. For terminal-owned Pi sessions, add a separate wrapper to `~/.zshrc` or `~/.bashrc` (do not replace `pi` itself):
 
    ```sh
-   codox() {
-     codoxear-broker -- "$@"
-   }
-
-   piox() {
-     CODEX_WEB_AGENT_BACKEND=pi codoxear-broker -- "$@"
-   }
-
-   ccox() {
-     CODEX_WEB_AGENT_BACKEND=cc codoxear-broker -- "$@"
-   }
+   piox() { CODEX_WEB_AGENT_BACKEND=pi codoxear-broker -- "$@"; }
    ```
 
-   Restart your shell or `source` your rc file.
-
-4. Use `codox`, `piox`, and `ccox` for brokered sessions with the full Codoxear feature set. Leave plain `codex`, `pi`, and `claude` unwrapped. With the Pi extension installed, plain `pi` also appears in the sidebar's External section.
-
-   For a headless helper process without a foreground terminal wrapper, use `codoxear-sessiond` with the same backend environment convention, for example:
-
-   ```sh
-   codoxear-sessiond --cwd /path/to/repo
-   CODEX_WEB_AGENT_BACKEND=pi codoxear-sessiond --cwd /path/to/repo
-   CODEX_WEB_AGENT_BACKEND=cc codoxear-sessiond --cwd /path/to/repo
-   ```
-
-   Arguments after `--` are passed to the selected backend; do not repeat the backend executable name. `codoxear-sessiond` uses the same backend adapter launch options as web-owned sessions for Codex/Pi/Claude Code, writes the same socket metadata shape, and exposes the same control state schema (`busy`, `queue_len`, `token`, `interrupted_idle`) for server readiness and token projection. It is headless by design, so it does not preserve a foreground terminal UI.
+4. Use `piox` for brokered Pi sessions. Plain `pi` sessions also appear in External with the extension installed. `codoxear-sessiond --cwd /path/to/repo` starts a headless Pi helper with the same socket state, without a foreground TUI. OAR sessions start from the web UI.
 
 5. On your phone, open `http://<your-computer>:8743`, enter the password, and select the session.
 
@@ -99,9 +71,9 @@ Install Codoxear (installs `codoxear-server`, `codoxear-broker`, `codoxear-sessi
 
 ## OAR backend (experimental)
 
-Codoxear can run headless agent sessions through [OAR](https://www.npmjs.com/package/@botiverse/oar), a provider-independent control plane for 13+ agent CLIs (Antigravity `agy`, Grok, Kimi, OpenCode, Qwen Code, Qoder, CodeBuddy, DeepSeek Harness, Cursor, DSH, and more). One backend covers all of them with no per-harness log parsers.
+Codoxear runs the ten runtimes listed above through OAR without per-harness log parsers.
 
-- OAR sessions are **headless web-owned sessions** — there is no TUI to attach to. Pi sessions keep the full terminal broker experience; terminal-owned Codex/Claude Code brokers are unaffected.
+- OAR sessions are **headless web-owned sessions** — there is no TUI to attach to. Pi sessions keep the full terminal broker experience.
 - Sends return a definitive accepted/rejected answer (OAR `ControlOutcome`); the undelivered-prompt recovery machinery used for PTY backends never arms for OAR sessions.
 - Token usage: OAR reports cumulative totals where the runtime provides them (Antigravity reports context only); the token chip shows only what the runtime reports.
 - Resume works for Codoxear-started sessions after a restart via the snapshot store. Sessions created in the runtime's own TUI are not enumerable through OAR and are not offered.
@@ -111,7 +83,7 @@ Requirements: Node.js ≥ 24, a one-time `npm ci` in the installed package's `oa
 
 OAR's Antigravity adapter launches `agy acp` non-interactively with `--dangerously-skip-permissions`, so tool calls run unsupervised in the session workspace without interactive permission prompts.
 
-Architecture: `codoxear.oar_host` (Python) owns the control socket, sidecar metadata, and a transcript JSONL under `<app_dir>/sessions/oar/`, spawning `codoxear/oar_bridge/oar-bridge.mjs` (Node) as a child. The bridge imports the OAR runtime entry (never the root package), opens the session, and streams events to the host over NDJSON stdin/stdout. The host projects events into the same normalized transcript rows every backend writes, so the web UI, search, export, snapshot, and tmux mirror work unchanged.
+Architecture: `codoxear.oar_host` (Python) owns the control socket, sidecar metadata, and a transcript JSONL under `<app_dir>/sessions/oar/`, spawning `codoxear/oar_bridge/oar-bridge.mjs` (Node) as a child. The bridge imports the OAR runtime entry (never the root package), opens the session, and streams events to the host over NDJSON stdin/stdout. The host projects events into the same normalized transcript rows every backend writes, so the web UI, search, export, and snapshot work through the common projection.
 
 ## System dependencies
 
@@ -297,24 +269,9 @@ systemctl --user restart codoxear-server.service
 tailscale serve status
 ```
 
-## User stories
-
-- Desktop Linux: start Codex, Pi, or Claude Code in your GUI terminal emulator, then continue the same live session on your phone or a laptop browser.
-- Headless Linux: start Codex, Pi, or Claude Code inside `tmux`, then attach from your phone or a laptop browser. This avoids using a mobile terminal emulator for TUI interaction (for example Termius).
-- Web-owned sessions: start a new Codex, Pi, or Claude Code session from the Codoxear UI, use it from mobile, and kill it from the UI when finished.
-- Web-owned tmux sessions: start a new Codex, Pi, or Claude Code session from the Codoxear UI with `Create in tmux` enabled to run it inside tmux session `codoxear` for shell-side observability.
-
 ## Session ownership
 
-Codoxear shows three kinds of brokered sessions, plus external Pi sessions:
-
-- Terminal-owned: sessions started from your local terminal via `codox`, `piox`, or `ccox` (the broker wrappers). They are marked `T` in the UI.
-- Web-owned: sessions started from the Codoxear UI ("New session"). They are marked `W` in the UI.
-- Web-owned tmux: sessions started from the Codoxear UI with `Create in tmux` enabled. They are marked with the tmux split-pane icon in the UI and run under tmux session `codoxear`.
-
-Delete sends a shutdown request to the underlying broker, so deleting a terminal-owned brokered session also stops the corresponding terminal session. External sessions offer Dismiss instead: it hides the row until the Codoxear server restarts, without stopping Pi.
-
-If you start a web-owned session and later want to continue it in your terminal while keeping it registered with Codoxear, use the matching backend workflow: Codex sessions resume through `codox ...`, Pi sessions through `piox ...` or plain `pi --session <session-file>` if you want to continue the same Pi session file directly, and Claude Code sessions through `ccox --resume <session-id>`.
+Pi sessions can be terminal-owned (`piox`), web-owned, or launched in tmux from the UI. OAR sessions are headless and web-owned. Deleting a brokered Pi session stops its terminal session; external Pi sessions instead offer Dismiss, which hides the row until the server restarts without stopping Pi. Pi sessions can also be continued with `pi --session <session-file>`.
 
 ### External sessions
 
@@ -342,7 +299,7 @@ Keep `piox` or web launch for the full integration. The broker owns a PTY: it ca
 - **Full-transcript search.** Press `/` to search the whole backend transcript. The browser queries the server, which searches the normalized log and returns cursored matches so selecting one can load its surrounding history.
 - **Subagent activity (Pi).** Pi subagent events surface as inline commentary rows in the transcript. Active work also has a `▸N` sidebar marker and remains visible as a compact activity row when the parent session is otherwise idle.
 - **Typing, thinking, and subagent indicators.** Busy rows show live tool activity and a reasoning-token count only when positive authoritative token data exists. During an open turn, resumable session snapshots can recover a missed increase but never lower live tool/thinking counts. Active subagents are a separate current-liveness gauge (`▸N`), so that number may fall as workers finish without changing the turn counters.
-- **Live model and effort pickers.** Type `/model` or `/effort` in the composer and choose a completion. Pi model selection goes through its shared TUI command; Pi effort is supplied by the live bridge (`/thinking` remains an alias). Claude Code receives its native `/model` and `/effort` commands.
+- **Live model and effort pickers.** Type `/model` or `/effort` in the composer and choose a completion. Pi model selection goes through its shared TUI command; Pi effort is supplied by the live bridge (`/thinking` remains an alias).
 - **Slash-command completion.** Type `/` in the composer to browse and filter the browser-safe commands advertised for the selected backend.
 - **Markdown rendering.** Assistant messages render with the `marked` library, preserve single line breaks, support clickable file-reference links (bare paths, `./relative` paths, and `file://` URLs to this machine, with `#L73-L82` / `:73` line anchors) and KaTeX math, and include per-code-block copy buttons. Rendered image dimensions are cached locally to prevent layout jumps on later renders.
 - **Paper design language.** A square, high-contrast warm-charcoal/paper interface (`#2f2b26` ink, paper white, warm wash) with ink-on-paper primaries, square state dots, transparent backdrops without dimming, and no decorative shadows. Chrome controls stay visually compact while touch hit areas reach 44px; composer and dialog controls grow to 44px on touch screens.
@@ -380,22 +337,9 @@ Times are server local time, and a window may wrap midnight (`23:30-06:45`). Uns
 - `/` — search the full conversation.
 - Type `/` in the composer — browse and filter slash-command completions for the selected backend.
 - On a Pi session, type `/model` to open Pi's model selector, or `/effort` to switch the reasoning level through the live bridge; `/thinking` is an alias. Existing sessions need `/reload` or a restart before the bridge can advertise effort support.
-- On a Claude Code session, type `/model` or `/effort` to open Codoxear's picker, which sends Claude Code's corresponding native command.
 - In an open dialog, press a visible button's first distinctive letter to activate it. When buttons share their first letter, use a later distinctive letter (for example Confirm→`o`, Cancel→`a`). `Esc` closes the dialog.
 
 Most shortcuts are ignored while the message composer is focused; press `Esc` to leave it.
-
-## Known limitations
-
-### Codex confirmation prompts still need a terminal
-
-Codoxear cannot drive Codex confirmation prompts in `default` mode or `plan` mode from the browser UI.
-
-For full remote interaction, run Codex in YOLO mode so confirmations do not block on interactive terminal prompts.
-
-### Codex `/new` may show as pending until first prompt
-
-Codex does not always materialize (open) the new `rollout-*.jsonl` file immediately after `/new`. Codoxear tracks the active rollout by scanning the Codex process tree for open rollout-log file descriptors, so the UI may show the session as pending until the first prompt is sent and the rollout file is created/opened.
 
 ## Security model
 
@@ -419,12 +363,8 @@ Set these in `.env` (or in the process environment):
 - `CODEX_WEB_PORT` (default `8743`)
 - `CODEX_WEB_URL_PREFIX` (default empty). Example: `/codoxear` serves the UI at `/codoxear/` and the API under `/codoxear/api/*`.
 - `CODEX_WEB_DEFAULT_AGENT_BACKEND` (default `pi`) - default backend tab for new web-owned sessions
-- `CODEX_HOME` (default `~/.codex`)
-- `CODEX_BIN` (default `codex`)
 - `PI_HOME` (default `~/.pi`)
 - `PI_BIN` (default `pi`)
-- `CLAUDE_CONFIG_DIR` (default `~/.claude`)
-- `CLAUDE_BIN` (default `claude`)
 - `CODEX_WEB_COOKIE_NAME` (default `codoxear_auth`; use a distinct valid cookie-token name when multiple Codoxear services share one hostname)
 - `CODEX_WEB_COOKIE_SECURE` (default `0`; set to `1` behind HTTPS)
 - Versioned static assets (`?v=...`) are served with a one-year immutable cache policy; HTML and unversioned assets revalidate on every use. Static asset responses are gzip-compressed when the client accepts it.
@@ -441,7 +381,6 @@ Set these in `.env` (or in the process environment):
 - `CODEX_WEB_GIT_DIFF_MAX_BYTES` (default `819200`)
 - `CODEX_WEB_GIT_DIFF_TIMEOUT_SECONDS` (default `4.0`)
 - `CODEX_WEB_GIT_CHANGED_FILES_MAX` (default `400`)
-- `CODEX_WEB_FD_POLL_SECONDS` (default `1.0`) - how often the broker scans `/proc` to detect the active `rollout-*.jsonl`
 - `CODOXEAR_UPDATE_COMMAND` (default empty) — shell command the server runs to apply a self-update (see [Self-update](#self-update) below)
 - `CODOXEAR_REST_WINDOW` (default empty = disabled) — nightly rest window in server local time, `HH:MM-HH:MM`, may wrap midnight; `default` means `00:00-07:00` (see [Rest mode](#rest-mode))
 - `CODOXEAR_REST_WARN_MINUTES` (default `30`, minimum `30`) — how long before the window the wind-down notice appears
@@ -453,11 +392,7 @@ Runtime state is stored under `~/.local/share/codoxear` (legacy `~/.local/share/
 
 `scripts/codoxear-docker-sandbox` runs the server in an isolated Docker container with a throwaway `HOME` mounted from `CODOXEAR_DOCKER_ROOT` (default `/tmp/codoxear-docker-sandbox-<port>`), so `~/.local/share/codoxear`, sockets, and logs never reach the host live runtime. An `ensure_isolation` preflight refuses to start if `CODOXEAR_DOCKER_ROOT`/home or a host `CODEXEAR_APP_DIR` / `CODEX_WEB_APP_DIR` override would alias, sit inside, or contain the host live runtime (`~/.local/share/codoxear` or legacy `~/.local/share/codex-web`). The container never forwards either app-dir variable, so `APP_DIR` always resolves under the throwaway container `HOME`. Run `scripts/codoxear-docker-sandbox preflight` to verify isolation without starting Docker. Never run dev/certification verification directly against the host live runtime.
 
-Backend-specific session logs live under the backend home:
-
-- Codex: `~/.codex/sessions/rollout-*.jsonl`
-- Pi: `~/.pi/agent/sessions/*.jsonl`
-- Claude Code: `~/.claude/projects/**/*.jsonl` (main project logs; Codoxear ignores `subagents/` logs)
+Pi logs live under `~/.pi/agent/sessions/`; OAR's normalized transcripts live under `~/.local/share/codoxear/sessions/oar/`.
 
 ## Self-update
 
