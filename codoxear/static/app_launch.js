@@ -20,6 +20,7 @@ function resolveAppUrl(path) {
   const LAST_LAUNCH_KEY = "codoxear.lastLaunch";
 
   const LAST_OAR_RUNTIME_KEY = "codoxear.lastOarRuntime";
+  const LAST_OAR_MODEL_PREFIX = "codoxear.lastOarModel.";
   const OAR_RUNTIME_LABELS = {
     antigravity: "Antigravity", claude: "Claude Code", codex: "Codex", codebuddy: "CodeBuddy",
     dsh: "DeepSeek Harness", grok: "Grok", kimi: "Kimi", opencode: "OpenCode", qoder: "Qoder", qwen: "Qwen",
@@ -52,10 +53,26 @@ function resolveAppUrl(path) {
     if (Object.hasOwn(OAR_RUNTIME_LABELS, runtime)) storageSetItem(LAST_OAR_RUNTIME_KEY, runtime);
   }
 
+  function loadRememberedOarModel(runtime) {
+    if (!Object.hasOwn(OAR_RUNTIME_LABELS, runtime)) return "";
+    return String(storageGetItem(`${LAST_OAR_MODEL_PREFIX}${runtime}`) || "").trim();
+  }
+
+  function rememberOarModel(runtime, model) {
+    if (!Object.hasOwn(OAR_RUNTIME_LABELS, runtime)) return;
+    const key = `${LAST_OAR_MODEL_PREFIX}${runtime}`;
+    const value = String(model || "").trim();
+    if (value) storageSetItem(key, value);
+    else storageRemoveItem(key);
+  }
+
   // The dialog's successful launch is the only writer. Opening a dialog or
   // browsing backend tabs must never change the quick-start contract.
   function rememberLastLaunch(record) {
-    if (record.backend === "oar") rememberOarRuntime(record.oarRuntime);
+    if (record.backend === "oar") {
+      rememberOarRuntime(record.oarRuntime);
+      rememberOarModel(record.oarRuntime, record.model);
+    }
     storageSetItem(LAST_LAUNCH_KEY, JSON.stringify(record));
   }
 
@@ -77,9 +94,10 @@ function resolveAppUrl(path) {
     const providers = providerChoicesForBackend(backend, defaultsSource);
     const rememberedProvider = loadRememberedProviderChoice(backend, defaultsSource);
     let providerChoice = (providers.includes(rememberedProvider) ? rememberedProvider : "") || String(defaults.provider_choice || "") || providers[0] || "";
+    const oarRuntime = backend === "oar" ? loadRememberedOarRuntime(defaultsSource) : "";
     let model = String(defaults.model || (backend === "oar" ? "" : "default"));
     let providerAbsent = false;
-    const remembered = loadRememberedProviderModelChoice(backend, defaultsSource);
+    const remembered = backend === "oar" ? null : loadRememberedProviderModelChoice(backend, defaultsSource);
     const absent = rememberedProviderModelAbsentChoice(remembered);
     if (absent) { model = absent.model; providerChoice = ""; providerAbsent = true; }
     else if (remembered) {
@@ -91,12 +109,13 @@ function resolveAppUrl(path) {
         }
       } else model = remembered;
     }
+    if (backend === "oar") model = loadRememberedOarModel(oarRuntime) || model;
     const choices = reasoningChoicesForBackend(backend, defaultsSource, { provider: providerChoice, model });
     const effort = String(defaults.reasoning_effort || "").toLowerCase();
     return { backend, providerChoice, model, providerAbsent,
       reasoningEffort: choices.includes(effort) ? effort : choices[0] ?? (backend === "oar" ? "" : "high"),
       fast: !!defaults.supports_fast && defaults.service_tier === "fast", tmux: defaults.supports_tmux !== false && !!tmuxAvailable,
-      ...(backend === "oar" ? { oarRuntime: loadRememberedOarRuntime(defaultsSource) } : {}) };
+      ...(backend === "oar" ? { oarRuntime } : {}) };
   }
   const NO_PROVIDER_MODEL_PREFIX = "__codoxear_no_provider__:";
 
@@ -290,4 +309,4 @@ function resolveAppUrl(path) {
     return text;
   }
 
-export { oarRuntimeChoices, resolveOarRuntime, loadRememberedOarRuntime, rememberOarRuntime, oarRuntimeDisplayName, loadLastLaunch, rememberLastLaunch, lastProviderKey, lastProviderModelKey, loadRememberedBackendChoice, rememberBackendChoice, loadRememberedProviderChoice, rememberProviderChoice, loadRememberedProviderModelChoice, rememberedProviderModelAbsentChoice, rememberProviderModelChoice, backendMetadata, normalizeAgentBackendName, agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend, emptyPiLaunchDefaults, defaultsForAgentBackend, providerChoicesForBackend, reasoningChoicesForBackend, backendSupportsFast, providerChoiceToSettings, sessionProviderChoice, modelOptionMatches, providerModelDisplay, redactedLaunchErrorText };
+export { oarRuntimeChoices, resolveOarRuntime, loadRememberedOarRuntime, rememberOarRuntime, loadRememberedOarModel, rememberOarModel, oarRuntimeDisplayName, loadLastLaunch, rememberLastLaunch, lastProviderKey, lastProviderModelKey, loadRememberedBackendChoice, rememberBackendChoice, loadRememberedProviderChoice, rememberProviderChoice, loadRememberedProviderModelChoice, rememberedProviderModelAbsentChoice, rememberProviderModelChoice, backendMetadata, normalizeAgentBackendName, agentBackendDisplayName, agentBackendLogoPath, sessionAgentBackend, emptyPiLaunchDefaults, defaultsForAgentBackend, providerChoicesForBackend, reasoningChoicesForBackend, backendSupportsFast, providerChoiceToSettings, sessionProviderChoice, modelOptionMatches, providerModelDisplay, redactedLaunchErrorText };

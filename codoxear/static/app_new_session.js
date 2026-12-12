@@ -48,6 +48,9 @@ function requireFunction(value, name) {
     const defaultsSource = () => sessionCatalog.get("newSessionDefaults");
     const latestSessions = () => sessionCatalog.get("latestSessions");
     const tmuxAvailable = () => sessionCatalog.get("tmuxAvailable");
+    const oarRuntime = typeof options.oarRuntime === "function" ? options.oarRuntime : () => "";
+    const oarModelsState = typeof options.oarModelsState === "function" ? options.oarModelsState : () => null;
+    const cwdSettled = typeof options.cwdSettled === "function" ? options.cwdSettled : () => {};
 
     const assignProvider = requireFunction(options.assignProvider, "assignProvider");
     const assignReasoningEffort = requireFunction(options.assignReasoningEffort, "assignReasoningEffort");
@@ -209,6 +212,10 @@ function requireFunction(value, name) {
     }
 
     function rememberedNewSessionProviderModelChoice() {
+      if (backend() === "oar") {
+        const model = CodoxearLaunch.loadRememberedOarModel(oarRuntime());
+        return model ? { providerChoice: "", model, providerError: "", providerAbsent: false } : null;
+      }
       const remembered = CodoxearLaunch.loadRememberedProviderModelChoice(backend(), defaultsSource());
       if (!remembered) return null;
       const absent = CodoxearLaunch.rememberedProviderModelAbsentChoice(remembered);
@@ -253,6 +260,21 @@ function requireFunction(value, name) {
     }
 
     function currentReasoningChoices() {
+      if (backend() === "oar") {
+        const snapshot = oarModelsState() || {};
+        const models = Array.isArray(snapshot.models) ? snapshot.models : [];
+        const selectedId = String(modelInput.value || "").trim();
+        const selected = models.find((item) => item && item.id === selectedId);
+        const selectedLevels = selected && Array.isArray(selected.effort_levels) ? selected.effort_levels : [];
+        const inheritedLevels = Array.isArray(snapshot.effortLevels) ? snapshot.effortLevels : [];
+        const levels = selectedLevels.length ? selectedLevels : inheritedLevels.length ? inheritedLevels : ["low", "medium", "high", "xhigh"];
+        const choices = [""];
+        for (const value of levels) {
+          const effort = String(value || "").trim().toLowerCase();
+          if (effort && !choices.includes(effort)) choices.push(effort);
+        }
+        return choices;
+      }
       const parsed = parseNewSessionProviderModelInput();
       return CodoxearLaunch.reasoningChoicesForBackend(backend(), defaultsSource(), {
         provider: parsed.providerAbsent ? "" : parsed.providerChoice || provider(),
@@ -401,16 +423,19 @@ function requireFunction(value, name) {
       assignLiteralModelInputValue("");
       assignLaunchPresetProviderAbsent(false);
       const item = option && typeof option === "object" ? option : newSessionModelOption(option || "default");
+      const isOar = backend() === "oar";
+      const selectedModel = isOar ? String(item.id ?? item.model ?? "").trim() : item.model || "default";
       const selectedProvider = item.providerAbsent ? "" : item.providerChoice || provider();
       if (item.providerChoice && !item.providerAbsent && newSessionProviderChoices().includes(item.providerChoice)) {
         setNewSessionProvider(item.providerChoice);
       }
-      modelInput.value = newSessionProviderModelDisplay(item.model || "default", selectedProvider);
+      modelInput.value = isOar ? selectedModel : newSessionProviderModelDisplay(selectedModel, selectedProvider);
       if (item.providerAbsent) {
         assignLiteralModelInputValue(modelInput.value);
         assignLaunchPresetProviderAbsent(true);
       }
-      CodoxearLaunch.rememberProviderModelChoice(backend(), selectedProvider, item.model || "default", { providerAbsent: Boolean(item.providerAbsent), defaultsSource: defaultsSource() });
+      if (isOar) CodoxearLaunch.rememberOarModel(oarRuntime(), selectedModel);
+      else CodoxearLaunch.rememberProviderModelChoice(backend(), selectedProvider, selectedModel, { providerAbsent: Boolean(item.providerAbsent), defaultsSource: defaultsSource() });
       modelField.classList.remove("error");
       closeModelMenu();
       setNewSessionReasoningEffort(reasoningEffort());
@@ -791,6 +816,7 @@ function requireFunction(value, name) {
         clearNewSessionCwdInfo();
         renderNewSessionResumeMenu();
         syncNewSessionWorktreeUi();
+        cwdSettled(raw);
         return;
       }
       try {
@@ -811,6 +837,7 @@ function requireFunction(value, name) {
         setNewSessionResumeSelection(next);
         renderNewSessionResumeMenu();
         syncNewSessionWorktreeUi();
+        cwdSettled(raw);
       } catch (e) {
         if (seq !== resumeLoadSeq) return;
         resumeCandidates = [];
@@ -819,6 +846,7 @@ function requireFunction(value, name) {
         if (e && e.obj && e.obj.field === "cwd") setNewSessionCwdError(e.message);
         renderNewSessionResumeMenu();
         syncNewSessionWorktreeUi();
+        cwdSettled(raw);
       }
     }
 
@@ -943,6 +971,7 @@ function requireFunction(value, name) {
     const positionDialogMenu = requireFunction(options.positionDialogMenu, "positionDialogMenu");
     const setPickerButtonContent = requireFunction(options.setPickerButtonContent, "setPickerButtonContent");
     const fetchResumeCandidates = requireFunction(options.fetchResumeCandidates, "fetchResumeCandidates");
+    const fetchOarModels = requireFunction(options.fetchOarModels, "fetchOarModels");
     const spawnSession = requireFunction(options.spawnSession, "spawnSession");
     const sourceWorkspace = requireFunction(options.sourceWorkspace, "sourceWorkspace");
 
@@ -950,6 +979,12 @@ function requireFunction(value, name) {
     let provider = "";
     let reasoningEffort = "high";
     let oarRuntime = "";
+    let oarModelsEpoch = 0;
+    let oarModelsKey = "";
+    let oarModelsState = {
+      runtime: "", cwd: "", loading: false, kind: "", detail: "", reason: "", models: [],
+      defaultModel: null, defaultEffort: null, effortLevels: [],
+    };
     let fast = false;
     let literalModelInputValue = "";
     let launchPresetProviderAbsent = false;
@@ -1093,9 +1128,69 @@ function requireFunction(value, name) {
     }
 
     function chooseModel(item) {
-      controller.selectNewSessionModel(item);
+      if (item && item.disabled_reason) return;
       browseRestoreText = null;
       modelQueryDirty = false;
+      controller.selectNewSessionModel(item);
+    }
+
+    function normalizedOarSnapshot(payload, runtime, cwd) {
+      const source = payload && typeof payload === "object" ? payload : {};
+      const models = (Array.isArray(source.models) ? source.models : []).filter((item) => item && typeof item.id === "string").map((item) => ({
+        id: item.id,
+        display_name: typeof item.display_name === "string" && item.display_name ? item.display_name : item.id,
+        default: item.default === true,
+        effort_levels: Array.isArray(item.effort_levels) ? item.effort_levels.filter((value) => typeof value === "string") : [],
+        default_effort: typeof item.default_effort === "string" ? item.default_effort : null,
+        disabled_reason: typeof item.disabled_reason === "string" && item.disabled_reason ? item.disabled_reason : null,
+        provider: typeof item.provider === "string" ? item.provider : null,
+      }));
+      return {
+        runtime, cwd, loading: false,
+        kind: typeof source.kind === "string" ? source.kind : "error",
+        detail: typeof source.detail === "string" ? source.detail : "",
+        reason: typeof source.reason === "string" ? source.reason : "",
+        models,
+        defaultModel: typeof source.default_model === "string" ? source.default_model : null,
+        defaultEffort: typeof source.default_effort === "string" ? source.default_effort : null,
+        effortLevels: Array.isArray(source.effort_levels) ? source.effort_levels.filter((value) => typeof value === "string") : [],
+      };
+    }
+
+    function refreshOarModels({ force = false } = {}) {
+      if (backend !== "oar") return Promise.resolve();
+      const runtime = oarRuntime;
+      const cwd = String(cwdInput.value || "").trim();
+      const key = `${runtime}\n${cwd}`;
+      if (!force && key === oarModelsKey && (oarModelsState.loading || oarModelsState.kind)) return Promise.resolve();
+      const epoch = ++oarModelsEpoch;
+      oarModelsKey = key;
+      oarModelsState = {
+        runtime, cwd, loading: true, kind: "", detail: "", reason: "", models: [],
+        defaultModel: null, defaultEffort: null, effortLevels: [],
+      };
+      controller.setNewSessionReasoningEffort(reasoningEffort);
+      syncRunConfigUi();
+      renderModelMenu();
+      renderReasoningMenu();
+      applyDialogMenus();
+      const settle = (snapshot) => {
+        if (epoch !== oarModelsEpoch || backend !== "oar" || key !== `${oarRuntime}\n${String(cwdInput.value || "").trim()}`) return;
+        oarModelsState = snapshot;
+        controller.setNewSessionReasoningEffort(reasoningEffort);
+        syncRunConfigUi();
+        renderModelMenu();
+        renderReasoningMenu();
+        applyDialogMenus();
+      };
+      return Promise.resolve().then(() => fetchOarModels(runtime, cwd)).then(
+        (payload) => settle(normalizedOarSnapshot(payload, runtime, cwd)),
+        (error) => settle({
+          runtime, cwd, loading: false, kind: "error",
+          detail: String(error && error.message || "Model list unavailable"), reason: "", models: [],
+          defaultModel: null, defaultEffort: null, effortLevels: [],
+        }),
+      );
     }
 
     // The cwd field is a picker for a required path. Opening the list clears a
@@ -1165,9 +1260,72 @@ function requireFunction(value, name) {
       dismissCwdPicker();
     }
 
+    function oarModelMenuStatus() {
+      if (oarModelsState.loading && !oarModelsState.models.length) return "Loading models…";
+      if (oarModelsState.kind === "unauthenticated") {
+        return `Sign in to ${CodoxearLaunch.oarRuntimeDisplayName(oarRuntime, defaultsSource()) || oarRuntime} to list models`;
+      }
+      if (["unavailable", "unsupported", "error"].includes(oarModelsState.kind)) {
+        return oarModelsState.detail || oarModelsState.reason || "Model list unavailable";
+      }
+      return "";
+    }
+
+    function renderOarModelMenu() {
+      modelMenu.innerHTML = "";
+      const statusText = oarModelMenuStatus();
+      if (statusText) {
+        modelMenuFocus = -1;
+        modelMenu.appendChild(el("div", { class: "pickerEmpty", text: statusText }));
+        modelInput.removeAttribute("aria-activedescendant");
+        return [];
+      }
+      const query = String(modelInput.value || "").trim().toLowerCase();
+      const matches = oarModelsState.models.filter((item) => !query
+        || item.id.toLowerCase().includes(query) || item.display_name.toLowerCase().includes(query));
+      const items = [{
+        id: "", model: "", displayText: "Runtime default", display_name: "Runtime default",
+        defaultModel: oarModelsState.defaultModel, runtimeDefault: true,
+      }, ...matches.map((item) => ({ ...item, model: item.id, displayText: item.display_name }))];
+      const raw = String(modelInput.value || "").trim();
+      if (modelMenuFocus < 0) {
+        const selected = raw || browseRestoreText || "";
+        const index = selected ? items.findIndex((item) => item.id === selected) : -1;
+        if (index >= 0) modelMenuFocus = index;
+      }
+      if (modelMenuFocus >= items.length) modelMenuFocus = items.length - 1;
+      if (items[modelMenuFocus] && items[modelMenuFocus].disabled_reason) modelMenuFocus = -1;
+      for (const [index, item] of items.entries()) {
+        const title = item.runtimeDefault
+          ? `Runtime default${item.defaultModel ? ` (${item.defaultModel})` : ""}`
+          : `${item.display_name}${item.id !== item.display_name ? ` (${item.id})` : ""}`;
+        const active = modelMenuFocus === index || (modelMenuFocus < 0 && raw === item.id);
+        const disabled = Boolean(item.disabled_reason);
+        const btn = el("button", {
+          id: `newSessionModelOption-${index}`,
+          class: "fileMenuItem" + (active ? " active" : "") + (disabled ? " disabled" : ""),
+          type: "button", role: "option", "aria-selected": active ? "true" : "false",
+          "aria-label": title, "aria-disabled": disabled ? "true" : "false",
+          title: disabled ? item.disabled_reason : title,
+        });
+        btn.disabled = disabled;
+        btn.appendChild(el("span", { class: "fileMenuPath", text: item.display_name }));
+        if (item.runtimeDefault && item.defaultModel) btn.appendChild(el("span", { class: "fileMenuHint", text: item.defaultModel }));
+        if (!item.runtimeDefault && item.id !== item.display_name) btn.appendChild(el("span", { class: "fileMenuHint", text: item.id }));
+        if (!item.runtimeDefault && item.default) btn.appendChild(el("span", { class: "fileMenuHint", text: "default" }));
+        if (disabled) btn.appendChild(el("span", { class: "fileMenuHint", text: item.disabled_reason }));
+        btn.onmousedown = (event) => event.preventDefault();
+        btn.onclick = () => chooseModel(item);
+        modelMenu.appendChild(btn);
+      }
+      if (modelMenuFocus >= 0) modelInput.setAttribute("aria-activedescendant", `newSessionModelOption-${modelMenuFocus}`);
+      else modelInput.removeAttribute("aria-activedescendant");
+      return items;
+    }
+
     function renderModelMenu() {
       modelMenu.innerHTML = "";
-      if (backend === "oar") return [];
+      if (backend === "oar") return renderOarModelMenu();
       const items = controller.filteredNewSessionModelOptions();
       const raw = String(modelInput.value || "").trim();
       const configured = String(CodoxearLaunch.defaultsForAgentBackend(backend, defaultsSource()).model || "").trim();
@@ -1202,6 +1360,8 @@ function requireFunction(value, name) {
       backend: () => backend, provider: () => provider, reasoningEffort: () => reasoningEffort,
       literalModelInputValue: () => literalModelInputValue, launchPresetProviderAbsent: () => launchPresetProviderAbsent,
       sessionCatalog,
+      oarRuntime: () => oarRuntime, oarModelsState: () => oarModelsState,
+      cwdSettled: () => { if (backend === "oar") void refreshOarModels(); },
       assignProvider: (value) => { provider = value; }, assignReasoningEffort: (value) => { reasoningEffort = value; },
       assignLiteralModelInputValue: (value) => { literalModelInputValue = value; }, assignLaunchPresetProviderAbsent: (value) => { launchPresetProviderAbsent = Boolean(value); },
       modelInput, modelField, status, reasoningBtn, setPickerButtonContent, renderReasoningMenu, renderModelMenu,
@@ -1233,7 +1393,9 @@ function requireFunction(value, name) {
       const hasProviders = controller.newSessionHasProviderChoices() || controller.newSessionAllowsCustomProvider();
       modelLabel.textContent = hasProviders ? "Provider / model" : "Model";
       const isOar = backend === "oar";
-      modelInput.placeholder = hasProviders ? "provider/model or model" : isOar ? "Runtime default" : "Model";
+      modelInput.placeholder = hasProviders ? "provider/model or model"
+        : isOar && oarModelsState.loading && !oarModelsState.models.length ? "Loading models…"
+        : isOar ? "Runtime default" : "Model";
       runtimeControl.style.display = isOar ? "" : "none";
       if (isOar) {
         runtimeSelect.innerHTML = "";
@@ -1243,17 +1405,12 @@ function requireFunction(value, name) {
         runtimeSelect.value = oarRuntime;
       }
       reasoningControl.style.display = !isOar || controller.currentReasoningChoices().length ? "" : "none";
-      modelChevron.style.display = isOar ? "none" : "";
-      for (const className of ["comboboxField", "cwdComboboxField"]) modelField.classList.toggle(className, !isOar);
+      modelChevron.style.display = "";
+      for (const className of ["comboboxField", "cwdComboboxField"]) modelField.classList.toggle(className, true);
       for (const [key, value] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": "newSessionModelMenu" })) {
-        if (isOar) modelInput.removeAttribute(key);
-        else modelInput.setAttribute(key, value);
+        modelInput.setAttribute(key, value);
       }
-      if (isOar) {
-        dismissModelPicker();
-        modelInput.removeAttribute("aria-expanded");
-        modelInput.removeAttribute("aria-activedescendant");
-      } else modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
+      modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
       controller.syncNewSessionTmuxUi();
       fastField.style.display = defaults.supports_fast ? "" : "none";
       if (!defaults.supports_fast) { fast = false; fastToggle.checked = false; }
@@ -1263,6 +1420,7 @@ function requireFunction(value, name) {
       const next = CodoxearLaunch.normalizeAgentBackendName(value, defaultsSource());
       const previous = backend;
       backend = next;
+      if (next !== "oar") { oarModelsEpoch += 1; oarModelsKey = ""; }
       if (next === "oar" && (resetSelections || previous !== next)) oarRuntime = CodoxearLaunch.loadRememberedOarRuntime(defaultsSource());
       CodoxearLaunch.rememberBackendChoice(next, defaultsSource());
       const defaults = CodoxearLaunch.defaultsForAgentBackend(next, defaultsSource());
@@ -1287,13 +1445,14 @@ function requireFunction(value, name) {
       controller.setNewSessionReasoningEffort((resetSelections || previous !== next || !choices.includes(reasoningEffort)) ? defaultEffort || choices[0] || (next === "oar" ? "" : "high") : reasoningEffort);
       if (resetSelections || previous !== next) { fast = String(defaults.service_tier || "").trim().toLowerCase() === "fast"; fastToggle.checked = fast; }
       syncRunConfigUi(); renderBackendTabs(); renderReasoningMenu(); renderModelMenu(); controller.scheduleNewSessionResumeLoad();
+      if (next === "oar") void refreshOarModels({ force: resetSelections || previous !== next });
     }
 
     function applyMenus() {
       syncSourceContext();
       cwdMenu.classList.toggle("open", cwdMenuOpen); cwdField.classList.toggle("active", cwdMenuOpen); modelMenu.classList.toggle("open", modelMenuOpen); reasoningMenu.classList.toggle("open", reasoningMenuOpen); resumeMenu.classList.toggle("open", resumeMenuOpen);
       cwdInput.setAttribute("aria-expanded", cwdMenuOpen ? "true" : "false"); if (!cwdMenuOpen && cwdMenuFocus < 0) cwdInput.removeAttribute("aria-activedescendant");
-      if (backend !== "oar") modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
+      modelInput.setAttribute("aria-expanded", modelMenuOpen ? "true" : "false");
       if (!modelMenuOpen && modelMenuFocus < 0) modelInput.removeAttribute("aria-activedescendant");
       reasoningBtn.setAttribute("aria-expanded", reasoningMenuOpen ? "true" : "false"); resumeBtn.setAttribute("aria-expanded", resumeMenuOpen ? "true" : "false");
       if (cwdMenuOpen) positionDialogMenu(cwdMenu, cwdInput); if (modelMenuOpen) positionDialogMenu(modelMenu, modelInput); if (reasoningMenuOpen) positionDialogMenu(reasoningMenu, reasoningBtn); if (resumeMenuOpen) positionDialogMenu(resumeMenu, resumeBtn);
@@ -1301,6 +1460,8 @@ function requireFunction(value, name) {
 
     function close() {
       sourceSeq += 1;
+      oarModelsEpoch += 1;
+      oarModelsKey = "";
       const wasOpen = isModalTargetOpen(viewer);
       controller.disposeResumeLoadTimer(); status.textContent = ""; closeMenus(); applyDialogMenus(); backdrop.style.display = "none"; viewer.style.display = "none"; afterModalVisibilityChanged();
       const target = returnFocusEl; returnFocusEl = null;
@@ -1334,6 +1495,7 @@ function requireFunction(value, name) {
         syncRunConfigUi(); renderReasoningMenu(); renderModelMenu();
       }
       backdrop.style.display = "block"; viewer.style.display = "flex"; afterModalVisibilityChanged(); controller.scheduleNewSessionResumeLoad(); controller.syncNewSessionTmuxUi(); controller.syncNewSessionWorktreeUi();
+      if (backend === "oar") void refreshOarModels();
       if (useSource) chooseSourceWorkspace();
       win.requestAnimationFrame(() => { if (!isModalTargetOpen(viewer)) return; const target = isMobile() ? viewer : cwdInput; target.focus({ preventScroll: true }); if (target === cwdInput) { const end = cwdInput.value.length; try { cwdInput.setSelectionRange(end, end); } catch (_) {} } });
     }
@@ -1387,6 +1549,7 @@ function requireFunction(value, name) {
       if (parsed.providerError) { status.textContent = parsed.providerError; return; }
       const providerChoice = String(parsed.providerAbsent ? "" : parsed.providerChoice || provider || "").trim(); const model = parsed.model;
       CodoxearLaunch.rememberProviderModelChoice(agentBackend, providerChoice, model, { providerAbsent: Boolean(parsed.providerAbsent), defaultsSource: defaultsSource() });
+      if (agentBackend === "oar") CodoxearLaunch.rememberOarModel(oarRuntime, model);
       const resumeSessionId = (controller.currentResumeSelection() || {}).session_id || null; const createInTmux = !tmuxToggle.disabled && !!tmuxToggle.checked; const worktreeBranch = !resumeSessionId && worktreeToggle.checked ? String(worktreeInput.value || "").trim() : null;
       if (worktreeToggle.checked && !worktreeBranch) { status.textContent = "Branch name is required."; return; }
       const launchRecord = { backend: agentBackend, providerChoice, model, providerAbsent: Boolean(parsed.providerAbsent), reasoningEffort, fast, tmux: createInTmux, ...(agentBackend === "oar" ? { oarRuntime } : {}) };
@@ -1415,28 +1578,65 @@ function requireFunction(value, name) {
     cwdInput.oninput = () => { cwdEditSeq += 1; syncSourceContext(); cwdTabSeq += 1; cwdMenuFocusMoved = false; controller.setCwdArrowPending(false); cwdQueryDirty = true; cwdBrowseRestore = null; cwdMenuFocus = -1; controller.setNewSessionCwdError(""); controller.syncNewSessionNamePlaceholder(); controller.renderRecentCwdMenu(); cwdMenuOpen = true; dismissModelPicker(); controller.scheduleNewSessionResumeLoad(); applyDialogMenus(); };
     cwdInput.onblur = () => { cwdTabSeq += 1; win.requestAnimationFrame(() => { if (!cwdField.contains(doc.activeElement)) { dismissCwdPicker(); applyDialogMenus(); } }); };
     cwdInput.onkeydown = (event) => { const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !cwdMenuOpen) beginCwdBrowse(); const items = controller.renderRecentCwdMenu(); if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) { event.preventDefault(); const typedRaw = String(cwdInput.value || ""); const typed = typedRaw.trim(); const seq = ++cwdTabSeq; const stillCurrent = () => seq === cwdTabSeq && String(cwdInput.value || "") === typedRaw; const advance = () => { if (!stillCurrent() || doc.activeElement !== cwdInput) return; if (cwdMenuOpen) { dismissCwdPicker(); applyDialogMenus(); } try { nameInput.focus(); } catch (_) { CodoxearPathCompletion.focusNextControl(cwdInput, { container: root }); } }; const applyPlan = (plan) => { if (!stillCurrent()) return; if (plan && typeof plan.apply === "string") { try { applyCwdCompletionValue(plan.apply, { fromRow: Boolean(plan.fromRow) }); return; } catch (_) {} } advance(); }; void controller.resolveCwdTab(typed).then(applyPlan, advance); return; } if (arrow) { if (!items.length) { controller.setCwdArrowPending(true); cwdMenuFocusMoved = true; cwdMenuOpen = true; controller.flushFilesystemCwdLoad(); applyDialogMenus(); return; } event.preventDefault(); cwdTabSeq += 1; cwdMenuFocusMoved = true; cwdMenuOpen = true; dismissModelPicker(); resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; cwdMenuFocus = cwdMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (cwdMenuFocus + delta + items.length) % items.length; controller.renderRecentCwdMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionCwdOption-${cwdMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && cwdMenuOpen && cwdMenuFocus >= 0 && items[cwdMenuFocus]) { event.preventDefault(); controller.applyNewSessionCwdSuggestion(items[cwdMenuFocus].cwd); return; } if (event.key === "Escape" && cwdMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissCwdPicker(); applyDialogMenus(); } };
-    modelInput.onclick = () => { if (backend === "oar") return; beginModelBrowse(); renderModelMenu(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; applyDialogMenus(); };
+    modelInput.onclick = () => { beginModelBrowse(); renderModelMenu(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; applyDialogMenus(); };
     // The first edit of a committed pair replaces it: clearing here means the
     // typed character or paste lands in an empty field instead of appending to
     // "model · provider" (which parsed to a garbage model id).
     modelInput.onbeforeinput = (event) => {
-      if (backend === "oar") return;
       const inputType = String(event && event.inputType || "");
       if (!inputType.startsWith("insert") && !inputType.startsWith("delete")) return;
       if (modelFieldHoldsCommittedSelection()) modelInput.value = "";
       browseRestoreText = null;
       modelQueryDirty = true;
     };
-    modelInput.oninput = () => { if (backend === "oar") return; modelQueryDirty = true; browseRestoreText = null; literalModelInputValue = ""; launchPresetProviderAbsent = false; modelMenuFocus = -1; controller.syncNewSessionProviderFromModelInput(); renderModelMenu(); controller.setNewSessionReasoningEffort(reasoningEffort); renderReasoningMenu(); modelMenuOpen = true; reasoningMenuOpen = false; applyDialogMenus(); };
+    modelInput.oninput = () => { modelQueryDirty = true; browseRestoreText = null; literalModelInputValue = ""; launchPresetProviderAbsent = false; modelMenuFocus = -1; controller.syncNewSessionProviderFromModelInput(); renderModelMenu(); controller.setNewSessionReasoningEffort(reasoningEffort); renderReasoningMenu(); modelMenuOpen = true; reasoningMenuOpen = false; applyDialogMenus(); };
     modelInput.onblur = () => win.requestAnimationFrame(() => { if (!modelField.contains(doc.activeElement)) { dismissModelPicker(); applyDialogMenus(); } });
-    modelInput.onkeydown = (event) => { if (backend === "oar") return; const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"; if (arrow && !modelMenuOpen) beginModelBrowse(); const items = renderModelMenu(); if (arrow) { if (!items.length) return; event.preventDefault(); modelMenuOpen = true; dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false; const delta = event.key === "ArrowDown" ? 1 : -1; modelMenuFocus = modelMenuFocus < 0 ? (delta > 0 ? 0 : items.length - 1) : (modelMenuFocus + delta + items.length) % items.length; renderModelMenu(); applyDialogMenus(); const active = doc.getElementById(`newSessionModelOption-${modelMenuFocus}`); if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" }); return; } if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && modelMenuOpen && modelMenuFocus >= 0 && items[modelMenuFocus]) { event.preventDefault(); chooseModel(items[modelMenuFocus]); return; } if (event.key === "Escape" && modelMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); applyDialogMenus(); } else if (event.key === "Tab" && modelMenuOpen) { dismissModelPicker(); applyDialogMenus(); } };
+    modelInput.onkeydown = (event) => {
+      const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+      if (arrow && !modelMenuOpen) beginModelBrowse();
+      const items = renderModelMenu();
+      if (arrow) {
+        event.preventDefault();
+        modelMenuOpen = true;
+        dismissCwdPicker(); reasoningMenuOpen = false; resumeMenuOpen = false;
+        if (!items.length) { applyDialogMenus(); return; }
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        let next = modelMenuFocus;
+        for (let count = 0; count < items.length; count += 1) {
+          next = next < 0 ? (delta > 0 ? 0 : items.length - 1) : (next + delta + items.length) % items.length;
+          if (!items[next].disabled_reason) break;
+        }
+        modelMenuFocus = items[next] && !items[next].disabled_reason ? next : -1;
+        renderModelMenu(); applyDialogMenus();
+        const active = doc.getElementById(`newSessionModelOption-${modelMenuFocus}`);
+        if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && modelMenuOpen && modelMenuFocus >= 0 && items[modelMenuFocus]) { event.preventDefault(); chooseModel(items[modelMenuFocus]); return; }
+      if (event.key === "Escape" && modelMenuOpen) { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); applyDialogMenus(); }
+      else if (event.key === "Tab" && modelMenuOpen) { dismissModelPicker(); applyDialogMenus(); }
+    };
     worktreeToggle.onchange = () => { controller.syncNewSessionWorktreeUi(); if (worktreeToggle.checked) worktreeInput.focus(); }; worktreeInput.oninput = () => controller.syncNewSessionWorktreeUi(); fastToggle.onchange = () => { fast = !!fastToggle.checked; };
     reasoningBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); dismissModelPicker(); dismissCwdPicker(); renderReasoningMenu(); reasoningMenuOpen = !reasoningMenuOpen; resumeMenuOpen = false; applyDialogMenus(); };
     // Hint mode calls click(); unlike a pointer click, select.click() does not focus.
     runtimeSelect.onclick = () => runtimeSelect.focus();
     runtimeSelect.onchange = () => {
+      dismissModelPicker();
+      const literalOverride = modelQueryDirty && Boolean(String(modelInput.value || "").trim());
       oarRuntime = CodoxearLaunch.resolveOarRuntime(runtimeSelect.value, defaultsSource());
       CodoxearLaunch.rememberOarRuntime(oarRuntime);
+      if (!literalOverride) {
+        modelInput.value = CodoxearLaunch.loadRememberedOarModel(oarRuntime);
+        modelQueryDirty = false;
+        browseRestoreText = null;
+        literalModelInputValue = "";
+        launchPresetProviderAbsent = false;
+      }
+      controller.clearNewSessionProviderModelError();
+      syncRunConfigUi();
+      renderModelMenu();
+      renderReasoningMenu();
+      void refreshOarModels({ force: true });
     };
     startBtn.onclick = start;
     addEvent(doc, "mousedown", (event) => { if (!(cwdMenuOpen || modelMenuOpen || reasoningMenuOpen || resumeMenuOpen)) return; const target = event.target; const anchors = [modelField, reasoningBtn, resumeBtn, cwdInput]; if (anchors.some((node) => node.contains(target)) || [modelMenu, reasoningMenu, resumeMenu, cwdMenu].some((node) => node.contains(target))) return; event.preventDefault(); event.stopPropagation(); closeMenus(); applyDialogMenus(); }, true);

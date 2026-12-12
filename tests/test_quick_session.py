@@ -57,13 +57,14 @@ function quickHarness({result=123,error=null,reserveError=null,holdReserve=false
   async resolve({ready=true}={}){await tick();if(error)spawnArgs[9]({message:error});if(ready&&result)await spawnArgs[11]('new');resolveSpawn(result)},
   block(v){blocked=v}};
 }
-function dialogHarness(sourceWorkspace=async()=>({available:true,path:"/source",can_setup:false,reason:""})) {
+function dialogHarness(sourceWorkspace=async()=>({available:true,path:"/source",can_setup:false,reason:""}), fetchOarModels=async(runtime,cwd)=>({runtime,kind:'ok',models:[],default_model:null,default_effort:null,effort_levels:[]})) {
  let result=null, args;
  const controller=ctx.window.CodoxearNewSession.createNewSessionDialogController({
   root:node(),el,iconSvg:()=>'',document:doc,window:{requestAnimationFrame:noop},addEvent:noop,
   sessionState:state,sessionCatalog:catalog,isMobile:()=>false,prepareModalOpen:noop,
   afterModalVisibilityChanged:noop,isModalTargetOpen:n=>n.style.display!=='none',applyDialogMenus:noop,
   positionDialogMenu:noop,setPickerButtonContent:noop,fetchResumeCandidates:async()=>({sessions:[]}),
+  fetchOarModels,
   sourceWorkspace,
   spawnSession:async(...a)=>{args=a;return result},
  });
@@ -266,7 +267,7 @@ const selector=nodes.get('newSessionOarRuntimeSelect');
 assert.equal(selector.value,'antigravity');
 assert.equal(selector.children.length,10);
 assert.equal(selector.children[0].textContent,'Antigravity (agy) (not installed)');
-assert.equal(model.role,undefined);
+assert.equal(model.role,'combobox');
 assert.equal(model.value,'');
 assert.equal(nodes.get('newSessionTmuxField').style.display,'none');
 assert.equal(nodes.get('newSessionFastField').style.display,'none');
@@ -327,6 +328,7 @@ assert.equal(selector.value,'codex');
 assert.equal(selector.children[0].textContent,'Codex');
 assert.equal(selector.children[1].textContent,'Antigravity (agy) (not installed)');
 assert.ok(selector.children.every(option=>!option.disabled),'uninstalled choices remain selectable');
+await tick();
 assert.equal(nodes.get('newSessionModelInput').placeholder,'Runtime default');
 assert.equal(nodes.get('newSessionTmuxField').style.display,'none');
 assert.equal(nodes.get('newSessionFastField').style.display,'none');
@@ -373,4 +375,65 @@ L.rememberLastLaunch({...record,backend:'oar',model:'',reasoningEffort:''});
 assert.equal(L.loadLastLaunch(defaults).oarRuntime,'kimi','legacy records use remembered runtime');
 L.rememberLastLaunch({...record,backend:'oar',oarRuntime:'bogus'});
 assert.equal(L.loadLastLaunch(defaults).oarRuntime,'codex','unknown persisted runtime falls back to installed default');
+""")
+
+
+def test_oar_live_model_combobox_filter_effort_default_and_unavailable_fallback():
+    run(r"""
+defaults.backend_metadata=L.backendMetadata();
+defaults.backends.oar={oar_runtime:'antigravity',supports_fast:false,supports_tmux:false};
+const calls=[];
+const fetchModels=async(runtime,cwd)=>{calls.push([runtime,cwd]);return runtime==='antigravity'?{
+ runtime,kind:'ok',default_model:'gemini-4-neon',default_effort:'high',effort_levels:['low','high'],
+ models:[
+  {id:'gemini-4-neon',display_name:'Gemini Neon',default:true,effort_levels:['low','high'],default_effort:'high',disabled_reason:null},
+  {id:'gemini-4-carbon',display_name:'Gemini Carbon',default:false,effort_levels:[],default_effort:null,disabled_reason:null},
+  {id:'claude-opus-5-5',display_name:'Claude Opus',default:false,effort_levels:['medium'],default_effort:null,disabled_reason:'quota'},
+ ],
+}:{runtime,kind:'unavailable',detail:'codex is not installed',models:[]}};
+const h=dialogHarness(undefined,fetchModels);h.setResult(42);
+h.controller.open({cwd:'/work',launchPreset:{...record,backend:'oar',model:'',reasoningEffort:'',oarRuntime:'antigravity'}});await tick();
+const model=nodes.get('newSessionModelInput'),menu=nodes.get('newSessionModelMenu');
+assert.equal(model.role,'combobox');assert.equal(model['aria-controls'],'newSessionModelMenu');
+model.onclick();
+assert.equal(model.value,'');assert.equal(menu.children.length,4);
+assert.equal(menu.children[0].children[0].textContent,'Runtime default');
+assert.equal(menu.children[0].children[1].textContent,'gemini-4-neon');
+assert.equal(menu.children[2].children[0].textContent,'Gemini Carbon');
+assert.equal(menu.children[2].children[1].textContent,'gemini-4-carbon');
+assert.equal(menu.children[3].disabled,true);assert.equal(menu.children[3].title,'quota');
+model.value='carbon';model.oninput();assert.equal(menu.children.length,2);
+nodes.get('newSessionModelOption-1').onclick();
+assert.equal(model.value,'gemini-4-carbon');
+assert.equal(storage.getItem('codoxear.lastOarModel.antigravity'),'gemini-4-carbon');
+const event={preventDefault:noop,stopPropagation:noop};
+nodes.get('newSessionReasoningBtn').onclick(event);
+assert.deepEqual(nodes.get('newSessionReasoningMenu').children.map(item=>item.children[0].textContent),['Runtime default','low','high']);
+nodes.get('newSessionReasoningMenu').children[1].onclick();
+model.onclick();assert.equal(model.value,'');model.onkeydown({key:'Escape',...event});assert.equal(model.value,'gemini-4-carbon');
+model.onclick();nodes.get('newSessionModelOption-0').onclick();
+assert.equal(model.value,'');assert.equal(storage.getItem('codoxear.lastOarModel.antigravity'),null);
+model.onclick();nodes.get('newSessionModelOption-2').onclick();assert.equal(model.value,'gemini-4-carbon');
+const selector=nodes.get('newSessionOarRuntimeSelect');selector.value='codex';selector.onchange();await tick();
+assert.equal(model.value,'');model.onclick();
+assert.equal(menu.children.length,1);assert.equal(menu.children[0].textContent,'codex is not installed');
+model.value='literal-codex';model.oninput();nodes.get('newSessionStartBtn').onclick();await tick();
+assert.equal(h.args[5],'literal-codex');assert.equal(h.args[6],'low');assert.equal(h.args[12],'codex');
+assert.equal(storage.getItem('codoxear.lastOarModel.codex'),'literal-codex');
+assert.deepEqual(calls,[['antigravity','/work'],['codex','/work']]);
+""")
+
+
+def test_oar_remembers_models_per_runtime_and_preserves_typed_override_on_switch():
+    run(r"""
+defaults.backend_metadata=L.backendMetadata();defaults.backends.oar={oar_runtime:'antigravity',supports_fast:false,supports_tmux:false};
+L.rememberBackendChoice('oar',defaults);L.rememberOarRuntime('antigravity');
+L.rememberOarModel('antigravity','gemini-4-carbon');L.rememberOarModel('grok','grok-literal');
+const h=dialogHarness();h.controller.open({cwd:'/work'});await tick();
+const model=nodes.get('newSessionModelInput'),selector=nodes.get('newSessionOarRuntimeSelect');
+assert.equal(model.value,'gemini-4-carbon');assert.equal(L.loadLastLaunch(defaults).model,'gemini-4-carbon');
+selector.value='grok';selector.onchange();assert.equal(model.value,'grok-literal');
+model.value='typed-override';model.oninput();selector.value='antigravity';selector.onchange();
+assert.equal(model.value,'typed-override');
+h.controller.close();h.controller.open({cwd:'/work'});assert.equal(model.value,'gemini-4-carbon');
 """)
