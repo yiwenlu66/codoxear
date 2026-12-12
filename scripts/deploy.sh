@@ -156,9 +156,11 @@ if [[ ! -x "$VENV_PYTHON" ]]; then
 fi
 
 OAR_BRIDGE_DIR="$("$VENV_PYTHON" -I -c 'import codoxear.oar_host as h; print(h.BRIDGE.parent)')"
-if [[ -f "$OAR_BRIDGE_DIR/package-lock.json" ]]; then
-  (cd "$OAR_BRIDGE_DIR" && npm ci --omit=dev --no-audit --no-fund)
-fi
+for bridge_dir in "$OAR_BRIDGE_DIR" "$DEPLOY_DIR/codoxear/oar_bridge"; do
+  if [[ -f "$bridge_dir/package-lock.json" ]]; then
+    (cd "$bridge_dir" && npm ci --omit=dev --no-audit --no-fund)
+  fi
+done
 
 # Preserve every unrelated unit setting (notably Environment/EnvironmentFile)
 # while making its import root and invocation use the immutable snapshot.
