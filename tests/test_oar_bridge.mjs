@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 const bridge = fileURLToPath(new URL('../codoxear/oar_bridge/oar-bridge.mjs', import.meta.url));
 const loader = fileURLToPath(new URL('./mock_oar_loader.mjs', import.meta.url));
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-function start(t) {
-  const child = spawn(process.execPath, ['--experimental-loader', loader, bridge], { stdio: ['pipe', 'pipe', 'pipe'] });
+function start(t, env = {}) {
+  const child = spawn(process.execPath, ['--experimental-loader', loader, bridge], {
+    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env },
+  });
   const messages = [], invalid = [];
   let buffer = '', stderr = '';
   child.stdin.on('error', () => {}); // Oversize/fatal tests may close stdin during writes.
@@ -198,3 +200,65 @@ for (const command of ['list_models', 'auth_status']) {
     assert.equal((await b.exited).code, 1);
   });
 }
+
+test('list_models forwards cwd and timeoutMs without losing model fields', async t => {
+  const b = start(t);
+  b.send({ t: 'list_models', runtime: 'antigravity', cwd: '/tmp/model-project', timeoutMs: 4321 });
+  const response = await b.wait(m => m.t === 'models');
+  assert.equal(response.runtime, 'antigravity');
+  assert.equal(response.kind, 'ok');
+  assert.equal(response.models[0].id, 'mock-model');
+  assert.equal(response.models[0].requestedCwd, '/tmp/model-project');
+  assert.equal(response.models[0].requestedTimeoutMs, 4321);
+  b.send({ t: 'dispose' });
+  assert.equal((await b.exited).code, 0);
+});
+
+test('list_models drains asynchronous discovery before stdin EOF closes the bridge', async t => {
+  const b = start(t);
+  b.send({ t: 'list_models', runtime: 'antigravity', cwd: '/tmp/model-project' });
+  b.child.stdin.end();
+  const response = await b.wait(m => m.t === 'models');
+  assert.equal(response.kind, 'ok');
+  assert.equal(response.models[0].requestedCwd, '/tmp/model-project');
+  assert.equal((await b.exited).code, 0);
+  assert.deepEqual(b.messages.map(m => m.t), ['models', 'exit']);
+});
+
+test('list_models reports unavailable installation without a fatal bridge error', async t => {
+  const b = start(t, { MOCK_OAR_UNAVAILABLE: 'codex' });
+  b.send({ t: 'list_models', runtime: 'codex' });
+  assert.deepEqual(await b.wait(m => m.t === 'models'), {
+    t: 'models', runtime: 'codex', kind: 'unavailable', detail: 'mock runtime is not installed', models: [],
+  });
+  b.send({ t: 'dispose' });
+  assert.equal((await b.exited).code, 0);
+});
+
+test('list_models reports unauthenticated without a fatal bridge error', async t => {
+  const b = start(t);
+  b.send({ t: 'list_models', runtime: 'antigravity', cwd: '/mock-unauthenticated' });
+  assert.deepEqual(await b.wait(m => m.t === 'models'), {
+    t: 'models', runtime: 'antigravity', kind: 'unauthenticated', detail: 'mock sign-in required', models: [],
+  });
+  b.send({ t: 'dispose' });
+  assert.equal((await b.exited).code, 0);
+});
+
+test('list_models reports runtime and capability unsupported results', async t => {
+  const unsupported = start(t);
+  unsupported.send({ t: 'list_models', runtime: 'antigravity', cwd: '/mock-unsupported' });
+  assert.deepEqual(await unsupported.wait(m => m.t === 'models'), {
+    t: 'models', runtime: 'antigravity', kind: 'unsupported', reason: 'mock listing unsupported', models: [],
+  });
+  unsupported.send({ t: 'dispose' });
+  assert.equal((await unsupported.exited).code, 0);
+
+  const missing = start(t, { MOCK_OAR_NO_LIST_MODELS: 'qwen' });
+  missing.send({ t: 'list_models', runtime: 'qwen' });
+  assert.deepEqual(await missing.wait(m => m.t === 'models'), {
+    t: 'models', runtime: 'qwen', kind: 'unsupported', reason: 'runtime does not list models', models: [],
+  });
+  missing.send({ t: 'dispose' });
+  assert.equal((await missing.exited).code, 0);
+});

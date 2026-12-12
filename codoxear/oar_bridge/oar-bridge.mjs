@@ -21,6 +21,8 @@ const RUNTIMES = {
 let runtimeId, runtime, installation, session, opening, closing;
 let failed = false;
 let unsubscribe;
+let inputEnded = false;
+let pendingCommands = 0;
 const folds = new Map();
 
 function emit(message) {
@@ -103,13 +105,17 @@ async function loadRuntime(id) {
   installation = undefined;
 }
 
-async function probe() {
+async function probe(id = runtimeId) {
+  if (id !== runtimeId) await loadRuntime(id);
   if (installation) return installation;
   const env = { ...process.env };
   if (runtimeId === 'antigravity') env.OAR_ANTIGRAVITY_BIN ??= join(homedir(), '.local/bin/agy');
-  const found = await runtime.installation({ env });
+  installation = await runtime.installation({ env });
+  return installation;
+}
+
+function availableInstallation(found) {
   if (found.kind !== 'available') throw new Error(found.reason ?? `${runtimeId} is not installed`);
-  installation = found;
   return found;
 }
 
@@ -133,7 +139,7 @@ async function open(command) {
         delete options[key];
       }
     }
-    session = await runtime.session(await probe(), options);
+    session = await runtime.session(availableInstallation(await probe()), options);
     emit({ t: 'ready', sessionId: session.id, capabilities: session.capabilities,
       refusedOptions: runtime.refusedSessionOptions ?? {} });
     unsubscribe = session.events(event => {
@@ -172,12 +178,34 @@ async function dispatch(command) {
     if (!runtime) throw new Error('runtime required before open');
   }
   if (command.t === 'list_models') {
-    const result = await runtime.listModels(await probe());
-    if (result.kind !== 'ok') throw new Error(`list_models ${result.kind}: ${result.detail ?? result.reason ?? ''}`);
-    return emit({ t: 'models', models: result.models });
+    const inst = await probe(runtimeId);
+    if (inst.kind !== 'available') {
+      return emit({ t: 'models', runtime: runtimeId, kind: 'unavailable',
+        detail: inst.reason ?? `${runtimeId} is not installed`, models: [] });
+    }
+    if (typeof runtime.listModels !== 'function') {
+      return emit({ t: 'models', runtime: runtimeId, kind: 'unsupported',
+        reason: 'runtime does not list models', models: [] });
+    }
+    const timeoutMs = command.timeoutMs === undefined ? 15_000 : command.timeoutMs;
+    if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error('timeoutMs must be a positive number');
+    }
+    const result = await runtime.listModels(inst, {
+      ...(typeof command.cwd === 'string' && command.cwd ? { cwd: command.cwd } : {}),
+      timeoutMs,
+    });
+    if (result.kind === 'ok') return emit({ t: 'models', runtime: runtimeId, kind: 'ok', models: result.models });
+    if (result.kind === 'unauthenticated') {
+      return emit({ t: 'models', runtime: runtimeId, kind: 'unauthenticated', detail: result.detail ?? '', models: [] });
+    }
+    if (result.kind === 'unsupported') {
+      return emit({ t: 'models', runtime: runtimeId, kind: 'unsupported', reason: result.reason ?? '', models: [] });
+    }
+    throw new Error(`list_models ${result.kind}: ${result.detail ?? result.reason ?? ''}`);
   }
   if (command.t === 'auth_status') {
-    const result = await runtime.authStatus(await probe());
+    const result = await runtime.authStatus(availableInstallation(await probe()));
     return emit({ t: 'auth', status: result.kind, ...(result.account?.email ? { account: result.account.email } : {}) });
   }
   if (!session) throw new Error('session not open');
@@ -192,6 +220,18 @@ async function dispatch(command) {
   checkFolds();
 }
 
+function closeWhenDrained() {
+  if (inputEnded && pendingCommands === 0) void close();
+}
+
+function runDispatch(command) {
+  pendingCommands += 1;
+  void dispatch(command).catch(error => fatal(error)).finally(() => {
+    pendingCommands -= 1;
+    closeWhenDrained();
+  });
+}
+
 try {
   let pending = Buffer.alloc(0);
   process.stdin.on('data', chunk => {
@@ -202,13 +242,14 @@ try {
       if (newline > MAX_LINE) { void fatal(new Error('input line exceeds 4 MiB'), 'line_too_large'); return; }
       const line = pending.subarray(0, newline);
       pending = pending.subarray(newline + 1);
-      try { void dispatch(JSON.parse(line.toString('utf8'))).catch(error => fatal(error)); }
+      try { runDispatch(JSON.parse(line.toString('utf8'))); }
       catch (error) { void fatal(error); return; }
     }
     if (pending.length > MAX_LINE) void fatal(new Error('input line exceeds 4 MiB'), 'line_too_large');
   });
   process.stdin.on('end', () => {
+    inputEnded = true;
     if (pending.length) void fatal(new Error('unterminated NDJSON line'));
-    else void close();
+    else closeWhenDrained();
   });
 } catch (error) { await fatal(error); }

@@ -12,11 +12,15 @@ const mockRuntime = {
     if (runtimeId === 'antigravity') assert.ok(env.OAR_ANTIGRAVITY_BIN);
     else assert.deepEqual(env, { ...process.env }, 'other probes must receive the unchanged environment');
     assert.equal(env.HOME, process.env.HOME);
+    if (process.env.MOCK_OAR_UNAVAILABLE === runtimeId) return { kind: 'unavailable', reason: 'mock runtime is not installed' };
     return { kind: 'available', via: 'executable', command: `/mock/${runtimeId}`, version: '1.5.28' };
   },
-  async listModels(installation) {
+  async listModels(installation, options = {}) {
     assert.equal(installation.command, `/mock/${runtimeId}`);
-    return { kind: 'ok', models: [{ id: 'mock-model', displayName: 'Mock', effortLevels: ['high'] }] };
+    if (options.cwd === '/mock-unauthenticated') return { kind: 'unauthenticated', detail: 'mock sign-in required' };
+    if (options.cwd === '/mock-unsupported') return { kind: 'unsupported', reason: 'mock listing unsupported' };
+    return { kind: 'ok', models: [{ id: 'mock-model', displayName: 'Mock', effortLevels: ['high'],
+      requestedCwd: options.cwd ?? null, requestedTimeoutMs: options.timeoutMs ?? null }] };
   },
   async authStatus() { return { kind: 'logged_in', account: { email: 'mock@example.invalid' } }; },
   async session(installation, options) {
@@ -84,10 +88,12 @@ const mockRuntime = {
 };
 
 function runtimeFor(id) {
-  return { ...mockRuntime, async installation(options) {
+  const selected = { ...mockRuntime, async installation(options) {
     assert.equal(runtimeId, id, 'bridge must select the matching named export');
     return mockRuntime.installation(options);
   } };
+  if (process.env.MOCK_OAR_NO_LIST_MODELS === id) delete selected.listModels;
+  return selected;
 }
 export const antigravityRuntime = runtimeFor('antigravity');
 export const claudeRuntime = runtimeFor('claude');
