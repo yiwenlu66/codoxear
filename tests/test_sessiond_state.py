@@ -3,9 +3,18 @@ from pathlib import Path
 import pytest
 
 from codoxear.sessiond_state import State
-from codoxear.sessiond_state import _busy_value_after_log_batch
-from codoxear.sessiond_state import _log_busy_signals
+from codoxear.sessiond_state import _busy_value_after_log_batch as _busy_value_after_log_batch_impl
+from codoxear.sessiond_state import _log_busy_signals as _log_busy_signals_impl
 from codoxear.sessiond_state import _read_jsonl_from_offset
+from pi_rows import as_pi, as_pi_rows
+
+
+def _log_busy_signals(obj):
+    return _log_busy_signals_impl(as_pi(obj))
+
+
+def _busy_value_after_log_batch(objs):
+    return _busy_value_after_log_batch_impl(as_pi_rows(objs))
 
 
 def test_sessiond_state_dataclass_and_missing_log_reader_contract(tmp_path: Path) -> None:
@@ -24,9 +33,9 @@ def test_sessiond_state_dataclass_and_missing_log_reader_contract(tmp_path: Path
     assert _read_jsonl_from_offset(state.log_path, 99) == ([], 99)
 
 
-def test_sessiond_busy_reducer_handles_codex_pi_and_claude_rows_in_order() -> None:
+def test_sessiond_busy_reducer_handles_pi_rows_in_order() -> None:
     codex_user = {"type": "event_msg", "payload": {"type": "user_message", "message": "run"}}
-    codex_done = {"type": "event_msg", "payload": {"type": "turn_complete"}}
+    codex_done = {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop"}}
     pi_user = {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "run"}]}}
     pi_done = {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "end_turn"}}
     cc_user = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "run"}]}}
@@ -40,11 +49,6 @@ def test_sessiond_busy_reducer_handles_codex_pi_and_claude_rows_in_order() -> No
     assert _log_busy_signals(cc_done) == (False, True)
     assert _busy_value_after_log_batch([codex_user, codex_done, pi_user, pi_done, cc_user, cc_done]) is False
     assert _busy_value_after_log_batch([codex_done, cc_user]) is True
-
-
-def test_sessiond_busy_reducer_rejects_malformed_codex_event_payload() -> None:
-    with pytest.raises(ValueError, match="invalid rollout event_msg payload"):
-        _log_busy_signals({"type": "event_msg", "payload": "bad"})
 
 
 def test_sessiond_sweep_settles_send_latch_with_settings_only_growth(tmp_path: Path) -> None:

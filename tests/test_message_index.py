@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,10 @@ import codoxear.rollout_log as rollout_log
 from codoxear.rollout_log import _read_chat_history_page
 from codoxear.rollout_log import _read_chat_live_delta
 from codoxear.rollout_log import _read_chat_tail_page
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 def _write_assistant_rows(path: Path, count: int) -> None:

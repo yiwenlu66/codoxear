@@ -6,7 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 from unittest.mock import patch
-from codoxear.rollout_log import _extract_delivery_messages
+from codoxear.rollout_log import _extract_delivery_messages as _extract_delivery_messages_impl
+from pi_rows import as_pi_rows
+
+
+def _extract_delivery_messages(objs):
+    return _extract_delivery_messages_impl(as_pi_rows(objs))
 from codoxear.voice_push import AnnouncementTask
 from codoxear.voice_push import GeneratedAnnouncement
 from codoxear.voice_push import MergedHLSStream

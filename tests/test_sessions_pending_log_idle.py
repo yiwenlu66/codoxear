@@ -89,7 +89,7 @@ def _session(
     *,
     session_id: str = "broker-1",
     thread_id: str = "broker-1",
-    agent_backend: str = "codex",
+    agent_backend: str = "pi",
     log_path: Path | None = None,
     sock_path: Path | None = None,
     busy: bool = False,
@@ -469,7 +469,6 @@ class TestListingPendingLogIdle(unittest.TestCase):
                 analyze_log_chunk=lambda _rows, **_kwargs: (
                     0, 0, 0, None, None, [], SimpleNamespace(turn_open=False, counters_reset=False)
                 ),
-                turn_context_run_settings=lambda _payload: (None, None),
                 compute_idle_from_log=lambda _path: True,
                 read_jsonl_from_offset=lambda _path, _off, **_kw: ([], 0),
                 find_latest_token_update=lambda _path: None,
@@ -477,55 +476,6 @@ class TestListingPendingLogIdle(unittest.TestCase):
             self.assertIs(coordinator.idle_from_log_path(s.session_id, log_path), True)
         self.assertEqual(s.idle_cache_log_off, -1)
         self.assertIsNone(s.idle_cache_value)
-
-
-class TestSessionLogRuntimeTokenClearing(unittest.TestCase):
-    def test_update_meta_counters_clears_existing_token_on_newer_unknown_cc_usage(self) -> None:
-        with TemporaryDirectory() as td:
-            log_path = Path(td) / "cc.jsonl"
-            known = {
-                "type": "assistant",
-                "sessionId": "cc-session",
-                "timestamp": "2026-07-07T00:00:00.000Z",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "older"}],
-                    "stop_reason": "end_turn",
-                    "model": "claude-sonnet-4-6",
-                    "usage": {"input_tokens": 512},
-                },
-            }
-            unknown = {
-                "type": "assistant",
-                "sessionId": "cc-session",
-                "timestamp": "2026-07-07T00:01:00.000Z",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "newer"}],
-                    "stop_reason": "end_turn",
-                    "model": "claude-unmapped-9",
-                    "usage": {"input_tokens": 12000},
-                },
-            }
-            log_path.write_text(json.dumps(known) + "\n", encoding="utf-8")
-            meta_offset = log_path.stat().st_size
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(unknown) + "\n")
-            s = _session(agent_backend="cc", log_path=log_path, token={"tokens_in_context": 512})
-            s.meta_log_off = meta_offset
-            coordinator = SessionLogRuntimeCoordinator(
-                lock=threading.Lock(),
-                sessions=lambda: {s.session_id: s},
-                analyze_log_chunk=_analyze_log_chunk,
-                turn_context_run_settings=lambda _payload: (None, None),
-                compute_idle_from_log=lambda _path: True,
-                read_jsonl_from_offset=read_jsonl_from_offset,
-                find_latest_token_update=lambda _path: self.fail("new chunk clear must not fall back to older tokens"),
-            )
-            expected_log_size = log_path.stat().st_size
-            coordinator.update_meta_counters()
-            self.assertIsNone(s.token)
-            self.assertEqual(s.meta_log_off, expected_log_size)
 
 
 # --------------------------------------------------------------------------- #
@@ -956,16 +906,8 @@ class TestRefreshSessionMeta(unittest.TestCase):
                 prune_stale_socket_without_metadata=lambda _sid, _sock: None,
                 log_invalid_sidecar_metadata=lambda _ctx, _sock, _exc: None,
                 session_transport=lambda **_kw: (None, None, None),
-                sock_call=lambda _sock, _req, **_kw: {},
-                broker_tail_has_session_detach_marker=lambda _backend, _tail: False,
-                pid_alive=lambda _pid: True,
-                proc_find_open_rollout_log=lambda **_kw: None,
-                proc_root=root,
-                read_session_meta_or_none=lambda _path, **_kw: None,
-                coerce_main_thread_log=lambda **_kw: (_kw["thread_id"], _kw["log_path"]),
                 clean_optional_text=_sidecar_clean_optional_text,
                 session_run_settings=lambda **_kw: (None, None, None, None),
-                normalize_requested_service_tier=lambda _value: None,
                 reset_log_caches=lambda session, log_off: reset_session_log_caches(session, meta_log_off=log_off),
                 queue_len=lambda _sid: 0,
                 maybe_drain_session_queue=lambda _sid: None,

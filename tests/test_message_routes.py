@@ -31,9 +31,12 @@ from codoxear.session_model import Session
 from codoxear.rollout_idle import _analyze_log_chunk
 from codoxear.rollout_log import _compute_idle_from_log
 from codoxear.rollout_log import _find_latest_token_update
-from codoxear.session_log_metadata import turn_context_run_settings
 from codoxear.util import read_jsonl_from_offset
 from codoxear.token_signal import TOKEN_CLEAR
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 # Fixed HMAC secret so encode/decode are exercised against the real signing
 # implementation, preserving the signed-cursor public contract under test.
@@ -54,7 +57,7 @@ def _session(td: str, log_path: Path | None) -> Session:
         thread_id="thread-1",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=td,
@@ -145,11 +148,6 @@ class _OrderedLiveManager(_LiveManager):
             lock=threading.Lock(),
             sessions=lambda: sessions,
             analyze_log_chunk=_analyze_log_chunk,
-            turn_context_run_settings=lambda payload: turn_context_run_settings(
-                payload,
-                clean_optional_text=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-                display_reasoning_effort=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-            ),
             compute_idle_from_log=_compute_idle_from_log,
             read_jsonl_from_offset=read_jsonl_from_offset,
             find_latest_token_update=_find_latest_token_update,
@@ -240,7 +238,7 @@ def test_messages_neighbor_missing_session_uses_launch_payload() -> None:
             "transcript_state": "recovered",
             "thread_id": "launch-thread",
             "log_path": str(log_path),
-            "agent_backend": "codex",
+            "agent_backend": "pi",
             "live_cursor": None,
             "history_cursor": None,
             "events": [],
@@ -623,63 +621,6 @@ def test_messages_live_at_eof_skips_jsonl_reopen() -> None:
     assert decode_message_cursor(body["live_cursor"], kind="live", session=session, secret=_SECRET) == eof
 
 
-def test_messages_live_unknown_cc_usage_clears_stale_session_token() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        log_path = Path(td) / "cc.jsonl"
-        known = {
-            "type": "assistant",
-            "sessionId": "thread-1",
-            "timestamp": "2026-07-07T00:00:00.000Z",
-            "message": {
-                "role": "assistant",
-                "content": [{"type": "text", "text": "older"}],
-                "stop_reason": "end_turn",
-                "model": "claude-sonnet-4-5",
-                "usage": {"input_tokens": 512},
-            },
-        }
-        unknown = {
-            "type": "assistant",
-            "sessionId": "thread-1",
-            "timestamp": "2026-07-07T00:01:00.000Z",
-            "message": {
-                "role": "assistant",
-                "content": [{"type": "text", "text": "newer"}],
-                "stop_reason": "end_turn",
-                "model": "claude-unmapped-9",
-                "usage": {"input_tokens": 12000},
-            },
-        }
-        log_path.write_text(json.dumps(known) + "\n", encoding="utf-8")
-        cursor_pos = log_path.stat().st_size
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(unknown) + "\n")
-        session = _session(td, log_path)
-        session.agent_backend = "cc"
-        session.token = {"tokens_in_context": 512}
-        seen_token_updates = []
-
-        def runtime_snapshot(_sid: str, live_session, **kw):
-            seen_token_updates.append(kw.get("token_update"))
-            return {}, False, 0, live_session.token
-
-        deps, responses, _metrics = _deps(message_runtime_snapshot=runtime_snapshot)
-        manager = _OrderedLiveManager(session)
-        cursor = encode_message_cursor(kind="live", session=session, pos=cursor_pos, secret=_SECRET)
-        handle_messages_live(
-            _FakeHandler(),
-            session_id="s1",
-            query=f"cursor={cursor}",
-            manager=manager,
-            deps=deps,
-        )
-
-    assert len(responses) == 1
-    status, body = responses[0]
-    assert status == 200
-    assert seen_token_updates == [TOKEN_CLEAR]
-    assert session.token is None
-    assert body["token"] is None
 
 
 def test_messages_tail_missing_session_returns_launch_payload_or_404() -> None:
@@ -855,7 +796,7 @@ def test_large_post_log_recovery_tail_exposes_usable_history_cursor() -> None:
             "state": "failed",
             "stage": "broker_exit_after_log_bind",
             "error": "backend stopped after binding a transcript log",
-            "agent_backend": "codex",
+            "agent_backend": "pi",
             "cwd": td,
             "created_ts": 1.0,
             "updated_ts": 3.0,
@@ -1021,118 +962,8 @@ def _cc_turn_duration_row(*, ts: str = "2026-07-04T00:00:03.000Z") -> dict:
     }
 
 
-def test_messages_live_cc_split_turn_duration_emits_no_response() -> None:
-    # Route-level regression for the live polling split close that previously
-    # left Claude Code turns with no visible result. The user row is delivered
-    # in one poll; the system/turn_duration close arrives in the next poll.
-    # Before the fix the public live route used the Codex-only prior-turn
-    # context helper, which yields (None, False) for CC user rows, so the
-    # close-only delta injected no no-response assistant error and the browser
-    # went idle with no result. The route must use the CC-aware prior-turn
-    # context and emit the no-response event on the second poll.
-    from codoxear.rollout_chat_events import _NO_RESPONSE_TEXT
-
-    with tempfile.TemporaryDirectory() as td:
-        log_path = Path(td) / "cc-session.jsonl"
-        log_path.write_text(json.dumps(_cc_user_row("silent")) + "\n", encoding="utf-8")
-        session = _session(td, log_path)
-        session.agent_backend = "cc"
-
-        deps, responses, _metrics = _deps()
-        manager = _LiveManager(session)
-        cursor0 = encode_message_cursor(kind="live", session=session, pos=0, secret=_SECRET)
-        handle_messages_live(
-            _FakeHandler(),
-            session_id="s1",
-            query=f"cursor={cursor0}",
-            manager=manager,
-            deps=deps,
-        )
-        assert len(responses) == 1
-        _status1, body1 = responses[0]
-        assert [ev["role"] for ev in body1["events"]] == ["user"]
-        cursor1 = body1["live_cursor"]
-        assert isinstance(cursor1, str)
-        responses.clear()
-
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(_cc_turn_duration_row()) + "\n")
-
-        handle_messages_live(
-            _FakeHandler(),
-            session_id="s1",
-            query=f"cursor={cursor1}",
-            manager=manager,
-            deps=deps,
-        )
-        assert len(responses) == 1
-        status2, body2 = responses[0]
-        assert status2 == 200
-        roles = [ev["role"] for ev in body2["events"]]
-        assert roles == ["assistant"], roles
-        assert body2["events"][0]["text"] == _NO_RESPONSE_TEXT
-        assert body2["events"][0]["message_class"] == "info"
 
 
-def test_messages_live_cc_split_prior_answer_suppresses_no_response() -> None:
-    # Same split, but the assistant answered in the first poll. The CC-aware
-    # prior-turn context must record the visible assistant event so the later
-    # close does not false-inject a no-response row. Preserves existing
-    # answered-turn behavior.
-    with tempfile.TemporaryDirectory() as td:
-        log_path = Path(td) / "cc-session.jsonl"
-        rows = [
-            {
-                "type": "user",
-                "sessionId": "s1",
-                "timestamp": "2026-07-04T00:00:00.000Z",
-                "cwd": td,
-                "message": {"role": "user", "content": [{"type": "text", "text": "answer"}]},
-            },
-            {
-                "type": "assistant",
-                "sessionId": "s1",
-                "timestamp": "2026-07-04T00:00:01.000Z",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "answered"}],
-                    "stop_reason": "end_turn",
-                },
-            },
-        ]
-        log_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        session = _session(td, log_path)
-        session.agent_backend = "cc"
-
-        deps, responses, _metrics = _deps()
-        manager = _LiveManager(session)
-        cursor0 = encode_message_cursor(kind="live", session=session, pos=0, secret=_SECRET)
-        handle_messages_live(
-            _FakeHandler(),
-            session_id="s1",
-            query=f"cursor={cursor0}",
-            manager=manager,
-            deps=deps,
-        )
-        assert len(responses) == 1
-        _status1, body1 = responses[0]
-        assert [ev["role"] for ev in body1["events"]] == ["user", "assistant"]
-        cursor1 = body1["live_cursor"]
-        responses.clear()
-
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(_cc_turn_duration_row()) + "\n")
-
-        handle_messages_live(
-            _FakeHandler(),
-            session_id="s1",
-            query=f"cursor={cursor1}",
-            manager=manager,
-            deps=deps,
-        )
-        assert len(responses) == 1
-        _status2, body2 = responses[0]
-        assert body2["events"] == []
 
 
 def test_messages_unauthorized_short_circuits() -> None:
@@ -1270,16 +1101,15 @@ def test_messages_neighbor_and_window_reach_rotated_logs_for_all_backends() -> N
         rows.extend({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": text}]}} for text in texts)
         return rows
 
-    def _cc_rows(sid: str, texts: list[str]) -> list[dict]:
-        rows: list[dict] = [{"type": "system", "sessionId": sid, "cwd": "/repo"}]
-        rows.extend({"type": "user", "sessionId": sid, "timestamp": "2026-06-11T00:00:00.000Z", "cwd": "/repo", "message": {"role": "user", "content": text}} for text in texts)
+    def _oar_rows(sid: str, texts: list[str]) -> list[dict]:
+        rows: list[dict] = [{"type": "oar_session_open", "sessionId": sid, "cwd": "/repo", "ts": 1.0}]
+        rows.extend({"type": "oar_event", "ts": float(index + 2), "agentPath": [], "body": {"kind": "turn_started", "input": text}} for index, text in enumerate(texts))
         return rows
 
     codex_sid = "12345678-1234-1234-1234-123456789abc"
     cases = [
-        ("codex", codex_sid, ("sessions", f"rollout-2026-01-01T00-00-00-{codex_sid}.jsonl"), ("sessions", f"rollout-2026-01-02T00-00-00-{codex_sid}.jsonl"), _codex_rows),
         ("pi", "pi-session-1", (".pi/agent/sessions/--repo--", "2026-01-01_old.jsonl"), (".pi/agent/sessions/--repo--", "2026-01-02_cur.jsonl"), _pi_rows),
-        ("cc", "cc-session-1", ("projects/-repo", "old.jsonl"), ("projects/-repo", "cur.jsonl"), _cc_rows),
+        ("oar", "oar-session-1", ("sessions/oar", "old.jsonl"), ("sessions/oar", "cur.jsonl"), _oar_rows),
     ]
     for backend, sid, (old_dir, old_name), (cur_dir, cur_name), rows_fn in cases:
         with tempfile.TemporaryDirectory() as td:

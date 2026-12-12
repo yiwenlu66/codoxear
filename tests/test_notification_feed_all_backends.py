@@ -147,9 +147,9 @@ def _delivery_after_refresh(feed_items: list[dict[str, Any]]) -> dict[str, Any]:
     return json.loads(result.stdout)
 
 
-def test_notification_feed_and_read_state_cover_pi_codex_and_claude_code(tmp_path: Path) -> None:
-    # Pi, Codex, and Claude Code each publish user-visible completion records.
-    # All three must enter the same delivery ledger and feed route with an
+def test_notification_feed_and_read_state_cover_pi_and_oar(tmp_path: Path) -> None:
+    # Pi and OAR each publish user-visible completion records.
+    # Both must enter the same delivery ledger and feed route with an
     # attention-readable text payload.
     records_by_backend = {
         "pi": [
@@ -164,33 +164,15 @@ def test_notification_feed_and_read_state_cover_pi_codex_and_claude_code(tmp_pat
                 },
             }
         ],
-        "codex": [
-            {
-                "type": "event_msg",
-                "ts": 2.0,
-                "payload": {
-                    "type": "agent_message",
-                    "phase": "final_answer",
-                    "message": "Codex completed the requested review.",
-                },
-            }
-        ],
-        "cc": [
-            {
-                "type": "assistant",
-                "timestamp": "2026-08-04T12:00:03.000Z",
-                "message": {
-                    "role": "assistant",
-                    "stop_reason": "end_turn",
-                    "content": [{"type": "text", "text": "Claude Code completed the requested review."}],
-                },
-            }
+        "oar": [
+            {"type": "oar_event", "seq": 1, "ts": 1.0, "agentPath": [], "body": {"kind": "turn_started", "input": "review"}},
+            {"type": "oar_event", "seq": 2, "ts": 2.0, "agentPath": [], "body": {"kind": "text_delta", "text": "OAR completed the requested review."}},
+            {"type": "oar_event", "seq": 3, "ts": 3.0, "agentPath": [], "body": {"kind": "turn_ended", "outcome": {"kind": "completed"}}},
         ],
     }
     expected_texts = {
         "pi": "Pi completed the requested review.",
-        "codex": "Codex completed the requested review.",
-        "cc": "Claude Code completed the requested review.",
+        "oar": "OAR completed the requested review.",
     }
 
     stop_event = threading.Event()
@@ -217,18 +199,16 @@ def test_notification_feed_and_read_state_cover_pi_codex_and_claude_code(tmp_pat
         )
 
     feed_items = _notification_feed_from_route(coordinator)
-    assert {item["session_id"] for item in feed_items} == {"pi-session", "codex-session", "cc-session"}
+    assert {item["session_id"] for item in feed_items} == {"pi-session", "oar-session"}
     assert {item["notification_text"] for item in feed_items} == {
         "Pi completed the requested review.",
-        "Codex completed the requested review.",
-        "Claude Code completed the requested review.",
+        "OAR completed the requested review.",
     }
 
     delivery = _delivery_after_refresh(feed_items)
     expected_deliveries = {
         "Pi :: Pi completed the requested review.",
-        "Codex :: Codex completed the requested review.",
-        "Cc :: Claude Code completed the requested review.",
+        "Oar :: OAR completed the requested review.",
     }
     # Each backend's feed item is delivered exactly once as a desktop
     # notification carrying its session name and notification text; a replay

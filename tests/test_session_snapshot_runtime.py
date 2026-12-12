@@ -378,7 +378,7 @@ def test_live_session_id_for_entry_matches_incarnation_thread_resume_target_and_
         thread_id="broker-77",
         broker_pid=77,
         codex_pid=78,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=3.0,
         cwd="/repo",

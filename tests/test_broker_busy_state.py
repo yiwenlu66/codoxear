@@ -15,7 +15,7 @@ from codoxear.broker import (
     FIRST_SEND_QUIET_SECONDS,
     Broker,
     State,
-    _apply_rollout_obj_to_state,
+    _apply_rollout_obj_to_state as _apply_rollout_obj_to_state_impl,
     _mark_busy_state_idle,
     _mark_explicit_interrupt_request,
     _maybe_detach_on_session_switch_trigger,
@@ -28,6 +28,11 @@ from codoxear.broker_log_binding import _seed_broker_log_state
 from codoxear.pi_log import pi_current_turn_state_before
 from codoxear.pi_log import pi_pending_tool_call_is_duplicate
 from codoxear.pi_log import pi_pending_tool_call_is_unknown
+from pi_rows import as_pi
+
+
+def _apply_rollout_obj_to_state(st, obj, now_ts):
+    return _apply_rollout_obj_to_state_impl(st, as_pi(obj), now_ts=now_ts)
 
 
 def _state() -> State:
@@ -42,38 +47,6 @@ def _state() -> State:
 
 
 class TestBrokerBusyState(unittest.TestCase):
-    def test_codex_detach_trigger_detaches_rollout(self) -> None:
-        st = _state()
-        st.log_path = Path("/tmp/sessions/rollout-old.jsonl")
-        st.session_id = "old"
-        st.last_interrupt_request_ts = 10.0
-        st.last_interrupted_idle_ts = 20.0
-        ok = _maybe_detach_on_session_switch_trigger(
-            st=st,
-            tail="",
-            cleaned="To continue this session, run codex resume ...\n",
-            agent_backend="codex",
-        )
-        self.assertTrue(ok)
-        self.assertIsNone(st.log_path)
-        self.assertIsNone(st.session_id)
-        self.assertTrue(len(st.ignored_rollout_paths) >= 1)
-        self.assertEqual(st.last_interrupt_request_ts, 0.0)
-        self.assertEqual(st.last_interrupted_idle_ts, 0.0)
-        self.assertIsNone(st.send_latch_log_off)
-
-    def test_codex_detach_trigger_matches_across_chunk_boundary(self) -> None:
-        st = _state()
-        st.log_path = Path("/tmp/sessions/rollout-old.jsonl")
-        st.session_id = "old"
-        ok = _maybe_detach_on_session_switch_trigger(
-            st=st,
-            tail="To continue this session, r",
-            cleaned="un codex resume ...\n",
-            agent_backend="codex",
-        )
-        self.assertTrue(ok)
-
     def test_log_rebind_resets_send_latch_offset(self) -> None:
         with TemporaryDirectory() as td:
             log_path = Path(td) / "new.jsonl"
@@ -189,7 +162,7 @@ class TestBrokerBusyState(unittest.TestCase):
             st=st,
             tail="",
             cleaned="New session started\n",
-            agent_backend="codex",
+            agent_backend="pi",
         )
         self.assertFalse(ok)
         self.assertEqual(st.log_path, Path("/tmp/sessions/pi-old.jsonl"))
@@ -207,20 +180,6 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertEqual(st.pending_calls, set())
         self.assertEqual(st.last_turn_activity_ts, 10.0)
 
-    def test_agent_progress_message_does_not_clear_busy(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "agent_message", "message": "working"}},
-            now_ts=11.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertEqual(st.last_turn_activity_ts, 11.0)
 
     def test_call_pair_and_quiet_window_control_idle_transition(self) -> None:
         st = _state()
@@ -241,20 +200,12 @@ class TestBrokerBusyState(unittest.TestCase):
         )
         _apply_rollout_obj_to_state(
             st,
-            {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{"type": "output_text", "text": "done"}],
-                },
-            },
+            {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop"}},
             now_ts=13.0,
         )
         self.assertEqual(st.pending_calls, set())
-        self.assertTrue(st.busy)
-        self.assertFalse(_should_clear_busy_state(st, now_ts=13.0 + max(BUSY_QUIET_SECONDS - 0.05, 0.0)))
-        self.assertTrue(_should_clear_busy_state(st, now_ts=13.0 + BUSY_QUIET_SECONDS + 0.05))
+        self.assertFalse(st.busy)
+        self.assertFalse(st.turn_open)
 
     def test_long_silent_turn_without_assistant_candidate_stays_busy(self) -> None:
         st = _state()
@@ -840,23 +791,6 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertTrue(pi_pending_tool_call_is_unknown(next(iter(pending))))
         self.assertIs(idle, False)
 
-    def test_interrupted_idle_marker_includes_turns_with_assistant_candidate(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "agent_message", "message": "partial"}},
-            now_ts=11.0,
-        )
-        self.assertTrue(st.turn_has_completion_candidate)
-        _mark_explicit_interrupt_request(st, now_ts=20.0)
-        self.assertTrue(_should_clear_busy_state(st, now_ts=20.0 + max(BUSY_INTERRUPT_GRACE_SECONDS, BUSY_QUIET_SECONDS) + 0.05))
-        _mark_busy_state_idle(st, now_ts=25.0)
-        self.assertEqual(st.last_interrupted_idle_ts, 25.0)
 
     def test_pi_final_message_with_thinking_clears_busy(self) -> None:
         st = _state()
@@ -1439,66 +1373,8 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertEqual(st.pending_calls, set())
         self.assertEqual(st.last_turn_activity_ts, 0.0)
 
-    def test_task_complete_clears_busy_and_pending_calls(self) -> None:
-        st = _state()
-        st.busy = True
-        st.turn_open = True
-        st.turn_has_completion_candidate = False
-        st.pending_calls.add("call-1")
-        st.last_turn_activity_ts = 10.0
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "task_complete"}},
-            now_ts=11.0,
-        )
-        self.assertFalse(st.busy)
-        self.assertFalse(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
-        self.assertEqual(st.pending_calls, set())
-        self.assertEqual(st.last_turn_activity_ts, 0.0)
 
-    def test_turn_complete_clears_busy_and_pending_calls(self) -> None:
-        st = _state()
-        st.busy = True
-        st.turn_open = True
-        st.turn_has_completion_candidate = True
-        st.pending_calls.add("call-1")
-        st.last_turn_activity_ts = 10.0
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "turn_complete"}},
-            now_ts=11.0,
-        )
-        self.assertFalse(st.busy)
-        self.assertFalse(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
-        self.assertEqual(st.pending_calls, set())
-        self.assertEqual(st.last_turn_activity_ts, 0.0)
 
-    def test_codex_error_clears_busy_and_pending_calls(self) -> None:
-        st = _state()
-        st.busy = True
-        st.turn_open = True
-        st.turn_has_completion_candidate = False
-        st.pending_calls.add("call-1")
-        st.last_turn_activity_ts = 10.0
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "event_msg",
-                "payload": {
-                    "type": "error",
-                    "message": "unexpected status 400 Bad Request",
-                    "codex_error_info": "bad_request",
-                },
-            },
-            now_ts=11.0,
-        )
-        self.assertFalse(st.busy)
-        self.assertFalse(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
-        self.assertEqual(st.pending_calls, set())
-        self.assertEqual(st.last_turn_activity_ts, 0.0)
 
     def test_pi_error_message_keeps_busy_through_retry_activity(self) -> None:
         st = _state()
@@ -1722,28 +1598,6 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertEqual(st.pending_calls, set())
         self.assertEqual(st.last_turn_activity_ts, 0.0)
 
-    def test_thread_rollback_error_does_not_clear_busy(self) -> None:
-        st = _state()
-        st.busy = True
-        st.turn_open = True
-        st.pending_calls.add("call-1")
-        st.last_turn_activity_ts = 10.0
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "event_msg",
-                "payload": {
-                    "type": "error",
-                    "message": "rollback failed",
-                    "codex_error_info": "thread_rollback_failed",
-                },
-            },
-            now_ts=11.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.turn_open)
-        self.assertEqual(st.pending_calls, {"call-1"})
-        self.assertEqual(st.last_turn_activity_ts, 10.0)
 
     def test_reasoning_item_can_mark_busy_without_user_message(self) -> None:
         st = _state()
@@ -1755,82 +1609,7 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertTrue(st.busy)
         self.assertEqual(st.last_turn_activity_ts, 15.0)
 
-    def test_reasoning_reopens_turn_after_idle_clear(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "response_item",
-                "payload": {
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{"type": "output_text", "text": "done"}],
-                },
-            },
-            now_ts=11.0,
-        )
-        self.assertTrue(_should_clear_busy_state(st, now_ts=11.0 + BUSY_QUIET_SECONDS + 0.05))
 
-        st.busy = False
-        st.turn_open = False
-        st.turn_has_completion_candidate = False
-        st.last_turn_activity_ts = 0.0
-        st.last_interrupt_hint_ts = 0.0
-
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "agent_reasoning"}},
-            now_ts=15.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
-
-    def test_log_switch_resets_interrupted_idle_marker(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            old_log = root / "old.jsonl"
-            new_log = root / "new.jsonl"
-            old_log.write_text('{"type":"user","sessionId":"old","cwd":"/tmp","message":{"role":"user","content":"old"}}\n', encoding="utf-8")
-            rows = [
-                {"type": "user", "sessionId": "cc-session", "cwd": str(root), "message": {"role": "user", "content": "hi"}},
-                {
-                    "type": "assistant",
-                    "sessionId": "cc-session",
-                    "message": {"role": "assistant", "content": [{"type": "text", "text": "hello"}], "stop_reason": "end_turn"},
-                },
-            ]
-            new_log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-            st = State(
-                codex_pid=1,
-                pty_master_fd=1,
-                cwd=str(root),
-                start_ts=0.0,
-                codex_home=root,
-                sessions_dir=root,
-                sock_path=root / "broker.sock",
-                log_path=old_log,
-                last_rollout_path=old_log,
-                last_interrupt_request_ts=10.0,
-                last_interrupted_idle_ts=20.0,
-            )
-            broker = Broker.__new__(Broker)
-            broker.sessions_dir = root
-            broker.state = st
-            broker._lock = threading.Lock()
-            broker._write_meta = lambda: None  # type: ignore[method-assign]
-
-            with patch.object(broker_mod, "AGENT_BACKEND", "cc"):
-                broker._maybe_register_or_switch_rollout(log_path=new_log)
-
-            self.assertEqual(st.log_path, new_log)
-            self.assertEqual(st.last_interrupt_request_ts, 0.0)
-            self.assertEqual(st.last_interrupted_idle_ts, 0.0)
 
     def test_pi_log_bind_replaces_stale_pending_calls(self) -> None:
         with TemporaryDirectory() as td:
@@ -2075,365 +1854,16 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertEqual(st.pending_calls, {"tool-1"})
         self.assertFalse(_should_clear_busy_state(st, now_ts=100.0))
 
-    def test_cc_log_bind_closes_stale_busy_when_log_is_idle(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            log_path = root / "cc.jsonl"
-            rows = [
-                {"type": "user", "sessionId": "cc-session", "cwd": str(root), "message": {"role": "user", "content": "hi"}},
-                {
-                    "type": "assistant",
-                    "sessionId": "cc-session",
-                    "message": {"role": "assistant", "content": [{"type": "text", "text": "hello"}], "stop_reason": "end_turn"},
-                },
-            ]
-            log_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-            st = State(
-                codex_pid=1,
-                pty_master_fd=1,
-                cwd=str(root),
-                start_ts=0.0,
-                codex_home=root,
-                sessions_dir=root,
-                sock_path=root / "broker.sock",
-                busy=True,
-                turn_open=True,
-                turn_has_completion_candidate=False,
-                last_turn_activity_ts=1.0,
-            )
-            broker = Broker.__new__(Broker)
-            broker.sessions_dir = root
-            broker.state = st
-            broker._lock = threading.Lock()
-            broker._write_meta = lambda: None  # type: ignore[method-assign]
 
-            with patch.object(broker_mod, "AGENT_BACKEND", "cc"):
-                broker._maybe_register_or_switch_rollout(log_path=log_path)
 
-            self.assertFalse(st.busy)
-            self.assertFalse(st.turn_open)
-            self.assertEqual(st.pending_calls, set())
-            self.assertFalse(_should_clear_busy_state(st, now_ts=999.0))
 
-    def test_cc_log_bind_seeds_busy_turn_without_pending_tool(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            log_path = root / "cc.jsonl"
-            rows = [
-                {"type": "user", "sessionId": "cc-session", "cwd": str(root), "message": {"role": "user", "content": "run"}},
-                {
-                    "type": "assistant",
-                    "sessionId": "cc-session",
-                    "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "working"}], "stop_reason": None},
-                },
-            ]
-            log_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-            st = State(codex_pid=1, pty_master_fd=1, cwd=str(root), start_ts=0.0, codex_home=root, sessions_dir=root, sock_path=root / "broker.sock")
-            broker = Broker.__new__(Broker)
-            broker.sessions_dir = root
-            broker.state = st
-            broker._lock = threading.Lock()
-            broker._write_meta = lambda: None  # type: ignore[method-assign]
 
-            with patch.object(broker_mod, "AGENT_BACKEND", "cc"):
-                broker._maybe_register_or_switch_rollout(log_path=log_path)
 
-            self.assertEqual(st.pending_calls, set())
-            self.assertTrue(st.busy)
-            self.assertTrue(st.turn_open)
 
-    def test_cc_log_bind_seeds_pending_tool_state(self) -> None:
-        with TemporaryDirectory() as td:
-            root = Path(td)
-            log_path = root / "cc.jsonl"
-            rows = [
-                {"type": "user", "sessionId": "cc-session", "cwd": str(root), "message": {"role": "user", "content": "run"}},
-                {
-                    "type": "assistant",
-                    "sessionId": "cc-session",
-                    "message": {
-                        "role": "assistant",
-                        "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                        "stop_reason": "tool_use",
-                    },
-                },
-            ]
-            log_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-            st = State(codex_pid=1, pty_master_fd=1, cwd=str(root), start_ts=0.0, codex_home=root, sessions_dir=root, sock_path=root / "broker.sock")
-            broker = Broker.__new__(Broker)
-            broker.sessions_dir = root
-            broker.state = st
-            broker._lock = threading.Lock()
-            broker._write_meta = lambda: None  # type: ignore[method-assign]
 
-            with patch.object(broker_mod, "AGENT_BACKEND", "cc"):
-                broker._maybe_register_or_switch_rollout(log_path=log_path)
 
-            self.assertEqual(st.pending_calls, {"toolu_1"})
-            self.assertTrue(st.busy)
-            _apply_rollout_obj_to_state(st, {"type": "system", "subtype": "turn_duration", "durationMs": 10}, now_ts=2.0)
-            self.assertTrue(st.busy)
-            self.assertTrue(st.turn_open)
 
-    def test_cc_turn_duration_does_not_close_unmatched_tool_use(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run pwd"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        self.assertEqual(st.pending_calls, {"toolu_1"})
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "system", "subtype": "turn_duration", "durationMs": 10},
-            now_ts=12.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.turn_open)
-        self.assertEqual(st.pending_calls, {"toolu_1"})
 
-    def test_cc_final_message_does_not_close_unmatched_tool_use(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run pwd"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            },
-            now_ts=12.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.turn_open)
-        self.assertEqual(st.pending_calls, {"toolu_1"})
-
-    def test_cc_tool_result_without_id_does_not_clear_known_pending_tool(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run pwd"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}},
-            now_ts=12.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            },
-            now_ts=13.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertEqual(st.pending_calls, {"toolu_1"})
-
-    def test_cc_multiple_idless_tool_uses_need_multiple_idless_results(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {"type": "tool_use", "name": "A", "input": {}},
-                        {"type": "tool_use", "name": "B", "input": {}},
-                    ],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "one"}]}},
-            now_ts=12.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            },
-            now_ts=13.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.pending_calls)
-
-    def test_cc_repeated_idless_tool_uses_do_not_collide_after_gc(self) -> None:
-        st = _state()
-        for i in range(6):
-            obj = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "T", "input": {}}], "stop_reason": "tool_use"}}
-            _apply_rollout_obj_to_state(st, obj, now_ts=float(i))
-            del obj
-            gc.collect()
-        self.assertEqual(len(st.pending_calls), 6)
-        for i in range(5):
-            _apply_rollout_obj_to_state(st, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}, now_ts=10.0 + i)
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}},
-            now_ts=20.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.pending_calls)
-
-    def test_cc_split_row_idless_tool_uses_need_multiple_idless_results(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(st, {"type": "user", "message": {"role": "user", "content": "run"}}, now_ts=10.0)
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "A", "input": {}}], "stop_reason": "tool_use"}},
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "B", "input": {}}], "stop_reason": "tool_use"}},
-            now_ts=12.0,
-        )
-        _apply_rollout_obj_to_state(st, {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "one"}]}}, now_ts=13.0)
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}},
-            now_ts=14.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.pending_calls)
-
-    def test_cc_mixed_malformed_tool_use_keeps_unknown_pending_after_known_result(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run pwd"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}},
-                        {"type": "tool_use", "name": "Bad", "input": {}},
-                    ],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "user",
-                "message": {
-                    "role": "user",
-                    "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}],
-                },
-            },
-            now_ts=12.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            },
-            now_ts=13.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.pending_calls)
-
-    def test_cc_tool_result_and_final_message_clear_busy(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "user", "message": {"role": "user", "content": "run pwd"}},
-            now_ts=10.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "tool_use", "name": "Bash", "id": "toolu_1", "input": {}}],
-                    "stop_reason": "tool_use",
-                },
-            },
-            now_ts=11.0,
-        )
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "user",
-                "message": {
-                    "role": "user",
-                    "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}],
-                },
-            },
-            now_ts=12.0,
-        )
-        self.assertEqual(st.pending_calls, set())
-        self.assertTrue(st.busy)
-        _apply_rollout_obj_to_state(
-            st,
-            {
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"},
-            },
-            now_ts=13.0,
-        )
-        self.assertFalse(st.busy)
-        self.assertFalse(st.turn_open)
 
     def test_pi_tool_use_message_keeps_turn_busy(self) -> None:
         st = _state()
@@ -2506,30 +1936,7 @@ class TestBrokerBusyState(unittest.TestCase):
         self.assertEqual(st.pending_calls, set())
         self.assertFalse(_should_clear_busy_state(st, now_ts=15.0 + BUSY_QUIET_SECONDS + 60.0))
 
-    def test_tool_call_reopens_turn_after_idle_clear(self) -> None:
-        st = _state()
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "response_item", "payload": {"type": "function_call", "call_id": "call-1"}},
-            now_ts=20.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertTrue(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
 
-    def test_agent_message_does_not_reopen_closed_turn(self) -> None:
-        st = _state()
-        st.turn_open = False
-        st.turn_has_completion_candidate = False
-        st.busy = False
-        _apply_rollout_obj_to_state(
-            st,
-            {"type": "event_msg", "payload": {"type": "agent_message", "message": "done"}},
-            now_ts=25.0,
-        )
-        self.assertTrue(st.busy)
-        self.assertFalse(st.turn_open)
-        self.assertFalse(st.turn_has_completion_candidate)
 
     def test_token_count_alone_does_not_start_busy(self) -> None:
         st = _state()

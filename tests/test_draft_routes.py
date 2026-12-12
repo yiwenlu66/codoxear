@@ -304,7 +304,7 @@ def _session(sid: str, tmp_path: Path) -> Session:
         thread_id=f"t-{sid}",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=5.0,
         cwd=str(tmp_path),
@@ -371,7 +371,7 @@ def test_orphan_recovery_and_launch_attempt_rows_carry_zero_draft_timestamp() ->
         active_spawn_nonces=set(),
         row_from_record=lambda record: launch_attempt_row(
             record,
-            default_agent_backend="codex",
+            default_agent_backend="pi",
             unattended_default_idle_minutes=5,
             unattended_default_max_injections=10,
         ),

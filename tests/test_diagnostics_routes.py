@@ -85,7 +85,7 @@ def _session(log_path: Path | None) -> Session:
         thread_id="t1",
         broker_pid=11,
         codex_pid=12,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=100.0,
         cwd="/tmp",

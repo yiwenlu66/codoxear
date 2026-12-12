@@ -167,7 +167,7 @@ def _session(*, session_id: str, thread_id: str, log_path: Path) -> Session:
         thread_id=thread_id,
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=1.0,
         cwd="/workspace",

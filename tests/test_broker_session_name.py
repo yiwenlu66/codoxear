@@ -207,27 +207,6 @@ def test_pi_bridge_timeout_is_pending_not_a_failure(monkeypatch: pytest.MonkeyPa
     assert broker.meta_writes == 0
 
 
-def test_codex_rename_uses_the_typed_app_server_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = _state(backend="codex")
-    state.session_name_control = True
-    broker = _broker(state)
-    broker._codex_app_server = SimpleNamespace(socket_path=Path("/tmp/app-server.sock"))
-    seen: list[dict[str, Any]] = []
-
-    def fake_update(sock: Path, *, thread_id: str, name: str, **_kwargs: Any) -> dict[str, Any]:
-        seen.append({"sock": sock, "thread_id": thread_id, "name": name})
-        return {"ok": True, "name": name}
-
-    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "codex")
-    monkeypatch.setattr(broker_module, "update_codex_thread_name", fake_update)
-
-    assert broker._set_session_name(name="deploy", thread_id="thread-1") == {
-        "ok": True,
-        "backend": "codex",
-        "name": "deploy",
-        "thread_id": "thread-1",
-    }
-    assert seen == [{"sock": Path("/tmp/app-server.sock"), "thread_id": "thread-1", "name": "deploy"}]
 
 
 def test_pi_rename_names_the_live_session_when_the_server_snapshot_lags(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,87 +223,12 @@ def test_pi_rename_names_the_live_session_when_the_server_snapshot_lags(monkeypa
     assert state.backend_session_name == "Alpha"
 
 
-def test_codex_refuses_to_project_a_clear(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = _state(backend="codex")
-    state.session_name_control = True
-    broker = _broker(state)
-    broker._codex_app_server = SimpleNamespace(socket_path=Path("/tmp/app-server.sock"))
-
-    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "codex")
-
-    assert broker._set_session_name(name="", thread_id="thread-1") == {
-        "ok": False,
-        "backend": "codex",
-        "reason": "unsupported-clear",
-    }
 
 
-def test_cc_rename_is_injected_only_when_the_tui_is_idle(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = _state(backend="cc")
-    state.session_name_control = True
-    state.backend_ready_ts = 1.0
-    broker = _broker(state)
-    injections: list[dict[str, Any]] = []
-
-    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "cc")
-    monkeypatch.setattr(broker_module, "_inject", lambda fd, **kwargs: injections.append({"fd": fd, **kwargs}))
-
-    # Idle: the native command is typed immediately.
-    assert broker._set_session_name(name="deploy", thread_id="thread-1") == {
-        "ok": True,
-        "backend": "cc",
-        "accepted": True,
-        "thread_id": "thread-1",
-    }
-    assert injections == [{"fd": 9, "text": "/rename deploy", "suffix": b"\r"}]
-
-    # Busy: the write is held for the next idle settle instead of polluting a turn.
-    state.busy = True
-    assert broker._set_session_name(name="later", thread_id="thread-1") == {
-        "ok": True,
-        "backend": "cc",
-        "pending": True,
-        "thread_id": "thread-1",
-    }
-    assert state.pending_session_name == "later"
-    assert len(injections) == 1
 
 
-def test_cc_pending_rename_lands_on_the_next_idle_settle(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = _state(backend="cc")
-    state.session_name_control = True
-    state.backend_ready_ts = 1.0
-    state.pending_session_name = "later"
-    state.pending_session_name_ts = 5.0
-    state.busy = True
-    broker = _broker(state)
-    injections: list[dict[str, Any]] = []
-
-    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "cc")
-    monkeypatch.setattr(broker_module, "_inject", lambda fd, **kwargs: injections.append({"fd": fd, **kwargs}))
-
-    broker._apply_pending_session_name()
-    assert injections == []
-    assert state.pending_session_name == "later"
-
-    state.busy = False
-    broker._apply_pending_session_name()
-    assert injections == [{"fd": 9, "text": "/rename later", "suffix": b"\r"}]
-    assert state.pending_session_name is None
 
 
-def test_cc_clear_reports_that_the_backend_cannot_clear(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = _state(backend="cc")
-    state.session_name_control = True
-    state.backend_ready_ts = 1.0
-    broker = _broker(state)
-
-    monkeypatch.setattr(broker_module, "AGENT_BACKEND", "cc")
-    assert broker._set_session_name(name="", thread_id="thread-1") == {
-        "ok": False,
-        "backend": "cc",
-        "reason": "unsupported-clear",
-    }
 
 
 # --- transcript observation ------------------------------------------------
@@ -367,11 +271,3 @@ def test_a_rename_row_cannot_hold_the_send_latch() -> None:
         "reason": "silence",
         "ts": 10.0 + BUSY_QUIET_SECONDS + 0.5,
     }
-
-
-def test_cc_custom_title_rows_are_observed() -> None:
-    state = _state(backend="cc")
-    changed = _apply_log_objects_to_state(state, [{"type": "custom-title", "customTitle": "codexear"}], now=lambda: 1.0)
-    assert changed is True
-    assert state.backend_session_name == "codexear"
-    assert state.busy is False

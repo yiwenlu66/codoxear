@@ -28,7 +28,7 @@ def _session() -> Session:
         thread_id="t1",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=0.0,
         cwd="/repo",

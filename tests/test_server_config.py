@@ -42,12 +42,8 @@ def test_server_config_applies_dotenv_before_deriving_paths_without_overriding_e
     assert environ["CODEX_HOME"] == "/dotenv-codex"
     assert environ["PI_HOME"] == "/real-pi"
     assert environ["CLAUDE_CONFIG_DIR"] == "/dotenv-cc"
-    assert config.CODEX_HOME == Path("/dotenv-codex")
-    assert config.CODEX_SESSIONS_DIR == Path("/dotenv-codex/sessions")
     assert config.PI_HOME == Path("/real-pi")
     assert config.PI_SESSIONS_DIR == Path("/real-pi/agent/sessions")
-    assert config.CC_HOME == Path("/dotenv-cc")
-    assert config.CC_SESSIONS_DIR == Path("/dotenv-cc/projects")
     assert config.URL_PREFIX == "/phone"
     assert config.COOKIE_PATH == "/phone/"
     assert config.COOKIE_SECURE is True
@@ -63,10 +59,9 @@ def test_server_config_applies_dotenv_before_deriving_paths_without_overriding_e
     assert config.UNATTENDED_PATH == config.APP_DIR / "unattended.json"
     assert config.UNATTENDED_PROMPT_PATH == config.APP_DIR / "unattended_prompt.txt"
     assert config.MEDIA_PREVIEW_DIR == config.APP_DIR / "media_previews"
-    assert config.CC_SETTINGS_PATH == config.CC_HOME / "settings.json"
 
 
-def test_export_server_config_populates_legacy_server_global_names() -> None:
+def test_export_server_config_populates_server_global_names() -> None:
     config = build_server_config(environ={})
     target = {"APP_DIR": "old"}
 
@@ -77,7 +72,6 @@ def test_export_server_config_populates_legacy_server_global_names() -> None:
     assert target["MEDIA_PREVIEW_DIR"] == config.MEDIA_PREVIEW_DIR
     assert target["UNATTENDED_PATH"] == config.UNATTENDED_PATH
     assert target["UNATTENDED_PROMPT_PATH"] == config.UNATTENDED_PROMPT_PATH
-    assert target["CC_SETTINGS_PATH"] == config.CC_SETTINGS_PATH
     assert target["ATTACH_UPLOAD_MAX_BYTES"] == config.ATTACH_UPLOAD_MAX_BYTES
     assert set(SERVER_CONFIG_EXPORT_NAMES).issubset(target)
 

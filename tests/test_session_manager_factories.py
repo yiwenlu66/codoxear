@@ -44,9 +44,8 @@ def test_manager_dependencies_are_focused_per_coordinator() -> None:
     }
     assert not hasattr(deps.queue_coordinator, "tmux_session_name")
     assert deps.web_launch_coordinator.homes == {
-        "codex": server.CODEX_HOME,
         "pi": server.PI_HOME,
-        "cc": server.CC_HOME,
+        "oar": server.APP_DIR,
         "oar": server.APP_DIR,
     }
 

@@ -23,7 +23,7 @@ def _session() -> Session:
         thread_id="t1",
         broker_pid=2,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=True,
         start_ts=0.0,
         cwd="/repo",
@@ -91,14 +91,9 @@ def test_session_control_live_settings_uses_typed_broker_command() -> None:
 
     coordinator, _unlinked, _cleared = _coordinator(sock_call=sock_call)
 
-    assert coordinator.update_live_settings("s1", model="gpt-5.4") == {
-        "ok": True,
-        "model": "gpt-5.4",
-        "effort": None,
-    }
-    assert calls == [
-        (Path("/tmp/s1.sock"), {"cmd": "settings", "model": "gpt-5.4"}, {"timeout_s": 4.0})
-    ]
+    with pytest.raises(ValueError, match="live settings are unavailable"):
+        coordinator.update_live_settings("s1", model="gpt-5.4")
+    assert calls == []
 
 
 def test_session_control_inject_keys_tracks_commit_unknown_after_request_sent() -> None:

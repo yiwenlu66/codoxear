@@ -48,8 +48,8 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
         mgr._sessions = {session.session_id: session}
         return mgr
 
-    def test_mark_log_delta_does_not_advance_sidebar_ts_for_midturn_assistant(self) -> None:
-        session, log_path = self._session_with_log(agent_backend="codex", last_chat_ts=50.0)
+    def test_mark_log_delta_advances_sidebar_ts_for_pi_commentary(self) -> None:
+        session, log_path = self._session_with_log(agent_backend="pi", last_chat_ts=50.0)
         mgr = self._manager(session)
         self._mark_rows(
             mgr,
@@ -57,20 +57,20 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
             log_path,
             [
                 {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "message",
+                    "type": "message",
+                    "message": {
                         "role": "assistant",
-                        "content": [{"type": "output_text", "text": "working"}],
+                        "content": [{"type": "text", "text": "working"}],
+                        "stopReason": "toolUse",
                     },
                     "ts": 120.0,
                 }
             ],
         )
-        self.assertEqual(session.last_chat_ts, 50.0)
+        self.assertEqual(session.last_chat_ts, 120.0)
 
     def test_mark_log_delta_advances_sidebar_ts_on_turn_complete(self) -> None:
-        session, log_path = self._session_with_log(agent_backend="codex", last_chat_ts=50.0)
+        session, log_path = self._session_with_log(agent_backend="pi", last_chat_ts=50.0)
         mgr = self._manager(session)
         self._mark_rows(
             mgr,
@@ -78,8 +78,8 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
             log_path,
             [
                 {
-                    "type": "event_msg",
-                    "payload": {"type": "turn_complete", "turn_id": "t1", "last_agent_message": "done"},
+                    "type": "message",
+                    "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop"},
                     "ts": 130.0,
                 }
             ],
@@ -109,9 +109,9 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
         self.assertEqual(session.model, "new-model")
         self.assertEqual(session.reasoning_effort, "medium")
 
-    def test_mark_log_delta_tracks_latest_cc_assistant_model_without_changing_effort(self) -> None:
+    def test_mark_log_delta_tracks_pi_model_changes_without_changing_effort(self) -> None:
         session, log_path = self._session_with_log(
-            agent_backend="cc",
+            agent_backend="pi",
             model="launch-model",
             reasoning_effort="max",
         )
@@ -121,8 +121,8 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
             session,
             log_path,
             [
-                {"type": "assistant", "message": {"role": "assistant", "model": "first-model"}},
-                {"type": "assistant", "message": {"role": "assistant", "model": "observed-model"}},
+                {"type": "model_change", "provider": "provider", "modelId": "first-model"},
+                {"type": "model_change", "provider": "provider", "modelId": "observed-model"},
             ],
         )
         self.assertEqual(session.model, "observed-model")
@@ -136,7 +136,7 @@ class TestSidebarUpdateTimestamp(unittest.TestCase):
             def observe_messages(self, **_kwargs) -> None:
                 self.calls += 1
 
-        session, log_path = self._session_with_log(agent_backend="codex", last_chat_ts=50.0)
+        session, log_path = self._session_with_log(agent_backend="pi", last_chat_ts=50.0)
         mgr = self._manager(session)
         mgr._voice_push = _FakeVoicePush()
         self._mark_rows(

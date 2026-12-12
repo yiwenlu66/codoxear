@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,10 +17,13 @@ from codoxear.message_routes import handle_messages_live_stream
 from codoxear.rollout_idle import _analyze_log_chunk
 from codoxear.rollout_log import _compute_idle_from_log
 from codoxear.rollout_log import _find_latest_token_update
-from codoxear.session_log_metadata import turn_context_run_settings
 from codoxear.session_log_runtime import SessionLogRuntimeCoordinator
 from codoxear.session_model import Session
 from codoxear.util import read_jsonl_from_offset
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 _SECRET = b"live-transport-parity"
@@ -68,11 +72,6 @@ def _runtime(session: Session) -> SessionLogRuntimeCoordinator:
         lock=threading.Lock(),
         sessions=lambda: sessions,
         analyze_log_chunk=_analyze_log_chunk,
-        turn_context_run_settings=lambda payload: turn_context_run_settings(
-            payload,
-            clean_optional_text=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-            display_reasoning_effort=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-        ),
         compute_idle_from_log=_compute_idle_from_log,
         read_jsonl_from_offset=read_jsonl_from_offset,
         find_latest_token_update=_find_latest_token_update,
@@ -199,50 +198,8 @@ def _cc_assistant(model: str, text: str, *, usage: int) -> dict[str, Any]:
     }
 
 
-def test_poll_and_sse_project_token_clear_identically(tmp_path: Path) -> None:
-    path = tmp_path / "cc-token-clear.jsonl"
-    known = _cc_assistant("claude-sonnet-4-5", "older", usage=512)
-    clear = _cc_assistant("claude-unmapped-9", "newer", usage=12000)
-    path.write_bytes(_row_bytes(known))
-    after_byte = path.stat().st_size
-    with path.open("ab") as stream:
-        stream.write(_row_bytes(clear))
-
-    poll, sse = _run_both(path, backend="cc", after_byte=after_byte)
-
-    assert _normalized(poll) == _normalized(sse)
-    assert poll["token"] is None
-    assert poll["events"][0]["notification_text"] == "notify:newer"
 
 
-def test_poll_and_sse_project_cross_window_turn_close_identically(tmp_path: Path) -> None:
-    from codoxear.rollout_chat_events import _NO_RESPONSE_TEXT
-
-    path = tmp_path / "cc-split-close.jsonl"
-    user = {
-        "type": "user",
-        "sessionId": "thread",
-        "timestamp": "2026-08-18T00:00:00.000Z",
-        "cwd": str(tmp_path),
-        "message": {"role": "user", "content": [{"type": "text", "text": "silent"}]},
-    }
-    close = {
-        "type": "system",
-        "subtype": "turn_duration",
-        "sessionId": "thread",
-        "timestamp": "2026-08-18T00:00:03.000Z",
-        "durationMs": 1234,
-    }
-    path.write_bytes(_row_bytes(user))
-    after_byte = path.stat().st_size
-    with path.open("ab") as stream:
-        stream.write(_row_bytes(close))
-
-    poll, sse = _run_both(path, backend="cc", after_byte=after_byte)
-
-    assert _normalized(poll) == _normalized(sse)
-    assert poll["turn_end"] is True
-    assert [(event["role"], event["text"]) for event in poll["events"]] == [("assistant", _NO_RESPONSE_TEXT)]
 
 
 def test_poll_and_sse_share_bound_cursor_read_window_over_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +233,7 @@ def test_poll_and_sse_share_bound_cursor_read_window_over_limit(tmp_path: Path, 
 
     monkeypatch.setattr(message_routes._rollout_log, "_read_jsonl_records_from_offset", require_shared_bound)
     monkeypatch.setattr(message_routes, "_project_live_record_window", observe_shared_projection)
-    poll, sse = _run_both(path, backend="codex", after_byte=0)
+    poll, sse = _run_both(path, backend="pi", after_byte=0)
 
     assert _normalized(poll) == _normalized(sse)
     assert seen_bounds == [message_routes.LIVE_POLL_READ_MAX_BYTES] * 2
@@ -285,5 +242,5 @@ def test_poll_and_sse_share_bound_cursor_read_window_over_limit(tmp_path: Path, 
     # operation with the identical bounded record window.
     assert len(projected_windows) == 2
     assert projected_windows[0] == projected_windows[1]
-    returned = decode_message_cursor(poll["live_cursor"], kind="live", session=_session(path, backend="codex"), secret=_SECRET)
+    returned = decode_message_cursor(poll["live_cursor"], kind="live", session=_session(path, backend="pi"), secret=_SECRET)
     assert 0 < returned < path.stat().st_size

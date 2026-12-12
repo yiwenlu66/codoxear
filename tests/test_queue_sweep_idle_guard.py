@@ -96,7 +96,7 @@ def _make_session(
         thread_id=thread_id,
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd="/tmp",
@@ -222,7 +222,7 @@ class TestQueueSweepIdleGuard(unittest.TestCase):
         with TemporaryDirectory() as td:
             lp = Path(td) / "rollout.jsonl"
             lp.write_text(
-                '{"type":"event_msg","payload":{"type":"user_message","message":"hi"},"timestamp":"2026-03-06T00:00:00Z"}\n',
+                '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"timestamp":"2026-03-06T00:00:00Z"}\n',
                 encoding="utf-8",
             )
             h = _QueueHarness(Path(td))

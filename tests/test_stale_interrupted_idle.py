@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from pi_rows import as_pi
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -42,7 +43,7 @@ def _append_jsonl(path: Path, objs: list[dict]) -> int:
     """Append objs and return the new file size."""
     with path.open("a", encoding="utf-8") as f:
         for obj in objs:
-            f.write(json.dumps(obj) + "\n")
+            f.write(json.dumps(as_pi(obj)) + "\n")
     return int(path.stat().st_size)
 
 
@@ -57,7 +58,7 @@ def _make_session(log_path: Path, *, interrupted_idle: bool = False) -> Session:
         thread_id="broker-1",
         broker_pid=1,
         codex_pid=2,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=100.0,
         cwd="/tmp",
@@ -82,7 +83,6 @@ def _log_runtime(sessions: dict[str, Session]) -> SessionLogRuntimeCoordinator:
         lock=lock,
         sessions=lambda: sessions,
         analyze_log_chunk=_analyze_log_chunk,
-        turn_context_run_settings=lambda _payload: (None, None),
         compute_idle_from_log=lambda _path: True,
         read_jsonl_from_offset=_read_jsonl_objs,
         find_latest_token_update=lambda _path: None,
@@ -97,7 +97,7 @@ class TestSetSessionInterruptedIdle(unittest.TestCase):
             size = int(log_path.stat().st_size)
             s = Session(
                 session_id="s", thread_id="s", broker_pid=1, codex_pid=2,
-                agent_backend="codex", owned=False, start_ts=1.0, cwd="/tmp",
+                agent_backend="pi", owned=False, start_ts=1.0, cwd="/tmp",
                 log_path=log_path, sock_path=Path("/tmp/s.sock"),
             )
             set_session_interrupted_idle(s, True)
@@ -110,7 +110,7 @@ class TestSetSessionInterruptedIdle(unittest.TestCase):
             log_path.write_text('{"x":1}\n', encoding="utf-8")
             s = Session(
                 session_id="s", thread_id="s", broker_pid=1, codex_pid=2,
-                agent_backend="codex", owned=False, start_ts=1.0, cwd="/tmp",
+                agent_backend="pi", owned=False, start_ts=1.0, cwd="/tmp",
                 log_path=log_path, sock_path=Path("/tmp/s.sock"),
             )
             set_session_interrupted_idle(s, True)
@@ -126,7 +126,7 @@ class TestSetSessionInterruptedIdle(unittest.TestCase):
             log_path.write_text('{"x":1}\n', encoding="utf-8")
             s = Session(
                 session_id="s", thread_id="s", broker_pid=1, codex_pid=2,
-                agent_backend="codex", owned=False, start_ts=1.0, cwd="/tmp",
+                agent_backend="pi", owned=False, start_ts=1.0, cwd="/tmp",
                 log_path=log_path, sock_path=Path("/tmp/s.sock"),
             )
             set_session_interrupted_idle(s, True)
@@ -146,7 +146,7 @@ class TestSetSessionInterruptedIdle(unittest.TestCase):
             log_path.write_text('{"x":1}\n', encoding="utf-8")
             s = Session(
                 session_id="s", thread_id="s", broker_pid=1, codex_pid=2,
-                agent_backend="codex", owned=False, start_ts=1.0, cwd="/tmp",
+                agent_backend="pi", owned=False, start_ts=1.0, cwd="/tmp",
                 log_path=log_path, sock_path=Path("/tmp/s.sock"),
             )
             set_session_interrupted_idle(s, True)
@@ -164,7 +164,7 @@ class TestSetSessionInterruptedIdle(unittest.TestCase):
     def test_missing_log_path_records_zero_baseline(self) -> None:
         s = Session(
             session_id="s", thread_id="s", broker_pid=1, codex_pid=2,
-            agent_backend="codex", owned=False, start_ts=1.0, cwd="/tmp",
+            agent_backend="pi", owned=False, start_ts=1.0, cwd="/tmp",
             log_path=None, sock_path=Path("/tmp/s.sock"),
         )
         set_session_interrupted_idle(s, True)

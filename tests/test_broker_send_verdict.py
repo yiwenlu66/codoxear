@@ -66,7 +66,6 @@ def _run_handler(
             inject=inject or (lambda _fd, **_kwargs: None),
             now=now,
             teardown_managed_process_group=lambda: None,
-            update_codex_settings=None,
             probe_input_state=probe_input_state,
         )
     return captured

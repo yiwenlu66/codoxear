@@ -59,9 +59,7 @@ from codoxear.session_manager_discovery import discover_existing_for_manager
 from codoxear.session_manager_store import create_session_store
 from codoxear.session_manager_store import session_store_paths
 from codoxear.session_refresh import SessionRefreshCoordinator
-from codoxear.session_refresh import broker_tail_has_session_detach_marker
 from codoxear.session_registry import SessionRegistry
-from codoxear.session_resume import coerce_main_thread_log as _coerce_main_thread_log_impl
 from codoxear.session_runtime import broker_busy_queue
 from codoxear.session_runtime import broker_interrupted_idle
 from codoxear.session_runtime import reset_session_log_caches
@@ -70,8 +68,6 @@ from codoxear.session_runtime import session_transport_from_meta
 from codoxear.session_store import SessionStore
 from codoxear.sidecar_metadata import _clean_optional_text
 from codoxear.sidecar_metadata import log_invalid as _log_invalid_sidecar_metadata
-from codoxear.util import is_subagent_session_meta
-from codoxear.util import subagent_parent_thread_id
 
 
 # --------------------------------------------------------------------------- #
@@ -105,20 +101,6 @@ def _read_session_meta_or_none(log_path, *args, **kwargs):
     if context is None:
         context = "discovery"
     return server._read_session_meta_or_none(log_path, agent_backend=agent_backend, context=context)
-
-
-def _coerce_main_thread_log(thread_id, log_path):
-    """Real ``coerce_main_thread_log`` with its log-reader / subagent helpers
-    injected. For these fixtures (``source: cli`` session_meta) it is identity,
-    but wiring the real impl keeps subagent coercion semantics covered."""
-    return _coerce_main_thread_log_impl(
-        thread_id=thread_id,
-        log_path=log_path,
-        read_session_meta_or_none=_read_session_meta_or_none,
-        is_subagent_session_meta=is_subagent_session_meta,
-        subagent_parent_thread_id=subagent_parent_thread_id,
-        find_session_log_for_session_id=lambda _parent: None,
-    )
 
 
 def _make_store(root: Path) -> SessionStore:
@@ -156,7 +138,7 @@ def _write_valid_sidecar(sock: Path, *, root: Path, log_path: Path | None = None
         json.dumps(
             {
                 "session_id": sock.stem,
-                "agent_backend": "codex",
+                "agent_backend": "pi",
                 "codex_pid": 0,
                 "broker_pid": 0,
                 "cwd": str(root),
@@ -176,7 +158,7 @@ def _session(session_id: str, sock: Path) -> object:
         thread_id=session_id,
         broker_pid=0,
         codex_pid=0,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=time.time(),
         cwd="/tmp",
@@ -256,19 +238,13 @@ class _DiscoveryHarness:
     def _discovery_deps(self) -> DiscoveryDeps:
         return DiscoveryDeps(
             pid_alive=_pid_alive_impl,
-            proc_find_open_rollout_log=_proc_find_open_rollout_log_impl,
-            read_session_meta_or_none=_read_session_meta_or_none,
-            coerce_main_thread_log=_coerce_main_thread_log,
             session_transport=lambda meta: session_transport_from_meta(meta=meta, clean_optional_text=_clean_optional_text),
             session_run_settings=lambda meta, log_path, agent_backend: session_run_settings_from_meta(
                 meta=meta,
                 log_path=log_path,
                 agent_backend=agent_backend,
                 clean_optional_text=_clean_optional_text,
-                normalize_requested_preferred_auth_method=server._normalize_requested_preferred_auth_method,
-                display_reasoning_effort=server._display_reasoning_effort,
                 display_pi_reasoning_effort=server._display_pi_reasoning_effort,
-                normalize_requested_cc_reasoning_effort=server._normalize_requested_cc_reasoning_effort,
                 read_run_settings_from_log=server._read_run_settings_from_log,
             ),
             sock_call=lambda _sock, _req, _timeout_s: {"busy": False, "queue_len": 0, "token": None},
@@ -294,38 +270,22 @@ class _DiscoveryHarness:
         )
 
 
-def _refresh_coordinator(
-    *,
-    sessions: dict,
-    proc_root: Path,
-    cleanup: SessionCleanupCoordinator,
-) -> SessionRefreshCoordinator:
+def _refresh_coordinator(*, sessions: dict, cleanup: SessionCleanupCoordinator) -> SessionRefreshCoordinator:
     return SessionRefreshCoordinator(
         lock=threading.Lock(),
         sessions=lambda: sessions,
         prune_stale_socket_without_metadata=cleanup.prune_stale_socket_without_metadata,
         log_invalid_sidecar_metadata=_log_invalid_sidecar_metadata,
         session_transport=lambda meta: session_transport_from_meta(meta=meta, clean_optional_text=_clean_optional_text),
-        sock_call=lambda _sock, _req, **_kw: {},
-        broker_tail_has_session_detach_marker=broker_tail_has_session_detach_marker,
-        pid_alive=_pid_alive_impl,
-        proc_find_open_rollout_log=_proc_find_open_rollout_log_impl,
-        proc_root=proc_root,
-        read_session_meta_or_none=_read_session_meta_or_none,
-        coerce_main_thread_log=_coerce_main_thread_log,
         clean_optional_text=_clean_optional_text,
         session_run_settings=lambda meta, log_path, agent_backend: session_run_settings_from_meta(
             meta=meta,
             log_path=log_path,
             agent_backend=agent_backend,
             clean_optional_text=_clean_optional_text,
-            normalize_requested_preferred_auth_method=server._normalize_requested_preferred_auth_method,
-            display_reasoning_effort=server._display_reasoning_effort,
             display_pi_reasoning_effort=server._display_pi_reasoning_effort,
-            normalize_requested_cc_reasoning_effort=server._normalize_requested_cc_reasoning_effort,
             read_run_settings_from_log=server._read_run_settings_from_log,
         ),
-        normalize_requested_service_tier=server._normalize_requested_service_tier,
         reset_log_caches=lambda session, log_off: reset_session_log_caches(session, meta_log_off=log_off),
         queue_len=lambda _sid: 0,
         maybe_drain_session_queue=lambda _sid: None,
@@ -351,10 +311,28 @@ def _refresh_for_root(root: Path, *, sessions: dict) -> SessionRefreshCoordinato
         save_files=lambda: None,
         save_queues=lambda: None,
     )
-    return _refresh_coordinator(sessions=sessions, proc_root=root / "proc", cleanup=cleanup)
+    return _refresh_coordinator(sessions=sessions, cleanup=cleanup)
 
 
 class TestStaleSidecars(unittest.TestCase):
+    def test_refresh_ignores_replaced_unsupported_backend_sidecar(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            sock = root / "fixture.sock"
+            sock.touch()
+            session = _session("fixture", sock)
+            sessions = {"fixture": session}
+            refresh = _refresh_for_root(root, sessions=sessions)
+            for backend in ("codex", "cc", "future"):
+                sock.with_suffix(".json").write_text(json.dumps({
+                    "session_id": "other", "agent_backend": backend,
+                    "codex_pid": 0, "broker_pid": 0, "cwd": str(root),
+                    "log_path": None, "start_ts": 123.0,
+                }), encoding="utf-8")
+                refresh.refresh_session_meta("fixture")
+                self.assertIs(sessions["fixture"], session)
+                self.assertEqual((session.agent_backend, session.thread_id, session.cwd), ("pi", "fixture", "/tmp"))
+
     def test_discovery_prunes_sock_without_metadata_sidecar(self) -> None:
         with TemporaryDirectory() as td:
             root = Path(td)
@@ -426,7 +404,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "bad",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": "0",
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -460,7 +438,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "bad",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -493,7 +471,7 @@ class TestStaleSidecars(unittest.TestCase):
             bad_sock.with_suffix(".json").write_text(
                 "{"
                 '"session_id":"bad",'
-                '"agent_backend":"codex",'
+                '"agent_backend":"pi",'
                 '"codex_pid":0,'
                 '"broker_pid":0,'
                 f'"cwd":{json.dumps(str(root))},'
@@ -524,7 +502,7 @@ class TestStaleSidecars(unittest.TestCase):
             bad_sock.with_suffix(".json").write_text(
                 "{"
                 '"session_id":"bad",'
-                '"agent_backend":"codex",'
+                '"agent_backend":"pi",'
                 '"codex_pid":0,'
                 '"broker_pid":0,'
                 f'"cwd":{json.dumps(str(root))},'
@@ -553,7 +531,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "bad",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -589,7 +567,7 @@ class TestStaleSidecars(unittest.TestCase):
             sock.with_suffix(".json").write_text(
                 "{"
                 '"session_id":"fixture",'
-                '"agent_backend":"codex",'
+                '"agent_backend":"pi",'
                 '"codex_pid":0,'
                 '"broker_pid":0,'
                 f'"cwd":{json.dumps(str(root))},'
@@ -620,7 +598,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "bad",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": True,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -671,7 +649,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "new-thread",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": "bad",
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -707,7 +685,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "new-thread",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -820,7 +798,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "sidecar-thread",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -851,7 +829,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "sidecar-thread",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),
@@ -869,19 +847,13 @@ class TestStaleSidecars(unittest.TestCase):
             original_deps = h._discovery_deps
             h._discovery_deps = lambda: DiscoveryDeps(  # type: ignore[method-assign]
                 pid_alive=_pid_alive_impl,
-                proc_find_open_rollout_log=_proc_find_open_rollout_log_impl,
-                read_session_meta_or_none=_read_session_meta_or_none,
-                coerce_main_thread_log=_coerce_main_thread_log,
                 session_transport=lambda meta: session_transport_from_meta(meta=meta, clean_optional_text=_clean_optional_text),
                 session_run_settings=lambda meta, log_path, agent_backend: session_run_settings_from_meta(
                     meta=meta,
                     log_path=log_path,
                     agent_backend=agent_backend,
                     clean_optional_text=_clean_optional_text,
-                    normalize_requested_preferred_auth_method=server._normalize_requested_preferred_auth_method,
-                    display_reasoning_effort=server._display_reasoning_effort,
                     display_pi_reasoning_effort=server._display_pi_reasoning_effort,
-                    normalize_requested_cc_reasoning_effort=server._normalize_requested_cc_reasoning_effort,
                     read_run_settings_from_log=server._read_run_settings_from_log,
                 ),
                 sock_call=lambda _sock, _req, _timeout_s: {"busy": "false", "queue_len": 0, "token": None},
@@ -914,7 +886,7 @@ class TestStaleSidecars(unittest.TestCase):
 
             first = _read_session_meta_or_none_impl(
                 log_path,
-                agent_backend="codex",
+                agent_backend="pi",
                 context="test",
                 read_session_meta_func=server._read_session_meta,
                 invalid_warnings=invalid_warnings,
@@ -922,7 +894,7 @@ class TestStaleSidecars(unittest.TestCase):
             )
             second = _read_session_meta_or_none_impl(
                 log_path,
-                agent_backend="codex",
+                agent_backend="pi",
                 context="test",
                 read_session_meta_func=server._read_session_meta,
                 invalid_warnings=invalid_warnings,
@@ -947,7 +919,7 @@ class TestStaleSidecars(unittest.TestCase):
                 json.dumps(
                     {
                         "session_id": "sidecar-thread",
-                        "agent_backend": "codex",
+                        "agent_backend": "pi",
                         "codex_pid": 0,
                         "broker_pid": 0,
                         "cwd": str(root),

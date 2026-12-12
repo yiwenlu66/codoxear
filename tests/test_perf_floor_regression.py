@@ -59,7 +59,7 @@ def _session(log_path: Path) -> Session:
         thread_id="perf-thread",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=str(log_path.parent),
@@ -91,12 +91,11 @@ def _route_deps(responses: list[tuple[int, dict[str, object]]]) -> MessageRouteD
 
 def _write_one_gib_sparse_log(path: Path) -> None:
     assistant = {
-        "type": "response_item",
-        "payload": {
-            "type": "message",
+        "type": "message",
+        "message": {
             "role": "assistant",
-            "content": [{"type": "output_text", "text": "latest"}],
-            "phase": "final_answer",
+            "content": [{"type": "text", "text": "latest"}],
+            "stopReason": "stop",
         },
         "ts": 1.0,
     }

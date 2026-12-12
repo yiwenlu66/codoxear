@@ -1,10 +1,15 @@
 import json
+from types import SimpleNamespace
 import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from codoxear.server import _last_conversation_ts_from_tail
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 def _write_jsonl(path: Path, objs: list[dict]) -> None:
@@ -48,7 +53,7 @@ class TestLastConversationTimestamp(unittest.TestCase):
 
             ts = _last_conversation_ts_from_tail(p, max_scan_bytes=64 * 1024)
             self.assertIsInstance(ts, float)
-            self.assertAlmostEqual(ts or 0.0, user_ts, places=3)
+            self.assertAlmostEqual(ts or 0.0, assistant_ts, places=3)
 
     def test_counts_agent_message_as_assistant(self) -> None:
         with TemporaryDirectory() as td:
@@ -63,7 +68,7 @@ class TestLastConversationTimestamp(unittest.TestCase):
                 ],
             )
             ts = _last_conversation_ts_from_tail(p, max_scan_bytes=64 * 1024)
-            self.assertIsNone(ts)
+            self.assertAlmostEqual(ts or 0.0, msg_ts, places=3)
 
     def test_counts_final_answer_agent_message(self) -> None:
         with TemporaryDirectory() as td:

@@ -4,7 +4,13 @@ import json
 
 import pytest
 
-from codoxear.activity_peek import format_tool_label, scan_window_activity
+from codoxear.activity_peek import format_tool_label
+from codoxear.activity_peek import scan_window_activity as _scan_window_activity
+from pi_rows import as_pi
+
+
+def scan_window_activity(objs):
+    return _scan_window_activity(as_pi(obj) for obj in objs)
 
 
 def _pi(*parts):

@@ -25,8 +25,8 @@ def eval_model_options(
     providers = provider_choices if provider_choices is not None else ["chatgpt", "openai-api", "crs"]
     model_map = provider_models if provider_models is not None else {}
     sessions = latest_sessions if latest_sessions is not None else [
-        {"agent_backend": "codex", "model": "gpt-5.4", "model_provider": "openai", "preferred_auth_method": "chatgpt"},
-        {"agent_backend": "codex", "model": "gpt-5.4", "model_provider": "crs", "preferred_auth_method": "apikey"},
+        {"agent_backend": "pi", "model": "gpt-5.4", "model_provider": "openai", "preferred_auth_method": "chatgpt"},
+        {"agent_backend": "pi", "model": "gpt-5.4", "model_provider": "crs", "preferred_auth_method": "apikey"},
         {"agent_backend": "pi", "model": "other", "model_provider": "anthropic"},
     ]
     script = textwrap.dedent(
@@ -38,7 +38,8 @@ def eval_model_options(
         let currentBackend={json.dumps(backend)}, provider={json.dumps("" if backend == "pi" else "chatgpt")}, literal="", absent=false;
         const modelInput={{value:{json.dumps(query)},focus(){{}},setSelectionRange(){{}}}}, noop=()=>{{}}, cls={{toggle(){{}},remove(){{}}}}, node={{innerHTML:"",appendChild(){{}}}};
         const sessionCatalog=ctx.window.CodoxearSessionCatalog.createSessionCatalog({{consoleError:()=>{{}}}});
-        sessionCatalog.set("newSessionDefaults",{{model:"gpt-5.4-mini",models:["gpt-5.4","o4-mini"],model_providers:{json.dumps(providers)},provider_choices:{json.dumps(providers)},provider_models:{json.dumps(model_map)},reasoning_efforts:["off","low","high"],reasoning_efforts_by_model:{{}}}});
+        const defaults = {{model:"gpt-5.4-mini",models:["gpt-5.4","o4-mini"],model_providers:{json.dumps(providers)},provider_choices:{json.dumps(providers)},provider_models:{json.dumps(model_map)},reasoning_efforts:["off","low","high"],reasoning_efforts_by_model:{{}}}};
+        sessionCatalog.set("newSessionDefaults",{{...defaults, backends:{{pi:defaults}}}});
         sessionCatalog.set("latestSessions",{json.dumps(sessions)}); sessionCatalog.set("tmuxAvailable",true);
         const c=ctx.window.CodoxearNewSession.createNewSessionController({{
           backend:()=>currentBackend, provider:()=>provider, reasoningEffort:()=>"high", literalModelInputValue:()=>literal, launchPresetProviderAbsent:()=>absent,
@@ -262,8 +263,8 @@ class TestNewSessionModelOptionsBehavior(unittest.TestCase):
             "",
             provider_choices=["chatgpt"],
             latest_sessions=[
-                {"agent_backend": "codex", "model": "gpt-5.4", "model_provider": "openai", "preferred_auth_method": "chatgpt"},
-                {"agent_backend": "codex", "model": "ghost-model", "model_provider": "retired", "preferred_auth_method": "apikey"},
+                {"agent_backend": "pi", "model": "gpt-5.4", "model_provider": "openai", "preferred_auth_method": "chatgpt"},
+                {"agent_backend": "pi", "model": "ghost-model", "model_provider": "retired", "preferred_auth_method": "apikey"},
             ],
         )
         pairs = {(item["providerChoice"], item["model"]) for item in result["options"]}
@@ -282,15 +283,16 @@ class TestNewSessionModelOptionsBehavior(unittest.TestCase):
 
     def test_browse_with_no_query_lists_every_model_grouped_after_recents(self) -> None:
         provider_models = {
-            "chatgpt": [f"m{index}" for index in range(20)],
-            "openai-api": [f"m{index}" for index in range(20)],
+            "openai": [f"m{index}" for index in range(20)],
+            "anthropic": [f"m{index}" for index in range(20)],
         }
         result = eval_model_options(
             "",
-            provider_choices=["chatgpt", "openai-api"],
+            backend="pi",
+            provider_choices=["openai", "anthropic"],
             provider_models=provider_models,
             latest_sessions=[
-                {"agent_backend": "codex", "model": "m3", "model_provider": "openai", "preferred_auth_method": "chatgpt"},
+                {"agent_backend": "pi", "model": "m3", "model_provider": "openai"},
             ],
         )
         filtered = result["filtered"]
@@ -306,8 +308,8 @@ class TestNewSessionModelOptionsBehavior(unittest.TestCase):
         for item in filtered:
             if not labels or labels[-1] != item["groupLabel"]:
                 labels.append(item["groupLabel"])
-        self.assertEqual(labels, ["Recent", "chatgpt", "openai-api"])
-        self.assertEqual({item["groupLabel"] for item in filtered if not item["recent"]}, {"chatgpt", "openai-api"})
+        self.assertEqual(labels, ["Recent", "openai", "anthropic"])
+        self.assertEqual({item["groupLabel"] for item in filtered if not item["recent"]}, {"openai", "anthropic"})
 
     def test_query_results_stay_ranked_and_capped_at_twelve(self) -> None:
         result = eval_model_options(

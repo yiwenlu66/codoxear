@@ -96,7 +96,7 @@ class Harness:
 
 def test_identity_key_is_backend_plus_transcript() -> None:
     assert identity_key("pi", "abc") == "pi:abc"
-    assert identity_key("codex", "  abc  ") == "codex:abc"
+    assert identity_key("oar", "  abc  ") == "oar:abc"
     assert identity_key("", "abc") == ""
     assert identity_key("pi", "") == ""
 
@@ -178,21 +178,20 @@ def test_transport_failure_backs_off_then_recovers() -> None:
 
 
 def test_pending_write_is_retried_until_the_backend_settles_it() -> None:
-    # A pending projection is an intent the backend has not written yet (Claude
-    # Code at the next idle, or a Pi bridge that was still booting). It must
+    # A pending projection is an intent the backend has not written yet (a Pi bridge that was still booting). It must
     # stay retryable: recording it once and calling the name unchanged would pin
     # a title the backend never wrote.
-    h = Harness(backend="cc")
+    h = Harness(backend="pi")
     h.aliases["s1"] = "Alpha"
-    h.replies = [{"ok": True, "backend": "cc", "pending": True}]
+    h.replies = [{"ok": True, "backend": "pi", "pending": True}]
     assert h.projection.reconcile("s1")["reason"] == "pending"
-    assert h.applied["cc:thread-1"]["state"] == "pending"
+    assert h.applied["pi:thread-1"]["state"] == "pending"
     # Inside the short pending window: no extra call.
     assert h.projection.reconcile("s1")["reason"] == "pending"
     assert len(h.calls) == 1
     # After it, the projection nudges the backend again and lands.
     h.now += 3.0
-    h.replies = [{"ok": True, "backend": "cc", "name": "Alpha"}]
+    h.replies = [{"ok": True, "backend": "pi", "name": "Alpha"}]
     assert h.projection.reconcile("s1")["reason"] == "applied"
     assert len(h.calls) == 2
 
@@ -215,16 +214,16 @@ def test_a_backend_that_never_settles_a_pending_name_falls_back_to_the_failure_b
 
 
 def test_clear_the_backend_refuses_marks_the_identity_cleared() -> None:
-    h = Harness(backend="codex")
+    h = Harness(backend="pi")
     h.aliases["s1"] = "Alpha"
     h.projection.reconcile("s1")
 
     h.aliases["s1"] = ""  # the user cleared the name: an explicit empty entry
-    h.replies = [{"ok": False, "backend": "codex", "reason": "unsupported-clear"}]
+    h.replies = [{"ok": False, "backend": "pi", "reason": "unsupported-clear"}]
     assert h.projection.reconcile("s1")["reason"] == "unsupported-clear"
-    assert h.applied["codex:thread-1"]["state"] == "cleared"
+    assert h.applied["pi:thread-1"]["state"] == "cleared"
 
-    # The old codex title still exists; it is not adopted back.
+    # The old backend title still exists; it is not adopted back.
     h.session.backend_session_name = "Alpha"
     assert h.projection.reconcile("s1")["reason"] == "cleared"
     assert h.aliases == {"s1": ""}

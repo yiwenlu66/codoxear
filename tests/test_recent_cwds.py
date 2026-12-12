@@ -30,9 +30,9 @@ class TestRecentCwds(unittest.TestCase):
             newest = root / "rollout-2026-03-08T03-00-00-cccccccc-cccc-cccc-cccc-cccccccccccc.jsonl"
             dup = root / "rollout-2026-03-08T02-00-00-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl"
             older = root / "rollout-2026-03-08T01-00-00-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl"
-            _write_jsonl(newest, [{"type": "session_meta", "payload": {"id": "c", "cwd": "/repo/newest", "source": "cli"}}])
-            _write_jsonl(dup, [{"type": "session_meta", "payload": {"id": "b", "cwd": "/repo/shared", "source": "cli"}}])
-            _write_jsonl(older, [{"type": "session_meta", "payload": {"id": "a", "cwd": "/repo/shared", "source": "cli"}}])
+            _write_jsonl(newest, [{"type": "session", "version": 3, "id": "c", "cwd": "/repo/newest"}])
+            _write_jsonl(dup, [{"type": "session", "version": 3, "id": "b", "cwd": "/repo/shared"}])
+            _write_jsonl(older, [{"type": "session", "version": 3, "id": "a", "cwd": "/repo/shared"}])
             os.utime(newest, (300, 300))
             os.utime(dup, (200, 200))
             os.utime(older, (100, 100))

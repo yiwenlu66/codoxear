@@ -116,18 +116,18 @@ class TestBrokerFailClosed(unittest.TestCase):
         self.assertIn("/opt/homebrew/bin", env["PATH"].split(os.pathsep))
         which.assert_called_once_with("codex", path=env["PATH"])
 
-    def test_web_owned_codex_headless_launch_bypasses_login_shell(self) -> None:
+    def test_web_owned_pi_headless_launch_uses_login_shell(self) -> None:
         fake_stdin = SimpleNamespace(isatty=lambda: False, fileno=lambda: 9)
         with tempfile.TemporaryDirectory() as td, patch("codoxear.broker.sys.stdin", fake_stdin):
             broker = Broker(cwd=td, codex_args=["--model", "gpt-5.4"])
 
-        with patch("codoxear.broker.OWNER_TAG", "web"), patch("codoxear.broker.AGENT_BACKEND", "codex"), patch(
+        with patch("codoxear.broker.OWNER_TAG", "web"), patch("codoxear.broker.AGENT_BACKEND", "pi"), patch(
             "codoxear.broker._exec_agent"
         ) as exec_agent, patch("codoxear.broker._exec_agent_via_login_shell") as exec_shell:
             broker._launch_agent_process(headless=True, pty_slave_path="/dev/pts/19")
 
-        exec_agent.assert_called_once_with(cwd=td, agent_args=broker.codex_args, pty_slave_path="/dev/pts/19")
-        exec_shell.assert_not_called()
+        exec_shell.assert_called_once_with(cwd=td, agent_args=broker.codex_args, pty_slave_path="/dev/pts/19")
+        exec_agent.assert_not_called()
 
     def test_web_login_shell_exec_uses_attach_trampoline(self) -> None:
         calls: dict[str, object] = {}
@@ -150,16 +150,16 @@ class TestBrokerFailClosed(unittest.TestCase):
         self.assertIn(SHELL_PRE_EXEC_MARKER, argv[-1])
         self.assertIn("/dev/pts/19", argv[-1])
 
-    def test_web_owned_codex_direct_launch_bypasses_shell_startup_and_keeps_tty(self) -> None:
+    def test_web_owned_pi_launch_uses_login_shell_and_keeps_tty(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             home = root / "home"
             bin_dir = root / "bin"
             home.mkdir()
             bin_dir.mkdir()
-            fake_codex = bin_dir / "codex"
-            fake_codex.write_text("#!/bin/sh\necho FAKE_AGENT_STARTED rc=${RC_SECRET:-unset} tty=$(test -t 0; echo $?)\n", encoding="utf-8")
-            fake_codex.chmod(0o755)
+            fake_pi = bin_dir / "pi"
+            fake_pi.write_text("#!/bin/sh\necho FAKE_AGENT_STARTED rc=${RC_SECRET:-unset} tty=$(test -t 0; echo $?)\n", encoding="utf-8")
+            fake_pi.chmod(0o755)
             (home / ".zshrc").write_text(
                 """
 export RC_SECRET=from_rc
@@ -174,8 +174,10 @@ read -r -k 1 option
                     "HOME": str(home),
                     "ZDOTDIR": str(home),
                     "SHELL": shutil.which("zsh") or "zsh",
-                    "CODEX_BIN": str(fake_codex),
-                    "CODEX_WEB_AGENT_BACKEND": "codex",
+                    "PI_BIN": str(fake_pi),
+                    "PI_HOME": str(home / ".pi"),
+                    "CODEX_WEB_APP_DIR": str(root / "app"),
+                    "CODEX_WEB_AGENT_BACKEND": "pi",
                     "CODEX_WEB_OWNER": "web",
                     "CODEX_WEB_SHELL_STARTUP_TIMEOUT_SECONDS": "2",
                     "PATH": f"{bin_dir}:{env.get('PATH', '')}",
@@ -193,9 +195,8 @@ read -r -k 1 option
             )
 
         self.assertIn("FAKE_AGENT_STARTED", proc.stdout)
-        self.assertIn("rc=unset", proc.stdout)
+        self.assertIn("rc=from_rc", proc.stdout)
         self.assertIn("tty=0", proc.stdout)
-        self.assertNotIn("Would you like to continue", proc.stdout)
         self.assertNotIn("shell_startup", proc.stdout)
 
     def test_shell_pre_exec_marker_detection_handles_split_chunks(self) -> None:
@@ -257,7 +258,7 @@ read -r -k 1 option
                 {
                     "launch_id": "launch-a",
                     "state": "broker_meta_bound",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "submitted_user_messages": [msg],
                     "created_ts": now,
@@ -271,7 +272,7 @@ read -r -k 1 option
                     "state": "failed",
                     "stage": "agent_exit_before_log_bind",
                     "error": "codex exited",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "created_ts": now,
                     "updated_ts": now + 1.0,
@@ -444,11 +445,11 @@ read -r -k 1 option
                 proc.wait(timeout=2.0)
 
     def test_discover_log_watcher_failure_triggers_teardown(self) -> None:
-        with patch("codoxear.broker.AGENT_BACKEND", "codex"):
+        with patch("codoxear.broker.AGENT_BACKEND", "pi"):
             broker = Broker(cwd="/tmp", codex_args=[])
             broker.state = _broker_state(codex_pid=1234, sock_path=Path("/tmp/test-broker.sock"))
 
-            with patch("codoxear.broker._proc_find_open_rollout_log", side_effect=RuntimeError("boom")):
+            with patch("codoxear.broker._read_pi_active_session_marker", side_effect=RuntimeError("boom")):
                 with patch.object(broker, "_teardown_managed_process_group") as teardown:
                     broker._discover_log_watcher()
 

@@ -12,7 +12,7 @@ from codoxear.session_discovery import discover_sessions
 def _write_sidecar(sock: Path, *, root: Path, log_path: Path | None, **overrides) -> dict:
     meta = {
         "session_id": sock.stem,
-        "agent_backend": "codex",
+        "agent_backend": "pi",
         "owner": "web",
         "broker_pid": 11,
         "codex_pid": 12,
@@ -20,8 +20,8 @@ def _write_sidecar(sock: Path, *, root: Path, log_path: Path | None, **overrides
         "start_ts": 123.0,
         "updated_ts": 456.0,
         "log_path": str(log_path) if log_path is not None else None,
-        "model_provider": "openai",
-        "preferred_auth_method": "apikey",
+        "model_provider": "macaron",
+        "preferred_auth_method": None,
         "model": "gpt-test",
         "reasoning_effort": "low",
         "service_tier": "flex",
@@ -51,9 +51,6 @@ def _deps(
 
     return DiscoveryDeps(
         pid_alive=lambda pid: int(pid) in live,
-        proc_find_open_rollout_log=lambda _proc_root, _root_pid, _agent_backend, _cwd, _ignored_paths: proc_log_path,
-        read_session_meta_or_none=lambda _log_path, _agent_backend, _context: meta_payload,
-        coerce_main_thread_log=lambda thread_id, log_path: coerced if coerced is not None else (thread_id, log_path),
         session_transport=lambda meta: (meta.get("transport"), meta.get("tmux_session"), meta.get("tmux_window")),
         session_run_settings=lambda meta, _log_path, _agent_backend: (
             meta.get("model_provider"),
@@ -103,17 +100,17 @@ def test_discover_valid_registration_from_sidecar(tmp_path: Path) -> None:
     assert len(result.registrations) == 1
     reg = result.registrations[0]
     assert reg.session_id == "session-a"
-    assert reg.thread_id == "log-thread"
+    assert reg.thread_id == "sidecar-thread"
     assert reg.broker_pid == 11
     assert reg.codex_pid == 12
-    assert reg.agent_backend == "codex"
+    assert reg.agent_backend == "pi"
     assert reg.owned is True
     assert reg.cwd == str(tmp_path)
     assert reg.log_path == log_path
     assert reg.meta_log_off == log_path.stat().st_size
     assert reg.token == {"total": 7}
-    assert reg.model_provider == "openai"
-    assert reg.preferred_auth_method == "apikey"
+    assert reg.model_provider == "macaron"
+    assert reg.preferred_auth_method is None
     assert reg.model == "gpt-test"
     assert reg.reasoning_effort == "low"
     assert reg.service_tier is None
@@ -173,9 +170,32 @@ def test_discover_unknown_backend_sidecar_does_not_abort_startup(tmp_path: Path)
 
     assert result.stale_actions == []
     assert [reg.session_id for reg in result.registrations] == ["good"]
-    assert result.registrations[0].agent_backend == "codex"
+    assert result.registrations[0].agent_backend == "pi"
     assert bad_sock.exists()
     assert bad_sock.with_suffix(".json").exists()
+
+
+def test_legacy_backend_sidecars_are_skipped_before_validation(tmp_path: Path) -> None:
+    sock_dir = tmp_path / "socks"
+    sock_dir.mkdir()
+    for backend in ("codex", "cc"):
+        sock = sock_dir / f"legacy-{backend}.sock"
+        sock.touch()
+        sock.with_suffix(".json").write_text(json.dumps({"agent_backend": backend}), encoding="utf-8")
+    good_sock = sock_dir / "good.sock"
+    good_sock.touch()
+    _write_sidecar(good_sock, root=tmp_path, log_path=None)
+
+    result = discover_sessions(
+        sock_dir,
+        proc_root=tmp_path / "proc",
+        hidden_sessions=set(),
+        deps=_deps(live_pids={11, 12}),
+    )
+
+    assert [reg.session_id for reg in result.registrations] == ["good"]
+    assert result.registrations[0].agent_backend == "pi"
+    assert result.stale_actions == []
 
 
 def test_discover_dead_owned_without_log_records_failure_without_clearing_state(tmp_path: Path) -> None:
@@ -277,7 +297,7 @@ def test_discover_hidden_dead_bound_incomplete_log_emits_failure_record(tmp_path
     # _compute_idle_from_log returns False for this, so
     # log_needs_post_log_bound_recovery returns True.
     log_path.write_text(
-        '{"type":"event_msg","ts":1.0,"payload":{"type":"user_message","message":"unfinished"}}\n',
+        '{"type":"message","id":"u1","timestamp":1.0,"message":{"role":"user","content":[{"type":"text","text":"unfinished"}]}}\n',
         encoding="utf-8",
     )
     _write_sidecar(sock, root=tmp_path, log_path=log_path, launch_id="launch-hidden-inc")

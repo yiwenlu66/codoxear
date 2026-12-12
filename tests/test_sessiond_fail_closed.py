@@ -63,53 +63,7 @@ class TestSessiondFailClosed(unittest.TestCase):
         self.assertIs(_busy_value_after_log_batch([aborted, user]), True)
         self.assertIs(_busy_value_after_log_batch([user, aborted]), False)
 
-    def test_log_busy_signals_cover_claude_code_user_and_final_assistant_rows(self) -> None:
-        cc_user = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "run"}]}}
-        cc_final = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}}
-        self.assertEqual(_log_busy_signals(cc_user), (True, False))
-        self.assertEqual(_log_busy_signals(cc_final), (False, True))
-        self.assertIs(_busy_value_after_log_batch([cc_user, cc_final]), False)
 
-    def test_sessiond_log_batch_applies_token_and_interrupted_idle_state(self) -> None:
-        state = _sessiond_state(codex_pid=1234, sock_path=Path("/tmp/sessiond.sock"))
-        user = {"type": "event_msg", "payload": {"type": "user_message", "message": "run"}}
-        token = {
-            "type": "event_msg",
-            "timestamp": "2026-07-03T13:00:00Z",
-            "payload": {
-                "type": "token_count",
-                "info": {
-                    "model_context_window": 1000,
-                    "last_token_usage": {"total_tokens": 321},
-                    "total_token_usage": {},
-                },
-            },
-        }
-        done = {"type": "event_msg", "payload": {"type": "turn_complete"}}
-
-        self.assertTrue(apply_log_batch_to_state(state, [user], now_ts=10.0))
-        self.assertTrue(state.busy)
-        self.assertTrue(state.turn_open)
-
-        self.assertTrue(apply_log_batch_to_state(state, [token], now_ts=10.5))
-        self.assertEqual(state.token["context_window"], 1000)
-        self.assertEqual(state.token["tokens_in_context"], 321)
-
-        self.assertTrue(apply_log_batch_to_state(state, [user], now_ts=11.0))
-        state.last_interrupt_request_ts = 11.5
-        self.assertTrue(apply_log_batch_to_state(state, [done], now_ts=12.0))
-        self.assertFalse(state.busy)
-        self.assertFalse(state.turn_open)
-        self.assertEqual(state.last_interrupt_request_ts, 0.0)
-        self.assertEqual(state.last_interrupted_idle_ts, 0.0)
-
-        self.assertTrue(apply_log_batch_to_state(state, [user], now_ts=20.0))
-        state.last_interrupt_request_ts = 21.0
-        self.assertFalse(_should_clear_busy_state(state, now_ts=22.0))
-        self.assertTrue(_should_clear_busy_state(state, now_ts=25.0))
-        _mark_busy_state_idle(state, now_ts=25.0)
-        self.assertFalse(state.busy)
-        self.assertEqual(state.last_interrupted_idle_ts, 25.0)
 
     def test_sessiond_log_batch_uses_shared_pi_pending_tool_state(self) -> None:
         state = _sessiond_state(codex_pid=1234, sock_path=Path("/tmp/sessiond.sock"))

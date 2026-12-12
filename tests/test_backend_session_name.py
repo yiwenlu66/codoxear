@@ -17,17 +17,8 @@ def test_pi_session_info_rows_carry_the_display_name() -> None:
     assert backend_session_name_from_row("pi", {"type": "message", "name": "not a title"}) is None
 
 
-def test_cc_custom_title_rows_carry_the_display_name() -> None:
-    assert backend_session_name_from_row("cc", {"type": "custom-title", "customTitle": "deploy check"}) == "deploy check"
-    assert backend_session_name_from_row("cc", {"type": "custom-title"}) == ""
-    assert backend_session_name_from_row("cc", {"type": "summary", "summary": "x"}) is None
 
 
-def test_codex_titles_are_not_in_the_rollout() -> None:
-    # Codex keeps thread names in the app-server state, never in the transcript.
-    assert backend_session_name_from_row("codex", {"type": "session_info", "name": "x"}) is None
-    assert backend_session_name_from_row("codex", {"type": "custom-title", "customTitle": "x"}) is None
-    assert backend_session_name_from_row("", {"type": "session_info", "name": "x"}) is None
 
 
 def test_last_name_survives_junk_lines_and_a_trailing_clear(tmp_path: Path) -> None:
@@ -54,19 +45,6 @@ def test_last_name_survives_junk_lines_and_a_trailing_clear(tmp_path: Path) -> N
     assert read_last_backend_session_name(log, "pi") == ""
 
 
-def test_cc_transcript_scan_uses_custom_titles(tmp_path: Path) -> None:
-    log = tmp_path / "cc.jsonl"
-    log.write_text(
-        "\n".join(
-            [
-                json.dumps({"type": "summary", "summary": "auto"}),
-                json.dumps({"type": "custom-title", "customTitle": "codexear fix"}),
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    assert read_last_backend_session_name(log, "cc") == "codexear fix"
 
 
 def test_missing_log_is_not_an_error(tmp_path: Path) -> None:

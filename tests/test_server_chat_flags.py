@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +14,16 @@ from codoxear.rollout_log import _single_chat_event
 from codoxear.rollout_tokens import _extract_token_observation
 from codoxear.rollout_tokens import _find_latest_token_observation
 from codoxear.server import _compute_idle_from_log
-from codoxear.server import _extract_chat_events
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
+from codoxear.server import _extract_chat_events as _extract_chat_events_impl
+from pi_rows import as_pi_rows
+
+
+def _extract_chat_events(objs):
+    return _extract_chat_events_impl(as_pi_rows(objs))
 
 
 class TestServerChatFlags(unittest.TestCase):
@@ -39,85 +49,10 @@ class TestServerChatFlags(unittest.TestCase):
         self.assertFalse(flags["turn_end"])
         self.assertTrue(flags["turn_aborted"])
 
-    def test_task_complete_sets_turn_end_flag(self) -> None:
-        _events, _meta, flags, _diag = _extract_chat_events(
-            [
-                {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-                {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1"}},
-            ]
-        )
-        self.assertTrue(flags["turn_start"])
-        self.assertTrue(flags["turn_end"])
-        self.assertFalse(flags["turn_aborted"])
 
-    def test_turn_complete_sets_turn_end_flag(self) -> None:
-        _events, _meta, flags, _diag = _extract_chat_events(
-            [
-                {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-                {"type": "event_msg", "payload": {"type": "turn_complete", "turn_id": "t1"}},
-            ]
-        )
-        self.assertTrue(flags["turn_start"])
-        self.assertTrue(flags["turn_end"])
-        self.assertFalse(flags["turn_aborted"])
 
-    def test_codex_error_event_is_visible_and_ends_turn(self) -> None:
-        events, _meta, flags, _diag = _extract_chat_events(
-            [
-                {"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}},
-                {
-                    "timestamp": "2026-04-26T01:02:03.000Z",
-                    "type": "event_msg",
-                    "payload": {
-                        "type": "error",
-                        "message": "unexpected status 400 Bad Request: invalid model",
-                        "codex_error_info": "bad_request",
-                    },
-                },
-            ]
-        )
-        self.assertTrue(flags["turn_end"])
-        self.assertEqual(events[-1]["role"], "assistant")
-        self.assertEqual(events[-1]["message_class"], "error")
-        self.assertEqual(events[-1]["text"], "unexpected status 400 Bad Request: invalid model")
-        self.assertIsInstance(events[-1]["message_id"], str)
-        self.assertEqual(events[-1]["ts"], 1777165323.0)
 
-    def test_codex_thread_rollback_error_is_visible_but_not_turn_end(self) -> None:
-        events, _meta, flags, _diag = _extract_chat_events(
-            [
-                {
-                    "type": "event_msg",
-                    "payload": {
-                        "type": "error",
-                        "message": "rollback failed",
-                        "codex_error_info": "thread_rollback_failed",
-                    },
-                }
-            ]
-        )
-        self.assertFalse(flags["turn_end"])
-        self.assertEqual(events[0]["message_class"], "error")
-        self.assertEqual(events[0]["text"], "rollback failed")
 
-    def test_codex_stream_error_and_warning_are_visible_without_turn_end(self) -> None:
-        events, _meta, flags, _diag = _extract_chat_events(
-            [
-                {
-                    "type": "event_msg",
-                    "payload": {
-                        "type": "stream_error",
-                        "message": "stream disconnected",
-                        "additional_details": "retrying request",
-                    },
-                },
-                {"type": "event_msg", "payload": {"type": "warning", "message": "context warning"}},
-            ]
-        )
-        self.assertFalse(flags["turn_end"])
-        self.assertEqual([ev["message_class"] for ev in events], ["error", "warning"])
-        self.assertEqual(events[0]["text"], "stream disconnected\n\nretrying request")
-        self.assertEqual(events[1]["text"], "context warning")
 
     def test_local_shell_and_web_search_increment_tool_count(self) -> None:
         _events, meta, _flags, _diag = _extract_chat_events(
@@ -355,9 +290,9 @@ class TestServerChatFlags(unittest.TestCase):
             path.write_text(
                 "\n".join(
                     [
-                        '{"type":"event_msg","ts":1,"payload":{"type":"user_message","message":"start"}}',
-                        '{"type":"event_msg","ts":600,"payload":{"type":"agent_message","phase":"final_answer","message":"done"}}',
-                        '{"type":"event_msg","ts":700,"payload":{"type":"agent_message","phase":"analysis","message":"still working"}}',
+                        '{"type":"message","ts":1,"message":{"role":"user","content":[{"type":"text","text":"start"}]}}',
+                        '{"type":"message","ts":600,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}',
+                        '{"type":"message","ts":700,"message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"still working"}]}}',
                     ]
                 )
                 + "\n",
@@ -373,9 +308,9 @@ class TestServerChatFlags(unittest.TestCase):
             path.write_text(
                 "\n".join(
                     [
-                        '{"type":"event_msg","ts":1,"payload":{"type":"user_message","message":"start"}}',
-                        '{"type":"event_msg","ts":600,"payload":{"type":"agent_message","phase":"analysis","message":"working"}}',
-                        '{"type":"event_msg","ts":700,"payload":{"type":"turn_complete","last_agent_message":"done"}}',
+                        '{"type":"message","ts":1,"message":{"role":"user","content":[{"type":"text","text":"start"}]}}',
+                        '{"type":"message","ts":600,"message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"working"}]}}',
+                        '{"type":"message","ts":700,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}',
                     ]
                 )
                 + "\n",
@@ -390,8 +325,8 @@ class TestServerChatFlags(unittest.TestCase):
             path.write_text(
                 "\n".join(
                     [
-                        '{"type":"event_msg","ts":1,"payload":{"type":"user_message","message":"start"}}',
-                        '{"type":"event_msg","ts":600,"payload":{"type":"agent_message","phase":"final_answer","message":"done"}}',
+                        '{"type":"message","ts":1,"message":{"role":"user","content":[{"type":"text","text":"start"}]}}',
+                        '{"type":"message","ts":600,"message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}',
                     ]
                 )
                 + "\n",

@@ -229,7 +229,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-a",
                     "state": "starting",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "spawn_nonce": "nonce-a",
                     "created_ts": time.time(),
@@ -242,7 +242,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     "state": "failed",
                     "stage": "broker_metadata",
                     "error": "tmux launch did not publish broker metadata within 3.0s",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "spawn_nonce": "nonce-a",
                     "created_ts": created["created_ts"],
@@ -310,7 +310,7 @@ class TestLaunchProvenance(unittest.TestCase):
             "state": "failed",
             "stage": "agent_exit_before_log_bind",
             "error": "codex exited with status 1 before a session log was bound",
-            "agent_backend": "codex",
+            "agent_backend": "pi",
             "cwd": "/tmp/work",
             "created_ts": now,
             "updated_ts": now + 1.0,
@@ -336,7 +336,7 @@ class TestLaunchProvenance(unittest.TestCase):
             root = Path(td)
             log_path = root / "post-log.jsonl"
             log_path.write_text(
-                '{"type":"event_msg","ts":1.0,"payload":{"type":"user_message","message":"POST_LOG_BOUND_DEATH_SENTINEL"}}\n',
+                '{"type":"message","ts":1.0,"message":{"role":"user","content":[{"type":"text","text":"POST_LOG_BOUND_DEATH_SENTINEL"}]}}\n',
                 encoding="utf-8",
             )
             rec = {
@@ -346,7 +346,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 "state": "failed",
                 "stage": "session_pruned_after_log_bind",
                 "error": "backend stopped after binding a transcript log",
-                "agent_backend": "codex",
+                "agent_backend": "pi",
                 "cwd": str(root),
                 "created_ts": time.time(),
                 "updated_ts": time.time() + 1.0,
@@ -378,7 +378,7 @@ class TestLaunchProvenance(unittest.TestCase):
             "state": "failed",
             "stage": "agent_exit_before_log_bind",
             "error": "agent exited before log bind",
-            "agent_backend": "codex",
+            "agent_backend": "pi",
             "cwd": "/tmp/work",
             "created_ts": time.time(),
         }
@@ -395,16 +395,15 @@ class TestLaunchProvenance(unittest.TestCase):
             root = Path(td)
             incomplete = root / "incomplete.jsonl"
             incomplete.write_text(
-                '{"type":"event_msg","ts":1.0,"payload":{"type":"user_message","message":"unfinished"}}\n',
+                '{"type":"message","ts":1.0,"message":{"role":"user","content":[{"type":"text","text":"unfinished"}]}}\n',
                 encoding="utf-8",
             )
             complete = root / "complete.jsonl"
             complete.write_text(
                 "".join(
                     [
-                        '{"type":"event_msg","ts":1.0,"payload":{"type":"user_message","message":"done"}}\n',
-                        '{"type":"event_msg","ts":2.0,"payload":{"type":"agent_message","message":"answer","phase":"final_answer"}}\n',
-                        '{"type":"event_msg","ts":3.0,"payload":{"type":"task_complete","turn_id":"done","last_agent_message":"answer"}}\n',
+                        '{"type":"message","ts":1.0,"message":{"role":"user","content":[{"type":"text","text":"done"}]}}\n',
+                        '{"type":"message","ts":2.0,"message":{"role":"assistant","content":[{"type":"text","text":"answer"}],"stopReason":"stop"}}\n',
                     ]
                 ),
                 encoding="utf-8",
@@ -421,7 +420,7 @@ class TestLaunchProvenance(unittest.TestCase):
             "state": "failed",
             "stage": "agent_exit_before_log_bind",
             "error": "claude exited with status 1 before a session log was bound",
-            "agent_backend": "cc",
+            "agent_backend": "pi",
             "cwd": "/tmp/work",
             "created_ts": now,
             "updated_ts": now,
@@ -444,7 +443,7 @@ class TestLaunchProvenance(unittest.TestCase):
             "state": "failed",
             "stage": "shell_startup",
             "error": "failed API_TOKEN: secret-token password: hunter2 \"api_key\":\"json-secret\" Bearer abcdefghijklmnop",
-            "agent_backend": "codex",
+            "agent_backend": "pi",
             "cwd": "/tmp/work",
             "created_ts": now,
             "updated_ts": now,
@@ -555,7 +554,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 "state": "failed",
                 "stage": "shell_startup",
                 "error": "failed API_TOKEN: secret-token \"password\":\"hunter2\"",
-                "agent_backend": "codex",
+                "agent_backend": "pi",
                 "cwd": "/tmp/work",
                 "created_ts": time.time(),
             }
@@ -575,7 +574,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-pending",
                     "state": "tmux_pane_created",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "transport": "tmux",
                     "tmux_session": "codoxear",
@@ -607,7 +606,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-live",
                     "state": "starting",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "transport": "tmux",
                     "spawn_nonce": "nonce-live",
@@ -622,7 +621,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     thread_id="broker-live",
                     broker_pid=1234,
                     codex_pid=1235,
-                    agent_backend="codex",
+                    agent_backend="pi",
                     owned=True,
                     start_ts=now,
                     cwd="/tmp/work",
@@ -669,7 +668,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     "state": "failed",
                     "stage": "shell_startup",
                     "error": "shell startup blocked before agent exec",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "transport": "tmux",
                     "created_ts": now,
@@ -683,7 +682,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     thread_id="broker-dead",
                     broker_pid=1234,
                     codex_pid=1235,
-                    agent_backend="codex",
+                    agent_backend="pi",
                     owned=True,
                     start_ts=now,
                     cwd="/tmp/work",
@@ -727,14 +726,14 @@ class TestLaunchProvenance(unittest.TestCase):
             now = time.time()
             log_path = root / "post-log.jsonl"
             log_path.write_text(
-                '{"type":"event_msg","ts":1.0,"payload":{"type":"user_message","message":"POST_LOG_BOUND_DEATH_SENTINEL"}}\n',
+                '{"type":"message","ts":1.0,"message":{"role":"user","content":[{"type":"text","text":"POST_LOG_BOUND_DEATH_SENTINEL"}]}}\n',
                 encoding="utf-8",
             )
             append_launch_attempt(
                 {
                     "launch_id": "launch-post-log-prune",
                     "state": "log_bound",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "created_ts": now,
                     "updated_ts": now,
@@ -748,7 +747,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     thread_id="rollout-thread",
                     broker_pid=1234,
                     codex_pid=1235,
-                    agent_backend="codex",
+                    agent_backend="pi",
                     owned=True,
                     start_ts=now,
                     cwd="/tmp/work",
@@ -809,7 +808,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-prelog",
                     "state": "broker_meta_bound",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "transport": "tmux",
                     "tmux_session": "codoxear",
@@ -827,7 +826,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     thread_id="broker-dead",
                     broker_pid=1234,
                     codex_pid=1235,
-                    agent_backend="codex",
+                    agent_backend="pi",
                     owned=True,
                     start_ts=now,
                     cwd="/tmp/work",
@@ -880,7 +879,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-bound",
                     "state": "broker_meta_bound",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "transport": "tmux",
                     "tmux_session": "codoxear",
@@ -894,7 +893,7 @@ class TestLaunchProvenance(unittest.TestCase):
                 {
                     "launch_id": "launch-spawned",
                     "state": "broker_spawned",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/direct",
                     "transport": "direct",
                     "broker_pid": 1235,
@@ -923,7 +922,7 @@ class TestLaunchProvenance(unittest.TestCase):
                     "state": "failed",
                     "stage": "broker_early_exit",
                     "error": "broker exited early",
-                    "agent_backend": "codex",
+                    "agent_backend": "pi",
                     "cwd": "/tmp/work",
                     "created_ts": time.time(),
                 },

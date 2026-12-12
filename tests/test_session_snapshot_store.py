@@ -166,21 +166,21 @@ def test_pid_reuse_does_not_clobber_a_dead_entry(tmp_path: Path) -> None:
 
 def test_rule_c_resume_target_or_shared_log_continues_under_a_new_thread_id(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store.upsert([_entry("broker-1", thread_id="t1", log_path="/logs/t1.jsonl", agent_backend="codex"), _entry("broker-9")])
+    store.upsert([_entry("broker-1", thread_id="t1", log_path="/logs/t1.jsonl", agent_backend="oar"), _entry("broker-9")])
 
-    by_resume = _entry("broker-2", thread_id="t1-renamed", log_path="/logs/t1-new.jsonl", agent_backend="codex", resume_session_id="t1", start_ts=2.0)
+    by_resume = _entry("broker-2", thread_id="t1-renamed", log_path="/logs/t1-new.jsonl", agent_backend="oar", resume_session_id="t1", start_ts=2.0)
     result = store.upsert([by_resume])
-    assert result.remaps == [IdentityRemap(old_session_id="broker-1", new_session_id="broker-2", old_thread_id="t1", new_thread_id="t1-renamed", new_agent_backend="codex", new_start_ts=2.0)]
-    assert _keys(store) == {("codex", "t1-renamed"), ("pi", "thread-broker-9")}
+    assert result.remaps == [IdentityRemap(old_session_id="broker-1", new_session_id="broker-2", old_thread_id="t1", new_thread_id="t1-renamed", new_agent_backend="oar", new_start_ts=2.0)]
+    assert _keys(store) == {("oar", "t1-renamed"), ("pi", "thread-broker-9")}
 
-    by_log = _entry("broker-3", thread_id="t1-again", log_path="/logs/t1-new.jsonl", agent_backend="codex", start_ts=3.0)
+    by_log = _entry("broker-3", thread_id="t1-again", log_path="/logs/t1-new.jsonl", agent_backend="oar", start_ts=3.0)
     result = store.upsert([by_log])
-    assert result.remaps == [IdentityRemap(old_session_id="broker-2", new_session_id="broker-3", old_thread_id="t1-renamed", new_thread_id="t1-again", new_agent_backend="codex", new_start_ts=3.0)]
-    assert _keys(store) == {("codex", "t1-again"), ("pi", "thread-broker-9")}
+    assert result.remaps == [IdentityRemap(old_session_id="broker-2", new_session_id="broker-3", old_thread_id="t1-renamed", new_thread_id="t1-again", new_agent_backend="oar", new_start_ts=3.0)]
+    assert _keys(store) == {("oar", "t1-again"), ("pi", "thread-broker-9")}
 
     other_backend = _entry("broker-4", thread_id="t1-again", log_path="/logs/t1-new.jsonl", agent_backend="pi", start_ts=4.0)
     store.upsert([other_backend])
-    assert _keys(store) == {("codex", "t1-again"), ("pi", "t1-again"), ("pi", "thread-broker-9")}
+    assert _keys(store) == {("oar", "t1-again"), ("pi", "t1-again"), ("pi", "thread-broker-9")}
 
 
 def test_upsert_clears_a_restoring_mark_on_supersede(tmp_path: Path) -> None:
@@ -301,7 +301,7 @@ def test_entry_dict_round_trip_preserves_optional_fields() -> None:
         "broker-7",
         preferred_auth_method="apikey",
         service_tier="fast",
-        agent_backend="codex",
+        agent_backend="oar",
         tmux=False,
         saved_at=12.5,
         resume_session_id="older",
@@ -310,4 +310,23 @@ def test_entry_dict_round_trip_preserves_optional_fields() -> None:
     assert SnapshotEntry.from_dict(entry.to_dict()) == entry
     assert SnapshotEntry.from_dict({**entry.to_dict(), "model": "  "}).model is None
     assert SnapshotEntry.from_dict({**entry.to_dict(), "restoring": {"broker_pid": True, "launched_at": 3.0}}).restoring == RestoringMark(broker_pid=None, launched_at=3.0)
-    assert entry.key == ("codex", "thread-broker-7")
+    assert entry.key == ("oar", "thread-broker-7")
+
+
+def test_stale_legacy_backend_entries_are_skipped_without_hiding_pi_and_oar(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    pi = _entry("broker-pi").to_dict()
+    oar = _entry("broker-oar", agent_backend="oar", oar_runtime="qwen").to_dict()
+    legacy_rows = [
+        {**_entry("broker-codex").to_dict(), "agent_backend": "codex"},
+        {**_entry("broker-cc").to_dict(), "agent_backend": "cc"},
+    ]
+    store.path.write_text(
+        json.dumps({"version": 1, "saved_at": 10.0, "entries": [legacy_rows[0], pi, legacy_rows[1], oar]}),
+        encoding="utf-8",
+    )
+
+    state = store.read()
+
+    assert set(state.entries) == {("pi", "thread-broker-pi"), ("oar", "thread-broker-oar")}
+    assert state.entries[("oar", "thread-broker-oar")].oar_runtime == "qwen"

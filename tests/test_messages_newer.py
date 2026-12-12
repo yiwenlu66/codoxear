@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -13,6 +14,10 @@ from codoxear.message_routes import handle_messages_newer
 from codoxear.message_routes import handle_messages_tail
 from codoxear.message_routes import handle_messages_window
 from codoxear.session_model import Session
+from pi_rows import as_pi
+
+_json = json
+json = SimpleNamespace(dumps=lambda obj, **kwargs: _json.dumps(as_pi(obj), **kwargs), loads=_json.loads)
 
 
 _SECRET = b"messages-newer-test-secret"
@@ -46,7 +51,7 @@ def _session(tmpdir: str, log_path: Path) -> Session:
         thread_id="thread-1",
         broker_pid=1,
         codex_pid=1,
-        agent_backend="codex",
+        agent_backend="pi",
         owned=False,
         start_ts=0.0,
         cwd=tmpdir,
@@ -349,7 +354,7 @@ def test_reaching_eof_of_a_rotated_file_does_not_claim_the_live_tail() -> None:
             thread_id="thread-1",
             broker_pid=1,
             codex_pid=1,
-            agent_backend="codex",
+            agent_backend="pi",
             owned=False,
             start_ts=0.0,
             cwd=tmpdir,

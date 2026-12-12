@@ -16,7 +16,6 @@ from codoxear.message_routes import handle_messages_live_stream
 from codoxear.rollout_idle import _analyze_log_chunk
 from codoxear.rollout_log import _compute_idle_from_log
 from codoxear.rollout_log import _find_latest_token_update
-from codoxear.session_log_metadata import turn_context_run_settings
 from codoxear.session_log_projection import log_revision
 from codoxear.session_log_runtime import SessionLogRuntimeCoordinator
 from codoxear.session_model import Session
@@ -70,11 +69,6 @@ def _runtime(session: Session) -> SessionLogRuntimeCoordinator:
         lock=threading.Lock(),
         sessions=lambda: sessions,
         analyze_log_chunk=_analyze_log_chunk,
-        turn_context_run_settings=lambda payload: turn_context_run_settings(
-            payload,
-            clean_optional_text=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-            display_reasoning_effort=lambda value: value.strip() if isinstance(value, str) and value.strip() else None,
-        ),
         compute_idle_from_log=_compute_idle_from_log,
         read_jsonl_from_offset=read_jsonl_from_offset,
         find_latest_token_update=_find_latest_token_update,
@@ -254,25 +248,6 @@ def test_poll_and_sse_completing_out_of_order_keep_newer_projection(tmp_path: Pa
     assert (session.model_provider, session.model) == ("new-provider", "new-model")
 
 
-def test_old_token_update_and_clear_cannot_replace_newer_token(tmp_path: Path) -> None:
-    path = tmp_path / "cc.jsonl"
-    old_update = _cc_usage("claude-sonnet-4-5", 100)
-    old_clear = _cc_usage("claude-unmapped-9", 200)
-    new_update = _cc_usage("claude-sonnet-4-5", 300)
-    old_update_end = len(_row_bytes(old_update))
-    old_clear_end = old_update_end + len(_row_bytes(old_clear))
-    path.write_bytes(_row_bytes(old_update) + _row_bytes(old_clear) + _row_bytes(new_update))
-    session = _session(path, backend="cc")
-    runtime = _runtime(session)
-    revision = log_revision(path)
-    assert revision is not None
-
-    assert runtime.mark_log_delta("sid", objs=[new_update], start_off=old_clear_end, new_off=revision[2], revision=revision)
-    newer_token = dict(session.token or {})
-    assert not runtime.mark_log_delta("sid", objs=[old_update], start_off=0, new_off=old_update_end, revision=revision)
-    assert session.token == newer_token
-    assert not runtime.mark_log_delta("sid", objs=[old_clear], start_off=old_update_end, new_off=old_clear_end, revision=revision)
-    assert session.token == newer_token
 
 
 def test_append_between_stat_and_read_commits_consumed_boundary(tmp_path: Path) -> None:

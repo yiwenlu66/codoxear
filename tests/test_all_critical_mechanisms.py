@@ -79,8 +79,8 @@ def test_messages_tail_reads_100mb_once_then_uses_cache_under_budget(tmp_path: P
     log_path = tmp_path / "100mb.jsonl"
     target_size = 100 * 1024 * 1024
     event = {
-        "type": "response_item",
-        "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "latest"}], "phase": "final_answer"},
+        "type": "message",
+        "message": {"role": "assistant", "content": [{"type": "text", "text": "latest"}], "stopReason": "stop"},
         "ts": 1.0,
     }
     line = json.dumps(event).encode() + b"\n"
@@ -94,7 +94,7 @@ def test_messages_tail_reads_100mb_once_then_uses_cache_under_budget(tmp_path: P
         stream.write(line)
     assert log_path.stat().st_size == target_size
 
-    session = Session("critical-perf", "thread", 1, 1, "codex", False, 0.0, str(tmp_path), log_path, tmp_path / "sock")
+    session = Session("critical-perf", "thread", 1, 1, "pi", False, 0.0, str(tmp_path), log_path, tmp_path / "sock")
     responses: list[tuple[int, dict]] = []
     secret = b"critical-mechanisms"
     deps = MessageRouteDeps(
@@ -151,10 +151,7 @@ def test_live_pi_bridge_effort_overrides_stale_log_replay(tmp_path: Path) -> Non
     result = session_run_settings_from_meta(
         meta={"broker_pid": os.getpid(), "reasoning_effort": "low", "live_run_settings": {"reasoning_effort": "high"}},
         log_path=log_path, agent_backend="pi", clean_optional_text=lambda value: value if isinstance(value, str) else None,
-        normalize_requested_preferred_auth_method=lambda value: value if isinstance(value, str) else None,
-        display_reasoning_effort=lambda value: value if isinstance(value, str) else None,
         display_pi_reasoning_effort=lambda value: value if isinstance(value, str) else None,
-        normalize_requested_cc_reasoning_effort=lambda value: value if isinstance(value, str) else None,
         read_run_settings_from_log=lambda *_args, **_kwargs: (None, None, "max"),
     )
     assert result == (None, None, None, "high")
@@ -214,7 +211,7 @@ def test_pdf_get_document_loads_minimal_pdf() -> None:
 # a52f1582 — Pi, Codex, and Claude Code completion records feed the browser notification panel.
 def test_backend_completion_messages_appear_in_notification_feed(tmp_path: Path) -> None:
     module = _test_module("test_notification_feed_all_backends")
-    module.test_notification_feed_and_read_state_cover_pi_codex_and_claude_code(tmp_path)
+    module.test_notification_feed_and_read_state_cover_pi_and_oar(tmp_path)
 
 
 # 414c5562 — a dead broker becomes a retained lost tombstone before sidecar cleanup.

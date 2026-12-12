@@ -20,7 +20,7 @@ class TestLaunchAttemptStoreSource(unittest.TestCase):
         with TemporaryDirectory() as td:
             path = Path(td) / "launches.jsonl"
             with patch("codoxear.util.now", return_value=123.456):
-                rec = util.append_launch_attempt({"agent_backend": "codex"}, path=path)
+                rec = util.append_launch_attempt({"agent_backend": "pi"}, path=path)
             self.assertEqual(rec["created_ts"], 123.456)
             self.assertEqual(rec["updated_ts"], 123.456)
             raw = json.loads(path.read_text(encoding="utf-8"))

@@ -18,7 +18,6 @@ def _deps(**overrides) -> LaunchPlanDeps:
     values = {
         "resolve_dir_target": lambda raw, *, field_name: Path(raw).expanduser().resolve(),
         "create_git_worktree": lambda source, branch: source / branch.replace("/", "-"),
-        "codex_trust_override_for_path": lambda path: f"projects={{ {json.dumps(str(path.resolve()))} = {{ trust_level = \"trusted\" }} }}",
         "list_resume_candidates_for_cwd": lambda *args, **kwargs: [],
         "resume_candidate_from_log": lambda _log_path, *, agent_backend: None,
         "live_session_for_resume_target": lambda _resume_id, _resume_row: None,
@@ -42,25 +41,24 @@ def test_session_launch_plan_import_does_not_load_server() -> None:
     assert proc.returncode == 0, proc.stderr + proc.stdout
 
 
-def test_prepare_launch_plan_creates_missing_cwd_and_builds_codex_contract() -> None:
+def test_prepare_launch_plan_creates_missing_cwd_and_builds_pi_contract() -> None:
     with TemporaryDirectory() as td:
         target = Path(td) / "new" / "session"
         plan = prepare_launch_plan(
             LaunchPlanRequest(
                 cwd=str(target),
                 args=["--search"],
-                model_provider="bytecat",
-                preferred_auth_method="apikey",
+                model_provider="macaron",
+                preferred_auth_method=None,
                 model="gpt-5.4",
-                reasoning_effort="xhigh",
-                service_tier="fast",
+                reasoning_effort="high",
+                service_tier=None,
             ),
-            deps=_deps(environ={"CODEX_HOME": "/existing-codex"}),
+            deps=_deps(environ={"PI_HOME": "/existing-pi"}),
         )
         assert target.is_dir()
 
-    trust_override = f'projects={{ {json.dumps(str(target.resolve()))} = {{ trust_level = "trusted" }} }}'
-    assert plan.backend_name == "codex"
+    assert plan.backend_name == "pi"
     assert plan.requested_cwd == str(target.resolve())
     assert plan.spawn_cwd == target.resolve()
     assert plan.argv == [
@@ -70,33 +68,20 @@ def test_prepare_launch_plan_creates_missing_cwd_and_builds_codex_contract() -> 
         "--cwd",
         str(target.resolve()),
         "--",
-        "-c",
-        trust_override,
-        "-c",
-        "check_for_update_on_startup=false",
-        "--disable",
-        "goals",
-        "--dangerously-bypass-approvals-and-sandbox",
+        "--provider",
+        "macaron",
         "--model",
         "gpt-5.4",
-        "-c",
-        'model_reasoning_effort="xhigh"',
-        "-c",
-        'model_provider="bytecat"',
-        "-c",
-        'preferred_auth_method="apikey"',
-        "-c",
-        'service_tier="fast"',
+        "--thinking",
+        "high",
         "--search",
     ]
     assert plan.env["CODEX_WEB_OWNER"] == "web"
-    assert plan.env["CODEX_WEB_AGENT_BACKEND"] == "codex"
-    assert plan.env["CODEX_HOME"] == "/existing-codex"
-    assert plan.env["CODEX_WEB_MODEL_PROVIDER"] == "bytecat"
-    assert plan.env["CODEX_WEB_PREFERRED_AUTH_METHOD"] == "apikey"
+    assert plan.env["CODEX_WEB_AGENT_BACKEND"] == "pi"
+    assert plan.env["PI_HOME"] == "/existing-pi"
+    assert plan.env["CODEX_WEB_MODEL_PROVIDER"] == "macaron"
     assert plan.env["CODEX_WEB_MODEL"] == "gpt-5.4"
-    assert plan.env["CODEX_WEB_REASONING_EFFORT"] == "xhigh"
-    assert plan.env["CODEX_WEB_SERVICE_TIER"] == "fast"
+    assert plan.env["CODEX_WEB_REASONING_EFFORT"] == "high"
 
 
 def test_prepare_launch_plan_dotenv_only_fills_missing_environment_values() -> None:
@@ -164,11 +149,9 @@ def test_prepare_launch_plan_worktree_is_spawn_cwd_and_incompatible_with_resume(
                 deps=_deps(),
             )
 
-    trust_override = f'projects={{ {json.dumps(str(worktree.resolve()))} = {{ trust_level = "trusted" }} }}'
     assert plan.spawn_cwd == worktree
     assert plan.worktree_branch == "feature/test"
     assert plan.argv[:6] == ["/python", "-m", "codoxear.broker", "--cwd", str(worktree), "--"]
-    assert plan.argv[6:8] == ["-c", trust_override]
 
 
 def _trusted_row(log_path: Path) -> dict[str, str]:
@@ -268,7 +251,6 @@ def test_prepare_launch_plan_trusted_resume_row_applies_real_subagent_exclusions
                 path,
                 agent_backend=agent_backend,
                 read_session_meta=lambda p, *, agent_backend: json.loads(p.read_text(encoding="utf-8").splitlines()[0]),
-                is_subagent_session_meta=lambda _meta: False,
             )
 
         with pytest.raises(ValueError, match="not a resumable main-thread transcript"):
