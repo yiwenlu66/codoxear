@@ -65,7 +65,7 @@ ROOT_REPO_DIR = APP_DIR / "root-repo"
 PENDING_DIR = APP_DIR / "pending"
 PROC_ROOT = Path("/proc")
 
-AGENT_BACKEND = normalize_agent_backend(os.environ.get("CODEX_WEB_AGENT_BACKEND"), default="codex")
+AGENT_BACKEND = normalize_agent_backend(os.environ.get("CODEX_WEB_AGENT_BACKEND"), default="pi")
 BACKEND = get_agent_backend(AGENT_BACKEND)
 AGENT_BIN = BACKEND.cli_bin()
 DEFAULT_AGENT_HOME = BACKEND.home()
@@ -295,7 +295,6 @@ class Sessiond:
                         ))
                     if st2 and _should_clear_busy_state(st2, now_ts):
                         _mark_busy_state_idle(st2, now_ts)
-                self._apply_pending_session_name()
                 self._refresh_pi_thinking_capability()
                 time.sleep(0.25)
                 continue
@@ -358,74 +357,25 @@ class Sessiond:
         )
 
     def _set_session_name(self, *, name: str, thread_id: str) -> dict[str, Any]:
-        """Project a session title into the backend process (sessiond parity)."""
+        """Project a session title into the live Pi session (sessiond parity)."""
+        del thread_id
         with self._lock:
             st = self.state
             if st is None:
                 return {"ok": False, "backend": AGENT_BACKEND, "reason": "no-state"}
             current_thread = str(st.session_id or "")
             control = bool(st.session_name_control)
-            fd = st.pty_master_fd
             pid = int(st.codex_pid)
-            busy = bool(st.busy or st.turn_open or st.pending_calls)
-            ready = st.backend_ready_ts > 0.0
-        # The name follows the session's live conversation (see broker parity):
-        # name whatever is current and report that transcript as ``thread_id``.
-        if not control:
+        if not control or AGENT_BACKEND != "pi":
             return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
-        if AGENT_BACKEND == "pi":
-            # Same single normalizer as the broker: an unsettled bridge is a
-            # retryable ``pending``, never a reported failure (sessiond parity).
-            reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
-            result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
-            if result.get("ok") is True:
-                with self._lock:
-                    if self.state is not None:
-                        self.state.backend_session_name = result["name"]
-                self._write_meta()
-            return result
-        if AGENT_BACKEND == "cc":
-            if not name:
-                return {"ok": False, "backend": "cc", "reason": "unsupported-clear"}
-            if busy or not ready or fd is None:
-                with self._lock:
-                    if self.state is not None:
-                        self.state.pending_session_name = name
-                        self.state.pending_session_name_ts = _now()
-                return {"ok": True, "backend": "cc", "pending": True, "thread_id": current_thread}
-            try:
-                _inject(fd, text=f"/rename {name}", suffix=_encode_enter())
-            except Exception as exc:
-                return {"ok": False, "backend": "cc", "reason": "transport", "detail": str(exc)}
+        reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
+        result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
+        if result.get("ok") is True:
             with self._lock:
                 if self.state is not None:
-                    self.state.backend_session_name = name
-            return {"ok": True, "backend": "cc", "accepted": True, "thread_id": current_thread}
-        return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
-
-    def _apply_pending_session_name(self) -> None:
-        if AGENT_BACKEND != "cc":
-            return
-        fd: int | None = None
-        name: str | None = None
-        with self._lock:
-            st = self.state
-            if st is None or st.pending_session_name is None:
-                return
-            if st.backend_ready_ts <= 0.0:
-                return
-            if st.busy or st.turn_open or st.pending_calls:
-                return
-            fd = st.pty_master_fd
-            name = st.pending_session_name
-            st.pending_session_name = None
-            st.pending_session_name_ts = 0.0
-        if fd is None or not name:
-            return
-        try:
-            _inject(fd, text=f"/rename {name}", suffix=_encode_enter())
-        except Exception:
-            pass
+                    self.state.backend_session_name = result["name"]
+            self._write_meta()
+        return result
 
     def _ensure_root_repo(self) -> None:
         if (ROOT_REPO_DIR / ".git").exists():
@@ -446,7 +396,7 @@ class Sessiond:
             with self._lock:
                 st0 = self.state
             pid = int(st0.codex_pid) if st0 else 0
-            if pid > 0 and AGENT_BACKEND in {"codex", "pi", "cc"}:
+            if pid > 0 and AGENT_BACKEND == "pi":
                 lp = _proc_find_open_rollout_log(proc_root=PROC_ROOT, root_pid=pid, agent_backend=AGENT_BACKEND, cwd=self.cwd)
             else:
                 lp = None
@@ -485,9 +435,6 @@ class Sessiond:
 
     def _start(self) -> State:
         SOCK_DIR.mkdir(parents=True, exist_ok=True)
-        if AGENT_BACKEND == "cc" and OWNER_TAG == "web":
-            os.environ.setdefault("CODEX_WEB_CC_SUBAGENT_RUNS_ROOT", str(APP_DIR / "cc-subagent-runs"))
-            os.environ["CODEX_WEB_CC_SUBAGENT_BROKER_PID"] = str(os.getpid())
         self._ensure_root_repo()
         start_ts = _now()
 
@@ -549,9 +496,7 @@ class Sessiond:
             busy=False,
             agent_backend=AGENT_BACKEND,
         )
-        if AGENT_BACKEND == "cc":
-            st.session_name_control = True
-        elif AGENT_BACKEND == "pi":
+        if AGENT_BACKEND == "pi":
             st.session_name_control = _read_pi_bridge_session_name_control(
                 self.pi_active_session_marker_path,
                 process_pid=pid,

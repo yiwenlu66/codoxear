@@ -55,22 +55,13 @@ from . import git_ops as _git_ops
 from .launch_config import LaunchConfigPaths
 from .launch_config import LaunchRequestValidationError
 from .launch_config import NewSessionLaunchRequest
-from .launch_config import SUPPORTED_CC_REASONING_EFFORTS
 from .launch_config import SUPPORTED_PI_REASONING_EFFORTS
-from .launch_config import SUPPORTED_REASONING_EFFORTS
 from .launch_config import display_pi_reasoning_effort as _launch_display_pi_reasoning_effort
-from .launch_config import display_reasoning_effort as _launch_display_reasoning_effort
-from .launch_config import fallback_codex_launch_defaults as _launch_fallback_codex_launch_defaults
 from .launch_config import fallback_pi_launch_defaults as _launch_fallback_pi_launch_defaults
-from .launch_config import normalize_requested_cc_reasoning_effort as _launch_normalize_requested_cc_reasoning_effort
 from .launch_config import normalize_requested_model_provider as _launch_normalize_requested_model_provider
 from .launch_config import normalize_requested_pi_reasoning_effort as _launch_normalize_requested_pi_reasoning_effort
-from .launch_config import normalize_requested_preferred_auth_method as _launch_normalize_requested_preferred_auth_method
-from .launch_config import normalize_requested_service_tier as _launch_normalize_requested_service_tier
 from .launch_config import parse_new_session_launch_request as _launch_parse_new_session_launch_request
 from .launch_config import provider_choice_for_settings as _launch_provider_choice_for_settings
-from .launch_config import read_cc_launch_defaults as _launch_read_cc_launch_defaults
-from .launch_config import read_codex_launch_defaults as _launch_read_codex_launch_defaults
 from .launch_config import read_new_session_defaults as _launch_read_new_session_defaults
 from .launch_config import read_pi_launch_defaults as _launch_read_pi_launch_defaults
 from .launch_config import read_pi_reasoning_efforts_by_model as _launch_read_pi_reasoning_efforts_by_model
@@ -81,7 +72,6 @@ from .launch_ledger import launch_failure_tail as _launch_failure_tail_impl
 from .launch_ledger import latest_launch_attempt as _latest_launch_attempt_impl
 from .launch_ledger import record_launch_attempt as _record_launch_attempt_impl
 from .launch_ledger import submitted_user_messages as _submitted_user_messages_impl
-from .launch_path_runtime import codex_trust_override_for_path as _codex_trust_override_for_path_impl
 from .launch_path_runtime import load_env_file as _load_env_file_impl
 from .launch_path_runtime import resolve_dir_target as _resolve_dir_target_impl
 from .launch_defaults_runtime import launch_defaults_for_request as _launch_defaults_for_request_impl
@@ -95,8 +85,6 @@ from .file_view import read_client_file_view as _read_client_file_view
 from .file_view import read_text_or_image as _read_text_or_image
 from .media_preview import ensure_media_preview as _ensure_media_preview_impl
 from .office_preview import ensure_office_preview as _ensure_office_preview_impl
-from .cc_log import cc_user_text as _cc_user_text
-from .cc_log import read_cc_run_settings as _read_cc_run_settings
 from .message_cursor import MessageCursorError
 from .message_cursor import attach_history_cursors as _attach_history_cursors_impl
 from .message_cursor import decode_message_cursor as _decode_message_cursor_impl
@@ -140,12 +128,9 @@ from .session_log_metadata import read_run_settings_from_log as _read_run_settin
 from .session_log_metadata import read_session_meta as _read_session_meta_impl
 from .session_log_metadata import read_session_meta_or_none as _read_session_meta_or_none_impl
 from .session_log_metadata import sessions_dir_for_backend as _sessions_dir_for_backend_impl
-from .session_log_metadata import turn_context_run_settings as _turn_context_run_settings_impl
 from .session_log_projection import LogDerivedSessionObservation
-from .session_resume import coerce_main_thread_log as _coerce_main_thread_log_impl
 from .session_resume import first_user_message_preview_from_log as _first_user_message_preview_from_log_impl
 from .session_resume import list_resume_candidates_for_cwd as _list_resume_candidates_for_cwd_impl
-from .session_refresh import broker_tail_has_session_detach_marker as _broker_tail_has_session_detach_marker
 from .session_resume import resume_candidate_from_log as _resume_candidate_from_log_impl
 from .session_listing import clip01 as _listing_clip01
 from .session_listing import sidebar_time_priority_from_elapsed_seconds as _listing_sidebar_time_priority_from_elapsed_seconds
@@ -225,7 +210,6 @@ from .tmux_runtime import tmux_pane_snapshot as _tmux_pane_snapshot_impl
 from .util import append_launch_attempt as _append_launch_attempt
 from .util import find_new_session_log as _find_new_session_log_impl
 from .util import find_session_log_for_session_id as _find_session_log_for_session_id_impl
-from .util import is_subagent_session_meta as _is_subagent_session_meta
 from .util import iter_session_logs as _iter_session_logs_impl
 from .util import now as _now
 from .sidecar_metadata import log_invalid as _log_invalid_sidecar_metadata
@@ -243,7 +227,6 @@ from .util import redacted_launch_attempt_persist_record as _redacted_launch_att
 from .util import read_jsonl_from_offset as _read_jsonl_from_offset_impl
 from .util import read_session_meta_payload as _read_session_meta_payload_impl
 from .util import session_id_from_rollout_path as _session_id_from_rollout_path
-from .util import subagent_parent_thread_id as _subagent_parent_thread_id
 from .unattended import UNATTENDED_PROMPT_PREFIX as _UNATTENDED_PROMPT_PREFIX
 from .unattended import UnattendedStore
 from .unattended import load_unattended_prompt as _load_unattended_prompt
@@ -643,7 +626,6 @@ def _run_git(
 
 
 _resolve_dir_target = _resolve_dir_target_impl
-_codex_trust_override_for_path = _codex_trust_override_for_path_impl
 
 
 def _require_git_repo(cwd: Path) -> None:
@@ -694,16 +676,12 @@ _clean_optional_text = _clean_optional_text_impl
 
 def _launch_config_paths() -> LaunchConfigPaths:
     return LaunchConfigPaths(
-        codex_config_path=CODEX_CONFIG_PATH,
-        models_cache_path=MODELS_CACHE_PATH,
         pi_settings_path=PI_SETTINGS_PATH,
         pi_models_path=PI_MODELS_PATH,
         pi_auth_path=PI_AUTH_PATH,
-        cc_settings_path=CC_SETTINGS_PATH,
     )
 
 
-_display_reasoning_effort = _launch_display_reasoning_effort
 _display_pi_reasoning_effort = _launch_display_pi_reasoning_effort
 
 
@@ -727,10 +705,7 @@ def _normalize_requested_pi_reasoning_effort(
     )
 
 
-_normalize_requested_cc_reasoning_effort = _launch_normalize_requested_cc_reasoning_effort
 _normalize_requested_model_provider = _launch_normalize_requested_model_provider
-_normalize_requested_service_tier = _launch_normalize_requested_service_tier
-_normalize_requested_preferred_auth_method = _launch_normalize_requested_preferred_auth_method
 _provider_choice_for_settings = _launch_provider_choice_for_settings
 
 
@@ -808,14 +783,12 @@ def _resolve_client_file_path(*, session_id: str, raw_path: str) -> Path:
 def _sessions_dir_for_backend(agent_backend: str) -> Path:
     return _sessions_dir_for_backend_impl(
         agent_backend,
-        codex_sessions_dir=CODEX_SESSIONS_DIR,
         pi_sessions_dir=PI_SESSIONS_DIR,
-        cc_sessions_dir=CC_SESSIONS_DIR,
         oar_sessions_dir=APP_DIR / "sessions" / "oar",
     )
 
 
-def _iter_session_logs(*, agent_backend: str = "codex") -> list[Path]:
+def _iter_session_logs(*, agent_backend: str = "pi") -> list[Path]:
     return _iter_session_logs_for_backend_impl(
         agent_backend=agent_backend,
         sessions_dir_for_backend_func=_sessions_dir_for_backend,
@@ -823,7 +796,7 @@ def _iter_session_logs(*, agent_backend: str = "codex") -> list[Path]:
     )
 
 
-def _find_session_log_for_session_id(session_id: str, *, agent_backend: str = "codex") -> Path | None:
+def _find_session_log_for_session_id(session_id: str, *, agent_backend: str = "pi") -> Path | None:
     return _find_session_log_for_session_id_metadata_impl(
         session_id,
         agent_backend=agent_backend,
@@ -834,7 +807,7 @@ def _find_session_log_for_session_id(session_id: str, *, agent_backend: str = "c
 
 def _find_new_session_log(
     *,
-    agent_backend: str = "codex",
+    agent_backend: str = "pi",
     after_ts: float,
     preexisting: set[Path],
     timeout_s: float = 15.0,
@@ -858,7 +831,6 @@ def _read_session_meta(log_path: Path, *, agent_backend: str | None = None) -> d
         log_path,
         agent_backend=agent_backend,
         pi_sessions_dir=PI_SESSIONS_DIR,
-        cc_sessions_dir=CC_SESSIONS_DIR,
         oar_sessions_dir=APP_DIR / "sessions" / "oar",
         read_session_meta_payload=_read_session_meta_payload_impl,
     )
@@ -878,41 +850,19 @@ def _read_session_meta_or_none(log_path: Path, *, agent_backend: str | None = No
     )
 
 
-def _turn_context_run_settings(payload: Any) -> tuple[str | None, str | None]:
-    return _turn_context_run_settings_impl(
-        payload,
-        clean_optional_text=_clean_optional_text,
-        display_reasoning_effort=_display_reasoning_effort,
-    )
-
-
-def _read_run_settings_from_log(log_path: Path, *, agent_backend: str = "codex") -> tuple[str | None, str | None, str | None]:
+def _read_run_settings_from_log(log_path: Path, *, agent_backend: str = "pi") -> tuple[str | None, str | None, str | None]:
     return _read_run_settings_from_log_impl(
         log_path,
         agent_backend=agent_backend,
         read_pi_run_settings=_read_pi_run_settings,
-        read_cc_run_settings=_read_cc_run_settings,
-        read_session_meta_or_none_func=_read_session_meta_or_none,
-        clean_optional_text=_clean_optional_text,
-        display_reasoning_effort=_display_reasoning_effort,
-        find_latest_turn_context=_rollout_log._find_latest_turn_context,
     )
 
 
-_fallback_codex_launch_defaults = _launch_fallback_codex_launch_defaults
 _fallback_pi_launch_defaults = _launch_fallback_pi_launch_defaults
-
-
-def _read_codex_launch_defaults() -> dict[str, Any]:
-    return _launch_read_codex_launch_defaults(_launch_config_paths())
 
 
 def _read_pi_launch_defaults() -> dict[str, Any]:
     return _launch_read_pi_launch_defaults(_launch_config_paths())
-
-
-def _read_cc_launch_defaults() -> dict[str, Any]:
-    return _launch_read_cc_launch_defaults(_launch_config_paths())
 
 
 def _read_new_session_defaults() -> dict[str, Any]:
@@ -930,10 +880,6 @@ def _read_new_session_defaults() -> dict[str, Any]:
         get_cache=lambda: _LAUNCH_DEFAULTS_CACHE,
         set_cache=_set_cache,
     )
-
-
-def _codex_launch_defaults_for_request() -> dict[str, Any]:
-    return _launch_defaults_for_request_impl(read_defaults=_read_codex_launch_defaults, fallback_defaults=_fallback_codex_launch_defaults)
 
 
 def _pi_launch_defaults_for_request() -> dict[str, Any]:
@@ -954,10 +900,7 @@ def _snapshot_run_settings_from_meta(*, meta: dict[str, Any], log_path: Path | N
         log_path=log_path,
         agent_backend=agent_backend,
         clean_optional_text=_clean_optional_text,
-        normalize_requested_preferred_auth_method=_clean_optional_text,
-        display_reasoning_effort=_clean_optional_text,
         display_pi_reasoning_effort=_clean_optional_text,
-        normalize_requested_cc_reasoning_effort=_clean_optional_text,
         read_run_settings_from_log=_read_run_settings_from_log,
     )
 
@@ -966,20 +909,18 @@ def _parse_new_session_launch_request(obj: dict[str, Any]) -> NewSessionLaunchRe
     return _launch_parse_new_session_launch_request(
         obj,
         default_agent_backend=DEFAULT_AGENT_BACKEND,
-        codex_launch_defaults_provider=_codex_launch_defaults_for_request,
         pi_launch_defaults_provider=_pi_launch_defaults_for_request,
     )
 
-def _resume_candidate_from_log(log_path: Path, *, agent_backend: str = "codex") -> dict[str, Any] | None:
+def _resume_candidate_from_log(log_path: Path, *, agent_backend: str = "pi") -> dict[str, Any] | None:
     return _resume_candidate_from_log_impl(
         log_path,
         agent_backend=agent_backend,
         read_session_meta=_read_session_meta,
-        is_subagent_session_meta=_is_subagent_session_meta,
     )
 
 
-def _list_resume_candidates_for_cwd(cwd: str, *, agent_backend: str = "codex", limit: int = 12) -> list[dict[str, Any]]:
+def _list_resume_candidates_for_cwd(cwd: str, *, agent_backend: str = "pi", limit: int = 12) -> list[dict[str, Any]]:
     return _list_resume_candidates_for_cwd_impl(
         cwd,
         agent_backend=agent_backend,
@@ -993,19 +934,7 @@ def _first_user_message_preview_from_log(log_path: Path, *, max_scan_bytes: int 
     return _first_user_message_preview_from_log_impl(
         log_path,
         pi_user_text=_pi_user_text,
-        cc_user_text=_cc_user_text,
         max_scan_bytes=max_scan_bytes,
-    )
-
-
-def _coerce_main_thread_log(*, thread_id: str, log_path: Path) -> tuple[str, Path]:
-    return _coerce_main_thread_log_impl(
-        thread_id=thread_id,
-        log_path=log_path,
-        read_session_meta_or_none=_read_session_meta_or_none,
-        is_subagent_session_meta=_is_subagent_session_meta,
-        subagent_parent_thread_id=_subagent_parent_thread_id,
-        find_session_log_for_session_id=lambda parent: _find_session_log_for_session_id_impl(CODEX_SESSIONS_DIR, parent),
     )
 
 
@@ -1599,7 +1528,7 @@ class SessionManager:
         *,
         cwd: str,
         args: list[str] | None = None,
-        agent_backend: str = "codex",
+        agent_backend: str = "pi",
         resume_session_id: str | None = None,
         worktree_branch: str | None = None,
         model_provider: str | None = None,

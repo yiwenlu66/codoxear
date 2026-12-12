@@ -11,7 +11,6 @@ def build_backend_args(
     *,
     agent_backend: str,
     spawn_cwd: Path,
-    codex_trust_override: str,
     model_provider: str | None = None,
     preferred_auth_method: str | None = None,
     model: str | None = None,
@@ -20,7 +19,6 @@ def build_backend_args(
 ) -> list[str]:
     return get_agent_backend(agent_backend).build_launch_args(
         spawn_cwd=spawn_cwd,
-        codex_trust_override=codex_trust_override,
         model_provider=model_provider,
         preferred_auth_method=preferred_auth_method,
         model=model,

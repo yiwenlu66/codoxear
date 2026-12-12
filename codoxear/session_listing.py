@@ -13,9 +13,6 @@ from .session_store import SessionStore
 from .session_store import public_staged_attachments
 from .slash_commands import slash_commands_for_backend
 from .unattended import unattended_config_key
-from .util import _codex_sessions_dir_for_log
-from .util import scan_active_cc_subagents
-from .util import scan_active_codex_subagents
 from .util import scan_active_pi_subagents
 
 
@@ -397,23 +394,6 @@ def build_active_session_rows_snapshot(
     recent_cwd_dirty = False
     rows: list[dict[str, Any]] = []
     active_subagent_runs = dict(scan_active_pi_subagents()) if subagent_runs is None else subagent_runs
-    if subagent_runs is None:
-        codex_sessions_dirs = {
-            sessions_dir
-            for s in session_list
-            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.log_path is not None
-            for sessions_dir in (_codex_sessions_dir_for_log(s.log_path),)
-            if sessions_dir is not None
-        }
-        for parent_thread_id, runs in scan_active_codex_subagents(sessions_dirs=codex_sessions_dirs).items():
-            active_subagent_runs[parent_thread_id] = runs
-        cc_parent_broker_pids = {
-            s.thread_id: s.broker_pid
-            for s in session_list
-            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id and s.broker_pid > 0
-        }
-        for parent_session_id, runs in scan_active_cc_subagents(parent_broker_pids=cc_parent_broker_pids).items():
-            active_subagent_runs[parent_session_id] = runs
     for s in session_list:
         config_key = unattended_config_key(s)
         scoped_cfg = unattended.get(config_key)
@@ -478,10 +458,6 @@ def build_active_session_rows_snapshot(
         matching_subagents = (
             active_subagent_runs.get(str(s.log_path), ())
             if get_agent_backend(s.agent_backend).capabilities.subagent_source == "pi" and s.log_path is not None
-            else active_subagent_runs.get(s.thread_id, ())
-            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "codex" and s.thread_id
-            else active_subagent_runs.get(s.thread_id, ())
-            if get_agent_backend(s.agent_backend).capabilities.subagent_source == "cc" and s.owned and s.thread_id
             else ()
         )
         rows.append(
@@ -627,7 +603,7 @@ def build_orphan_recovery_rows(
                 "thread_id": sid,
                 "pid": 0,
                 "broker_pid": 0,
-                "agent_backend": "codex",
+                "agent_backend": "pi",
                 "owned": False,
                 "transport": None,
                 "cwd": "recovery needed",
@@ -653,7 +629,7 @@ def build_orphan_recovery_rows(
                 "files": [],
                 "model_provider": None,
                 "preferred_auth_method": None,
-                "provider_choice": "openai-api",
+                "provider_choice": None,
                 "model": None,
                 "reasoning_effort": None,
                 "service_tier": None,

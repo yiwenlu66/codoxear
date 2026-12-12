@@ -12,17 +12,14 @@ from .session_log_paths import is_pi_subagent_session_log_path
 def resume_candidate_from_log(
     log_path: Path,
     *,
-    agent_backend: str = "codex",
+    agent_backend: str = "pi",
     read_session_meta: Callable[..., dict[str, Any]],
-    is_subagent_session_meta: Callable[[dict[str, Any]], bool],
 ) -> dict[str, Any] | None:
     backend_name = normalize_agent_backend(agent_backend)
     capabilities = get_agent_backend(backend_name).capabilities
     if capabilities.exclude_pi_subagent_paths and is_pi_subagent_session_log_path(log_path):
         return None
     meta = read_session_meta(log_path, agent_backend=backend_name)
-    if is_subagent_session_meta(meta):
-        return None
     session_id = meta.get("id")
     cwd = meta.get("cwd")
     if not isinstance(session_id, str) or not session_id:
@@ -37,12 +34,6 @@ def resume_candidate_from_log(
     except Exception:
         updated_ts = 0.0
     git_branch = ""
-    if capabilities.resume_has_git_metadata:
-        git_info = meta.get("git")
-        if isinstance(git_info, dict):
-            branch_raw = git_info.get("branch")
-            if isinstance(branch_raw, str):
-                git_branch = branch_raw
     return {
         "session_id": session_id,
         "cwd": cwd,
@@ -57,7 +48,7 @@ def resume_candidate_from_log(
 def list_resume_candidates_for_cwd(
     cwd: str,
     *,
-    agent_backend: str = "codex",
+    agent_backend: str = "pi",
     limit: int = 12,
     iter_session_logs: Callable[..., Iterable[Path]],
     resume_candidate_from_log_func: Callable[..., dict[str, Any] | None],
@@ -101,23 +92,6 @@ def resume_preview_from_text(text: str, *, max_chars: int = 120) -> str:
     return head + "..."
 
 
-def user_message_text(payload: dict[str, Any]) -> str:
-    content = payload.get("content")
-    if not isinstance(content, list):
-        return ""
-    parts: list[str] = []
-    for item in content:
-        if not isinstance(item, dict):
-            continue
-        item_type = item.get("type")
-        if item_type not in ("input_text", "output_text", "text"):
-            continue
-        text = item.get("text")
-        if isinstance(text, str) and text.strip():
-            parts.append(text)
-    return "\n".join(parts).strip()
-
-
 def is_scaffold_user_text(text: str) -> bool:
     cleaned = text.strip()
     return cleaned.startswith("# AGENTS.md instructions") or cleaned.startswith("<environment_context>")
@@ -127,7 +101,6 @@ def first_user_message_preview_from_log(
     log_path: Path,
     *,
     pi_user_text: Callable[[dict[str, Any]], str | None],
-    cc_user_text: Callable[[dict[str, Any]], str | None],
     max_scan_bytes: int = 256 * 1024,
 ) -> str:
     try:
@@ -145,15 +118,11 @@ def first_user_message_preview_from_log(
                     continue
                 if obj.get("type") == "message":
                     text = pi_user_text(obj) or ""
-                elif obj.get("type") == "user":
-                    text = cc_user_text(obj) or ""
-                elif obj.get("type") == "response_item":
-                    payload = obj.get("payload")
-                    if not isinstance(payload, dict):
+                elif obj.get("type") == "oar_event" and not obj.get("agentPath"):
+                    body = obj.get("body")
+                    if not isinstance(body, dict) or body.get("kind") not in ("turn_started", "user_message"):
                         continue
-                    if payload.get("type") != "message" or payload.get("role") != "user":
-                        continue
-                    text = user_message_text(payload)
+                    text = body.get("input") if isinstance(body.get("input"), str) else ""
                 else:
                     continue
                 if not text or is_scaffold_user_text(text):
@@ -162,26 +131,3 @@ def first_user_message_preview_from_log(
     except FileNotFoundError:
         return ""
     return ""
-
-
-def coerce_main_thread_log(
-    *,
-    thread_id: str,
-    log_path: Path,
-    read_session_meta_or_none: Callable[..., dict[str, Any] | None],
-    is_subagent_session_meta: Callable[[dict[str, Any]], bool],
-    subagent_parent_thread_id: Callable[[dict[str, Any]], str | None],
-    find_session_log_for_session_id: Callable[[str], Path | None],
-) -> tuple[str, Path]:
-    session_meta = read_session_meta_or_none(log_path, agent_backend="codex", context="main-thread coercion")
-    if not session_meta:
-        return thread_id, log_path
-    if not is_subagent_session_meta(session_meta):
-        return thread_id, log_path
-    parent = subagent_parent_thread_id(session_meta)
-    if not parent:
-        return thread_id, log_path
-    parent_log = find_session_log_for_session_id(parent)
-    if parent_log is None or not parent_log.exists():
-        return thread_id, log_path
-    return parent, parent_log

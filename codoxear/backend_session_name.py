@@ -2,11 +2,7 @@ from __future__ import annotations
 
 """Backend-side session display names, read from the transcripts we already parse.
 
-Each backend records a user-visible session title in its own log:
-
-* Pi appends ``{"type": "session_info", "name": ...}``; the latest one wins.
-* Claude Code appends ``{"type": "custom-title", "customTitle": ...}``.
-* Codex keeps its thread title in the app-server state, never in the rollout.
+Pi appends ``{"type": "session_info", "name": ...}``; the latest one wins.
 
 This module only *observes*. The codoxear alias store stays the authority; an
 observed name is used to dedupe a projection, and (when the session has no alias

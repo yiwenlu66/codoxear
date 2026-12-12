@@ -7,15 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from codoxear.agent_backend import get_agent_backend
-from codoxear.cc_log import cc_apply_tool_result_to_pending as _cc_apply_tool_result_to_pending
-from codoxear.cc_log import cc_assistant_is_final_turn_end as _cc_assistant_is_final_turn_end
-from codoxear.cc_log import cc_assistant_pending_tool_use_ids as _cc_assistant_pending_tool_use_ids
-from codoxear.cc_log import cc_assistant_text as _cc_assistant_text
-from codoxear.cc_log import cc_assistant_thinking_count as _cc_assistant_thinking_count
-from codoxear.cc_log import cc_assistant_tool_use_count as _cc_assistant_tool_use_count
-from codoxear.cc_log import cc_is_turn_end as _cc_is_turn_end
-from codoxear.cc_log import cc_message_role as _cc_message_role
-from codoxear.cc_log import cc_user_text as _cc_user_text
 from codoxear.pi_log import PiPendingToolCallId as _PiPendingToolCallId
 from codoxear.pi_log import pi_apply_assistant_tool_calls_to_pending as _pi_apply_assistant_tool_calls_to_pending
 from codoxear.pi_log import pi_apply_tool_result_to_pending as _pi_apply_tool_result_to_pending
@@ -39,13 +30,6 @@ _PI_TUI_TRIM_CHARS = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 _ANSI_OSC_RE = re.compile("\x1B\\][^\x07]*(?:\x07|\x1B\\\\)")
 _ANSI_CSI_RE = re.compile("\x1B(?:[@-Z\\\\-_]|\\[[0-?]*[ -/]*[@-~])")
 _PI_RETRY_STATUS_RE = re.compile(r"Retrying \(\d+/\d+\) in \d+s\.\.\. \([^\r\n]{0,48} to cancel\)", re.IGNORECASE)
-
-
-def _codex_error_affects_turn_status(payload: dict[str, Any]) -> bool:
-    info = payload.get("codex_error_info")
-    if info == "thread_rollback_failed":
-        return False
-    return not (isinstance(info, dict) and "thread_rollback_failed" in info)
 
 
 def _strip_ansi(text: str) -> str:
@@ -120,22 +104,6 @@ def _update_busy_from_pty_text(st: "State", text: str, now_ts: float) -> None:
         st.busy = True
         _note_backend_turn_activity(st, now_ts)
         return
-
-
-def _response_call_started(payload: dict[str, Any]) -> str | None:
-    t = payload.get("type")
-    if t not in ("function_call", "custom_tool_call"):
-        return None
-    call_id = payload.get("call_id")
-    return call_id if isinstance(call_id, str) and call_id else None
-
-
-def _response_call_finished(payload: dict[str, Any]) -> str | None:
-    t = payload.get("type")
-    if t not in ("function_call_output", "custom_tool_call_output"):
-        return None
-    call_id = payload.get("call_id")
-    return call_id if isinstance(call_id, str) and call_id else None
 
 
 def _note_backend_turn_activity(st: "State", now_ts: float) -> None:
@@ -287,7 +255,7 @@ def arm_send_latch(
     st.send_latch_text_sha256 = None
     st.send_latch_editor_probe_done = False
     if (
-        get_agent_backend(st.agent_backend or "codex").capabilities.send_verdict_arms
+        get_agent_backend(st.agent_backend or "pi").capabilities.send_verdict_arms
         and isinstance(send_id, str)
         and bool(send_id)
         and not prev_busy
@@ -483,255 +451,59 @@ def _close_turn_state(st: "State") -> None:
 
 
 def _apply_rollout_obj_to_state(st: "State", obj: dict[str, Any], now_ts: float) -> None:
-    """Reduce one backend-native log row into the broker's mutable turn state.
-
-    Args:
-        st: Current broker ``State``; its busy/turn flags, pending tool calls,
-            interruption markers, and activity timestamps are updated in place.
-        obj: One decoded Codex, Pi, or Claude Code rollout-log object.
-        now_ts: Timestamp assigned to activity observed in this row.
-
-    Returns:
-        ``None``. Invalid ``event_msg`` or ``response_item`` payloads raise
-        ``ValueError`` rather than producing an ambiguous state transition.
-    """
-    typ = obj.get("type")
-
-    if typ == "event_msg":
-        payload = obj.get("payload")
-        if not isinstance(payload, dict):
-            raise ValueError("invalid rollout event_msg payload")
-        ev_type = payload.get("type")
-        if ev_type == "user_message":
-            msg = payload.get("message")
-            if isinstance(msg, str) and msg.strip():
-                st.pending_calls.clear()
-                st.busy = True
-                st.turn_open = True
-                st.turn_has_completion_candidate = False
-                st.last_interrupt_hint_ts = 0.0
-                st.last_interrupt_request_ts = 0.0
-                st.last_interrupted_idle_ts = 0.0
-                _note_backend_turn_activity(st, now_ts)
-            return
-        if ev_type in ("turn_aborted", "thread_rolled_back"):
-            _close_turn_state(st)
-            return
-        if ev_type in ("task_complete", "turn_complete"):
-            _close_turn_state(st)
-            return
-        if ev_type == "error":
-            if _codex_error_affects_turn_status(payload):
-                _close_turn_state(st)
-            return
-        if ev_type == "agent_message":
-            msg = payload.get("message")
-            if isinstance(msg, str) and msg.strip() and st.turn_open:
-                st.turn_has_completion_candidate = True
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-        if ev_type == "agent_reasoning":
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-        if ev_type == "token_count" and st.busy:
-            _note_backend_turn_activity(st, now_ts)
-            return
+    """Reduce one Pi log row into the broker's mutable turn state."""
+    if obj.get("type") != "message":
         return
 
-    if typ == "message":
-        user_text = _pi_user_text(obj)
-        if isinstance(user_text, str) and user_text:
-            _clear_pi_error_probe(st)
-            st.pending_calls.clear()
-            st.busy = True
-            st.turn_open = True
-            st.turn_has_completion_candidate = False
-            st.last_interrupt_hint_ts = 0.0
-            st.last_interrupt_request_ts = 0.0
-            st.last_interrupted_idle_ts = 0.0
-            _note_backend_turn_activity(st, now_ts)
-            return
-
-        role = _pi_message_role(obj)
-        has_text = bool(_pi_assistant_text(obj))
-        thinking_count = _pi_assistant_thinking_count(obj)
-        tool_count = _pi_assistant_tool_use_count(obj)
-        is_tool_result = role == "toolResult"
-
-        if role == "assistant" and _pi_assistant_is_aborted_turn(obj):
-            _close_turn_state(st)
-            return
-
-        if _pi_assistant_error_text(obj) and role == "assistant":
-            # A Pi error row can precede its automatic retry and carries no
-            # terminal/retry discriminator. It is turn activity, never a
-            # close; clear stale calls from the failed request before retrying.
-            st.pending_calls.clear()
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            st.last_pi_error_probe_ts = now_ts
-            return
-
-        if role == "assistant" and _pi_assistant_is_terminal_no_visible_response(obj):
-            _close_turn_state(st)
-            return
-
-        if is_tool_result:
-            _pi_apply_tool_result_to_pending(obj, st.pending_calls)
-
-        if tool_count > 0:
-            _pi_apply_assistant_tool_calls_to_pending(obj, st.pending_calls)
-
-        if has_text and role == "assistant" and _pi_assistant_is_final_turn_end(obj):
-            _close_turn_state(st)
-            return
-
-        if is_tool_result or tool_count > 0 or thinking_count > 0:
-            _clear_pi_error_probe(st)
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-
+    user_text = _pi_user_text(obj)
+    if isinstance(user_text, str) and user_text:
+        _clear_pi_error_probe(st)
+        st.pending_calls.clear()
+        st.busy = True
+        st.turn_open = True
+        st.turn_has_completion_candidate = False
+        st.last_interrupt_hint_ts = 0.0
+        st.last_interrupt_request_ts = 0.0
+        st.last_interrupted_idle_ts = 0.0
+        _note_backend_turn_activity(st, now_ts)
         return
 
-    if typ == "user":
-        user_text = _cc_user_text(obj)
-        if isinstance(user_text, str) and user_text:
-            st.pending_calls.clear()
-            st.busy = True
-            st.turn_open = True
-            st.turn_has_completion_candidate = False
-            st.last_interrupt_hint_ts = 0.0
-            st.last_interrupt_request_ts = 0.0
-            st.last_interrupted_idle_ts = 0.0
-            _note_backend_turn_activity(st, now_ts)
-            return
-        if _cc_message_role(obj) == "toolResult":
-            _cc_apply_tool_result_to_pending(obj, st.pending_calls)
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-        return
+    role = _pi_message_role(obj)
+    has_text = bool(_pi_assistant_text(obj))
+    thinking_count = _pi_assistant_thinking_count(obj)
+    tool_count = _pi_assistant_tool_use_count(obj)
+    is_tool_result = role == "toolResult"
 
-    if typ == "assistant":
-        from .cc_log import cc_assistant_is_api_error
-        has_text = bool(_cc_assistant_text(obj))
-        thinking_count = _cc_assistant_thinking_count(obj)
-        tool_count = _cc_assistant_tool_use_count(obj)
-        if cc_assistant_is_api_error(obj):
-            _close_turn_state(st)
-            return
-        if has_text and _cc_assistant_is_final_turn_end(obj):
-            if st.pending_calls:
-                _reopen_turn_on_activity(st)
-                if st.turn_open:
-                    st.turn_has_completion_candidate = False
-                st.busy = True
-                _note_backend_turn_activity(st, now_ts)
-                return
-            _close_turn_state(st)
-            return
-        if tool_count > 0 or thinking_count > 0:
-            if tool_count > 0:
-                st.pending_calls.update(_cc_assistant_pending_tool_use_ids(obj))
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-        if has_text:
-            if st.turn_open:
-                st.turn_has_completion_candidate = True
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
-        return
-
-    if typ == "system" and _cc_is_turn_end(obj):
-        if st.pending_calls:
-            _reopen_turn_on_activity(st)
-            if st.turn_open:
-                st.turn_has_completion_candidate = False
-            st.busy = True
-            _note_backend_turn_activity(st, now_ts)
-            return
+    if role == "assistant" and _pi_assistant_is_aborted_turn(obj):
         _close_turn_state(st)
         return
-
-    if typ != "response_item":
-        return
-    payload = obj.get("payload")
-    if not isinstance(payload, dict):
-        raise ValueError("invalid rollout response_item payload")
-
-    started = _response_call_started(payload)
-    if started is not None:
-        st.pending_calls.add(started)
+    if _pi_assistant_error_text(obj) and role == "assistant":
+        # Pi errors precede an automatic retry and do not encode terminality.
+        st.pending_calls.clear()
         _reopen_turn_on_activity(st)
         if st.turn_open:
             st.turn_has_completion_candidate = False
         st.busy = True
         _note_backend_turn_activity(st, now_ts)
+        st.last_pi_error_probe_ts = now_ts
         return
-
-    finished = _response_call_finished(payload)
-    if finished is not None:
-        st.pending_calls.discard(finished)
+    if role == "assistant" and _pi_assistant_is_terminal_no_visible_response(obj):
+        _close_turn_state(st)
+        return
+    if is_tool_result:
+        _pi_apply_tool_result_to_pending(obj, st.pending_calls)
+    if tool_count > 0:
+        _pi_apply_assistant_tool_calls_to_pending(obj, st.pending_calls)
+    if has_text and role == "assistant" and _pi_assistant_is_final_turn_end(obj):
+        _close_turn_state(st)
+        return
+    if is_tool_result or tool_count > 0 or thinking_count > 0:
+        _clear_pi_error_probe(st)
         _reopen_turn_on_activity(st)
         if st.turn_open:
             st.turn_has_completion_candidate = False
         st.busy = True
         _note_backend_turn_activity(st, now_ts)
-        return
-
-    item_type = payload.get("type")
-    role = payload.get("role")
-    if item_type in (
-        "reasoning",
-        "function_call",
-        "function_call_output",
-        "custom_tool_call",
-        "custom_tool_call_output",
-        "web_search_call",
-        "local_shell_call",
-    ):
-        _reopen_turn_on_activity(st)
-        if st.turn_open:
-            st.turn_has_completion_candidate = False
-        st.busy = True
-        _note_backend_turn_activity(st, now_ts)
-        return
-    if item_type == "message" and role == "assistant":
-        content = payload.get("content")
-        if not isinstance(content, list):
-            raise ValueError("invalid assistant message content")
-        has_text = any(
-            isinstance(part, dict)
-            and part.get("type") == "output_text"
-            and isinstance(part.get("text"), str)
-            and part.get("text")
-            for part in content
-        )
-        if has_text and st.turn_open:
-            st.turn_has_completion_candidate = True
-        st.busy = True
-        _note_backend_turn_activity(st, now_ts)
-        return
 
 
 @dataclass
@@ -797,20 +569,12 @@ class State:
     detach_trigger_tail_max: int = 8192
     token: dict[str, Any] | None = None
     pi_thinking_command: bool = False
-    # Normalized backend id (``pi`` / ``codex`` / ``cc``), so the shared log
-    # reducer can interpret backend-specific session-name rows.
+    # Normalized backend id (``pi``), used by the shared log reducer.
     agent_backend: str = ""
-    # Live session-title control: true when this backend process exposes a
-    # mechanism the broker can drive right now (bridge socket, typed app-server
-    # method, or a native command the TUI accepts).
+    # True when Pi's bridge exposes live session-title control.
     session_name_control: bool = False
-    # The backend's own recorded session name, observed from its transcript or
-    # app-server. Never authoritative; the codoxear alias store is.
+    # Observed from Pi's transcript; never authoritative over the alias store.
     backend_session_name: str = ""
-    # A rename that cannot be written immediately (a busy Claude Code turn) is
-    # held here and applied at the next idle settle.
-    pending_session_name: str | None = None
-    pending_session_name_ts: float = 0.0
     slash_commands: list[dict[str, str]] = field(default_factory=list)
     declared_log_path: Path | None = None
     last_rollout_path: Path | None = None

@@ -58,7 +58,6 @@ from codoxear.broker_log_binding import _detach_trigger_seen
 from codoxear.broker_log_binding import _maybe_detach_on_session_switch_trigger
 from codoxear.broker_log_binding import _resolve_broker_log_binding
 from codoxear.broker_log_binding import _seed_broker_log_state
-from codoxear.broker_log_binding import cc_fallback_session_log
 from codoxear.broker_log_watcher import _apply_log_objects_to_state
 from codoxear.post_log_recovery import compose_post_log_bound_failure_record
 from codoxear.post_log_recovery import log_needs_post_log_bound_recovery
@@ -68,16 +67,6 @@ from codoxear.broker_metadata import _claimed_log_paths_from_sock_meta
 from codoxear.broker_metadata import _write_broker_sidecar_meta
 from codoxear.broker_process import _require_proc as _require_proc_impl
 from codoxear.broker_process import _set_pdeathsig
-from codoxear.codex_live_control import CODEX_LIVE_COMMANDS
-from codoxear.codex_live_control import CodexAppServerProcess
-from codoxear.codex_live_control import codex_app_server_config_args
-from codoxear.codex_live_control import codex_live_control_compatible_args
-from codoxear.codex_live_control import codex_thread_name_supported
-from codoxear.codex_live_control import read_codex_thread_name
-from codoxear.codex_live_control import start_codex_app_server
-from codoxear.codex_live_control import stop_codex_app_server
-from codoxear.codex_live_control import update_codex_thread_name
-from codoxear.codex_live_control import update_codex_thread_settings
 from codoxear.broker_control import _handle_broker_control_connection
 from codoxear.broker_terminal import _reply_to_terminal_queries
 from codoxear.backend_session_name import read_last_backend_session_name
@@ -99,11 +88,7 @@ from codoxear.broker_turn_state import apply_pi_prompt_receipt
 from codoxear.broker_turn_state import latch_quiet_seconds
 from codoxear.broker_turn_state import mark_backend_ready
 from codoxear.broker_turn_state import send_latch_window_start_ts
-from codoxear.cc_live_settings import cc_settings_mtime_ns
-from codoxear.cc_live_settings import changed_cc_settings_reasoning_effort
 from codoxear.util import default_app_dir as _default_app_dir
-from codoxear.util import find_new_session_log as _find_new_session_log
-from codoxear.util import iter_session_logs as _iter_session_logs
 from codoxear.util import launch_attempts_path as _launch_attempts_path
 from codoxear.util import process_group_alive as _process_group_alive
 from codoxear.util import proc_find_open_rollout_log as _proc_find_open_rollout_log
@@ -117,7 +102,7 @@ SOCK_DIR = APP_DIR / "socks"
 LAUNCH_ATTEMPTS_PATH = _launch_attempts_path(APP_DIR)
 PROC_ROOT = Path("/proc")
 
-AGENT_BACKEND = normalize_agent_backend(os.environ.get("CODEX_WEB_AGENT_BACKEND"), default="codex")
+AGENT_BACKEND = normalize_agent_backend(os.environ.get("CODEX_WEB_AGENT_BACKEND"), default="pi")
 BACKEND = get_agent_backend(AGENT_BACKEND)
 AGENT_BIN = BACKEND.cli_bin()
 OWNER_TAG = os.environ.get("CODEX_WEB_OWNER", "")
@@ -368,35 +353,22 @@ class Broker:
         base_args = _ensure_pi_session_arg(args=codex_args, cwd=self.cwd, sessions_dir=BACKEND.sessions_dir())
         base_args = _ensure_pi_bridge_args(args=base_args, marker_path=self.pi_active_session_marker_path)
         base_args = _ensure_pi_approve_args(args=base_args)
-        # Headless web sessions need different defaults for robust injection and log discovery.
-        # These flags are only for the interactive Codex CLI.
-        if OWNER_TAG == "web" and AGENT_BACKEND == "codex":
-            forced = ["-c", "disable_response_storage=false", "-c", "disable_paste_burst=true"]
-            self.codex_args = forced + base_args
-        else:
-            self.codex_args = base_args
+        self.codex_args = base_args
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.state: State | None = None
         self._emulate_terminal = (os.environ.get("CODEX_WEB_EMULATE_TERMINAL", "0") == "1") or (not sys.stdin.isatty())
         self._term_query_buf = b""
         self._stdin_termios: list[Any] | None = None
-        self._codex_app_server: CodexAppServerProcess | None = None
-        self._codex_name_control = False
 
         self.codex_home = DEFAULT_AGENT_HOME
         self.sessions_dir = BACKEND.sessions_dir()
-        self._cc_settings_path = self.codex_home / "settings.json"
-        # Settings present before launch are launch defaults, not evidence that
-        # this session changed effort. Only a later revision may replace the
-        # explicit --effort/launch value in the sidecar.
-        self._cc_settings_mtime_ns = cc_settings_mtime_ns(self._cc_settings_path) if AGENT_BACKEND == "cc" else None
         resume_env = str(os.environ.get("CODEX_WEB_RESUME_SESSION_ID") or "").strip()
         self._resume_session_id = resume_env or _resume_session_id_from_args(self.codex_args)
 
     def _headless_launch_uses_login_shell(self) -> bool:
-        """Only non-Codex web launches need shell profile initialization."""
-        return OWNER_TAG == "web" and AGENT_BACKEND != "codex"
+        """Web-owned Pi launches load the user's shell profile before exec."""
+        return OWNER_TAG == "web"
 
     def _launch_agent_process(self, *, headless: bool, pty_slave_path: str | None = None) -> None:
         if headless and self._headless_launch_uses_login_shell():
@@ -406,180 +378,37 @@ class Broker:
             return
         _exec_agent(cwd=self.cwd, agent_args=self.codex_args, pty_slave_path=pty_slave_path if headless else None)
 
-    def _stop_codex_app_server(self) -> None:
-        server = getattr(self, "_codex_app_server", None)
-        self._codex_app_server = None
-        stop_codex_app_server(server)
-
-    def _prepare_codex_live_control(self) -> None:
-        if AGENT_BACKEND != "codex" or not codex_live_control_compatible_args(self.codex_args):
-            return
-        socket_path = SOCK_DIR / "private" / f"codex-app-server-{os.getpid()}.sock"
-        server, error = start_codex_app_server(
-            agent_bin=AGENT_BIN,
-            cwd=self.cwd,
-            codex_home=self.codex_home,
-            socket_path=socket_path,
-            shell_argv_for_command=_shell_argv_for_command,
-            config_args=codex_app_server_config_args(self.codex_args),
-            environ=dict(os.environ),
-            preexec_fn=lambda: _set_pdeathsig(signal.SIGHUP),
-        )
-        if server is None:
-            sys.stderr.write(f"warning: Codex live model control unavailable: {error or 'app-server startup failed'}\n")
-            sys.stderr.flush()
-            return
-        self._codex_app_server = server
-        self.codex_args = ["--remote", f"unix://{socket_path}", *self.codex_args]
-        try:
-            self._codex_name_control = codex_thread_name_supported(server.socket_path)
-        except Exception:
-            # A probe failure is a capability failure, never a launch failure.
-            self._codex_name_control = False
-
-    def _update_codex_live_settings(
-        self,
-        *,
-        thread_id: str,
-        model: str | None,
-        effort: str | None,
-    ) -> dict[str, Any]:
-        server = getattr(self, "_codex_app_server", None)
-        if server is None:
-            raise RuntimeError("Codex live settings are unavailable for this session")
-        return update_codex_thread_settings(
-            server.socket_path,
-            thread_id=thread_id,
-            model=model,
-            effort=effort,
-        )
-
     def _set_session_name(self, *, name: str, thread_id: str) -> dict[str, Any]:
-        """Write the codoxear session name into the backend process.
-
-        This is a projection of the alias store, never a second authority: the
-        reply says exactly what happened so the rename response can report an
-        honest failure instead of claiming a title changed.
-        """
+        """Project the alias into Pi's live session through its extension bridge."""
+        del thread_id
         with self._lock:
             st = self.state
             if st is None:
                 return {"ok": False, "backend": AGENT_BACKEND, "reason": "no-state"}
             current_thread = str(st.session_id or "")
             session_control = bool(st.session_name_control)
-            fd = st.pty_master_fd
             pid = int(st.codex_pid)
-            busy = bool(st.busy or st.turn_open or st.pending_calls)
-            ready = st.backend_ready_ts > 0.0
-        # ``thread_id`` is the server's snapshot of the transcript, which lags this
-        # broker's live value while a transcript rebinds (Pi's first-message bind,
-        # /new, resume). The name belongs to the session, not to one transcript,
-        # so naming the live conversation is correct; each success reply carries
-        # ``thread_id`` = the transcript actually named, so the server records the
-        # real identity instead of the stale one it asked about.
-        if not session_control:
+        if not session_control or AGENT_BACKEND != "pi":
             return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
-        if AGENT_BACKEND == "pi":
-            # ``set_bridge_session_name`` never raises: a bridge that cannot answer
-            # inside its short deadline comes back unsettled, and the one
-            # normalizer below turns that into a retryable ``pending`` -- the same
-            # call sessiond makes, so a busy agent is never reported as a failed
-            # write on either path.
-            reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
-            result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
-            if result.get("ok") is True:
-                with self._lock:
-                    st_name = self.state
-                    if st_name is not None:
-                        st_name.backend_session_name = result["name"]
-                self._write_meta()
-            return result
-        if AGENT_BACKEND == "codex":
-            server = self._codex_app_server
-            if server is None:
-                return {"ok": False, "backend": "codex", "unsupported": True, "reason": "unsupported"}
-            if not name:
-                # The TUI refuses empty titles; report the limit instead of
-                # leaving the old title in place silently.
-                return {"ok": False, "backend": "codex", "reason": "unsupported-clear"}
-            if not current_thread:
-                return {"ok": False, "backend": "codex", "reason": "no-thread"}
-            try:
-                update_codex_thread_name(server.socket_path, thread_id=current_thread, name=name)
-            except Exception as exc:
-                return {"ok": False, "backend": "codex", "reason": "transport", "detail": str(exc)}
+        # An unsettled bridge is retryable pending work, never a failed write.
+        reply = set_bridge_session_name(self.pi_active_session_marker_path, name, expected_pid=pid)
+        result = pi_session_name_control_reply(reply, name=name, thread_id=current_thread)
+        if result.get("ok") is True:
             with self._lock:
                 st_name = self.state
                 if st_name is not None:
-                    st_name.backend_session_name = name
+                    st_name.backend_session_name = result["name"]
             self._write_meta()
-            return {"ok": True, "backend": "codex", "name": name, "thread_id": current_thread}
-        if AGENT_BACKEND == "cc":
-            if not name:
-                # Claude Code has no clear path; the title it owns stays.
-                return {"ok": False, "backend": "cc", "reason": "unsupported-clear"}
-            if busy or not ready or fd is None:
-                with self._lock:
-                    st_pending = self.state
-                    if st_pending is not None:
-                        st_pending.pending_session_name = name
-                        st_pending.pending_session_name_ts = _now()
-                return {"ok": True, "backend": "cc", "pending": True, "thread_id": current_thread}
-            try:
-                _inject(fd, text=f"/rename {name}", suffix=_encode_enter())
-            except Exception as exc:
-                return {"ok": False, "backend": "cc", "reason": "transport", "detail": str(exc)}
-            with self._lock:
-                st_name = self.state
-                if st_name is not None:
-                    st_name.backend_session_name = name
-            return {"ok": True, "backend": "cc", "accepted": True, "thread_id": current_thread}
-        return {"ok": False, "backend": AGENT_BACKEND, "unsupported": True, "reason": "unsupported"}
-
-    def _apply_pending_session_name(self) -> None:
-        """Write a held Claude Code title once the TUI is at its editor."""
-        if AGENT_BACKEND != "cc":
-            return
-        fd: int | None = None
-        name: str | None = None
-        with self._lock:
-            st = self.state
-            if st is None or st.pending_session_name is None:
-                return
-            if st.backend_ready_ts <= 0.0:
-                return
-            if st.busy or st.turn_open or st.pending_calls:
-                return
-            fd = st.pty_master_fd
-            name = st.pending_session_name
-            st.pending_session_name = None
-            st.pending_session_name_ts = 0.0
-        if fd is None or not name:
-            return
-        try:
-            _inject(fd, text=f"/rename {name}", suffix=_encode_enter())
-        except Exception:
-            # A swallowed native command is a missing title, not a broken session.
-            pass
+        return result
 
     def _observe_bind_session_name(self, *, log_path: Path) -> None:
         """Seed the backend's own session name when a transcript binds.
 
         The incremental watcher starts at the end of the file, so a title set
         before codoxear attached (a terminal ``/name``) would otherwise never be
-        observed. Codex keeps its title in the app-server, not the rollout.
+        observed.
         """
         observed: str | None = read_last_backend_session_name(log_path, AGENT_BACKEND)
-        if observed is None and AGENT_BACKEND == "codex":
-            server = self._codex_app_server
-            if server is None or not self._codex_name_control:
-                return
-            with self._lock:
-                st = self.state
-                thread_id = str(st.session_id or "") if st is not None else ""
-            if not thread_id:
-                return
-            observed = read_codex_thread_name(server.socket_path, thread_id=thread_id)
         if observed is None:
             return
         changed = False
@@ -596,7 +425,6 @@ class Broker:
         with self._lock:
             st = self.state
         if not st:
-            self._stop_codex_app_server()
             return
         root_pid = int(st.codex_pid)
         if _process_group_alive(root_pid):
@@ -614,41 +442,6 @@ class Broker:
                     os.killpg(root_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-        self._stop_codex_app_server()
-
-    def _refresh_cc_live_effort(self) -> None:
-        """Publish a post-launch Claude ``/effort`` change through the sidecar.
-
-        Claude Code's transcript records model evidence but no effort field.
-        Its interactive effort control persists the selected level in
-        ``CLAUDE_CONFIG_DIR/settings.json``. The mtime boundary prevents an
-        old global preference from overriding a session's launch ``--effort``;
-        a new file revision is live evidence for the current CLI process.
-        """
-        if AGENT_BACKEND != "cc":
-            return
-        current_mtime_ns, effort = changed_cc_settings_reasoning_effort(
-            self._cc_settings_path,
-            previous_mtime_ns=self._cc_settings_mtime_ns,
-        )
-        self._cc_settings_mtime_ns = current_mtime_ns
-        if effort is None:
-            return
-        changed = False
-        with self._lock:
-            st = self.state
-            if st is None:
-                return
-            live_settings = dict(st.live_run_settings or {})
-            if st.reasoning_effort != effort:
-                st.reasoning_effort = effort
-                changed = True
-            if live_settings.get("reasoning_effort") != effort:
-                live_settings["reasoning_effort"] = effort
-                st.live_run_settings = live_settings
-                changed = True
-        if changed:
-            self._write_meta()
 
     def _refresh_pi_active_session_observability(self, *, process_pid: int) -> None:
         if AGENT_BACKEND != "pi":
@@ -676,7 +469,6 @@ class Broker:
     def _discover_log_watcher(self) -> None:
         try:
             while not self._stop.is_set():
-                self._refresh_cc_live_effort()
                 with self._lock:
                     st = self.state
                     if not st:
@@ -776,34 +568,12 @@ class Broker:
                             cwd=self.cwd,
                             ignored_paths=ignored_paths,
                         )
-                        app_server = getattr(self, "_codex_app_server", None)
-                        if lp is None and AGENT_BACKEND == "codex" and app_server is not None:
-                            lp = _proc_find_open_rollout_log(
-                                proc_root=PROC_ROOT,
-                                root_pid=int(app_server.process.pid),
-                                agent_backend=AGENT_BACKEND,
-                                cwd=self.cwd,
-                                ignored_paths=ignored_paths,
-                            )
                         if lp and lp.exists():
                             if current_log_path is None or (not _paths_match(lp, current_log_path)):
                                 self._maybe_register_or_switch_rollout(log_path=lp)
                                 time.sleep(0.25)
                                 continue
-                        if AGENT_BACKEND == "cc" and current_log_path is None:
-                            fallback = cc_fallback_session_log(
-                                sessions_dir=self.sessions_dir,
-                                cwd=self.cwd,
-                                after_ts=st.start_ts,
-                                preexisting=st.known_rollout_paths,
-                                exclude_paths=ignored_paths,
-                                find_new_session_log_func=_find_new_session_log,
-                            )
-                            if fallback is not None:
-                                self._maybe_register_or_switch_rollout(log_path=fallback.log_path)
-                                time.sleep(0.25)
-                                continue
-                    # Exit early if Codex is gone.
+                    # Exit early if the agent is gone.
                     try:
                         wpid, _status = os.waitpid(root_pid, os.WNOHANG)
                         if wpid == root_pid:
@@ -1054,7 +824,6 @@ class Broker:
                 # stderr: a terminal-owned broker shares its screen with the
                 # backend's TUI, where a log line paints over the editor.
                 _mark_busy_state_idle(st, now_ts, editor_text=editor_text)
-        self._apply_pending_session_name()
 
     def _log_watcher(self) -> None:
         while not self._stop.is_set():
@@ -1186,18 +955,12 @@ class Broker:
             inject=_inject,
             now=_now,
             teardown_managed_process_group=self._teardown_managed_process_group,
-            update_codex_settings=(
-                self._update_codex_live_settings
-                if getattr(self, "_codex_app_server", None) is not None
-                else None
-            ),
             set_session_name=self._set_session_name,
             probe_input_state=self._probe_pi_input_state,
         )
 
     def _session_id_from_rollout_path(self, log_path: Path) -> str | None:
-        # Codex stores rollout logs under date-based directories (e.g. ~/.codex/sessions/2026/01/22/rollout-...-<id>.jsonl),
-        # so path components are not a stable session id. Extract the id from the filename.
+        # Resolve a transcript id from its bound log when its header lacks one.
         return _session_id_from_rollout_path(log_path)
 
     def _maybe_register_or_switch_rollout(self, *, log_path: Path) -> None:
@@ -1259,27 +1022,9 @@ class Broker:
         rows, cols = _term_size()
         _require_proc()
 
-        if AGENT_BACKEND == "cc" and OWNER_TAG == "web":
-            os.environ.setdefault("CODEX_WEB_CC_SUBAGENT_RUNS_ROOT", str(APP_DIR / "cc-subagent-runs"))
-            os.environ["CODEX_WEB_CC_SUBAGENT_BROKER_PID"] = str(os.getpid())
-
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
-        self._prepare_codex_live_control()
         start_ts = _now()
         prelaunch_rollout_paths: set[Path] = set()
-        if AGENT_BACKEND == "cc":
-            # The set exists so a launch never binds a log that predates it, and
-            # only the Claude Code fallback reads it (``cc_fallback_session_log``;
-            # Pi binds through the declared path or an open file descriptor).
-            # When the argv already names an existing transcript (resume) the
-            # binding is unambiguous, so the walk is skipped as well.
-            declared_prelaunch_log = _session_log_path_from_args(
-                args=self.codex_args,
-                agent_backend=AGENT_BACKEND,
-                sessions_dir=self.sessions_dir,
-            )
-            if not (declared_prelaunch_log is not None and declared_prelaunch_log.exists()):
-                prelaunch_rollout_paths = set(_iter_session_logs(self.sessions_dir, agent_backend=AGENT_BACKEND))
         headless = (OWNER_TAG == "web")
         local_terminal = (not self._emulate_terminal) and sys.stdin.isatty()
 
@@ -1350,7 +1095,6 @@ class Broker:
                         traceback.print_exc()
                         os._exit(127)
         except Exception as e:
-            self._stop_codex_app_server()
             _record_launch_attempt(
                 _broker_launch_record(
                     stage="pty_fork",
@@ -1386,28 +1130,14 @@ class Broker:
             resume_session_id=self._resume_session_id,
             agent_backend=AGENT_BACKEND,
         )
-        if AGENT_BACKEND == "cc":
-            # Claude Code accepts its native /rename at the TUI editor; the
-            # broker gates the write on readiness and idleness.
-            st.session_name_control = True
-        elif AGENT_BACKEND == "codex":
-            st.session_name_control = bool(
-                getattr(self, "_codex_app_server", None) is not None and self._codex_name_control
-            )
-        else:
-            st.session_name_control = _read_pi_bridge_session_name_control(
-                self.pi_active_session_marker_path,
-                process_pid=pid,
-            )
-        st.slash_commands = (
-            list(CODEX_LIVE_COMMANDS)
-            if getattr(self, "_codex_app_server", None) is not None
-            else default_slash_commands(AGENT_BACKEND)
-        )
+        st.session_name_control = _read_pi_bridge_session_name_control(
+            self.pi_active_session_marker_path,
+            process_pid=pid,
+        ) if AGENT_BACKEND == "pi" else False
+        st.slash_commands = default_slash_commands(AGENT_BACKEND)
         declared_log_path = _session_log_path_from_args(args=self.codex_args, agent_backend=AGENT_BACKEND, sessions_dir=self.sessions_dir)
         st.declared_log_path = declared_log_path
-        if AGENT_BACKEND in ("pi", "cc"):
-            st.known_rollout_paths = set(prelaunch_rollout_paths)
+        st.known_rollout_paths = set(prelaunch_rollout_paths)
         st.sock_path = SOCK_DIR / f"broker-{os.getpid()}.sock"
         # ``st.log_path`` denotes a session log that has actually been observed on
         # disk (i.e. bound). For Pi launches ``_ensure_pi_session_arg`` pre-declares
@@ -1547,7 +1277,6 @@ class Broker:
                 )
         if st2:
             _unlink_clean_exit_evidence(st2.sock_path, exit_code)
-        self._stop_codex_app_server()
         return exit_code
 
 

@@ -57,18 +57,11 @@ SERVER_CONFIG_EXPORT_NAMES = (
     "TMUX_META_WAIT_SECONDS",
     "TMUX_EARLY_META_WAIT_SECONDS",
     "TMUX_AVAILABLE_TTL_SECONDS",
-    "CODEX_HOME",
-    "CODEX_SESSIONS_DIR",
-    "CODEX_CONFIG_PATH",
-    "MODELS_CACHE_PATH",
     "PI_HOME",
     "PI_SESSIONS_DIR",
     "PI_SETTINGS_PATH",
     "PI_MODELS_PATH",
     "PI_AUTH_PATH",
-    "CC_HOME",
-    "CC_SESSIONS_DIR",
-    "CC_SETTINGS_PATH",
     "DEFAULT_AGENT_BACKEND",
     "DEFAULT_HOST",
     "DEFAULT_PORT",
@@ -147,18 +140,11 @@ class ServerConfig:
     TMUX_META_WAIT_SECONDS: float
     TMUX_EARLY_META_WAIT_SECONDS: float
     TMUX_AVAILABLE_TTL_SECONDS: float
-    CODEX_HOME: Path
-    CODEX_SESSIONS_DIR: Path
-    CODEX_CONFIG_PATH: Path
-    MODELS_CACHE_PATH: Path
     PI_HOME: Path
     PI_SESSIONS_DIR: Path
     PI_SETTINGS_PATH: Path
     PI_MODELS_PATH: Path
     PI_AUTH_PATH: Path
-    CC_HOME: Path
-    CC_SESSIONS_DIR: Path
-    CC_SETTINGS_PATH: Path
     DEFAULT_AGENT_BACKEND: str
     DEFAULT_HOST: str
     DEFAULT_PORT: int
@@ -257,13 +243,7 @@ def build_server_config(
     cookie_path = (url_prefix + "/") if url_prefix else "/"
     tmux_session_name = (env.get("CODEX_WEB_TMUX_SESSION") or "codoxear").strip() or "codoxear"
 
-    codex_home_env = env.get("CODEX_HOME")
-    if codex_home_env is None or (not codex_home_env.strip()):
-        codex_home = Path.home() / ".codex"
-    else:
-        codex_home = Path(codex_home_env)
     pi_home = get_agent_backend("pi").home(env)
-    cc_home = get_agent_backend("cc").home(env)
 
     attach_upload_max_bytes = _env_int(env, "CODEX_WEB_ATTACH_MAX_BYTES", str(16 * 1024 * 1024))
     attach_upload_body_max_bytes = _env_int(
@@ -317,18 +297,11 @@ def build_server_config(
         TMUX_META_WAIT_SECONDS=3.0,
         TMUX_EARLY_META_WAIT_SECONDS=_env_float(env, "CODEX_WEB_TMUX_EARLY_META_WAIT_SECONDS", "0.35"),
         TMUX_AVAILABLE_TTL_SECONDS=_env_float(env, "CODEX_WEB_TMUX_AVAILABLE_TTL_SECONDS", "30.0"),
-        CODEX_HOME=codex_home,
-        CODEX_SESSIONS_DIR=codex_home / "sessions",
-        CODEX_CONFIG_PATH=codex_home / "config.toml",
-        MODELS_CACHE_PATH=codex_home / "models_cache.json",
         PI_HOME=pi_home,
         PI_SESSIONS_DIR=get_agent_backend("pi").sessions_dir(env),
         PI_SETTINGS_PATH=pi_home / "agent" / "settings.json",
         PI_MODELS_PATH=pi_home / "agent" / "models.json",
         PI_AUTH_PATH=pi_home / "agent" / "auth.json",
-        CC_HOME=cc_home,
-        CC_SESSIONS_DIR=get_agent_backend("cc").sessions_dir(env),
-        CC_SETTINGS_PATH=cc_home / "settings.json",
         DEFAULT_AGENT_BACKEND=normalize_agent_backend(env.get("CODEX_WEB_DEFAULT_AGENT_BACKEND"), default="pi"),
         DEFAULT_HOST=env.get("CODEX_WEB_HOST", "::"),
         DEFAULT_PORT=_env_int(env, "CODEX_WEB_PORT", "8743"),

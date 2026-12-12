@@ -4,9 +4,10 @@ This repo is a Linux-first companion UI for continuing local CLI agent sessions 
 
 Currently supported agent backends:
 
-- `codex`
 - `pi`
-- `cc` (Claude Code; launches `claude`)
+- `oar` (headless OAR host with ten selectable runtimes)
+
+The Python backend migration to Pi + OAR is in progress; frontend cleanup of the legacy Codex and Claude Code tabs and the historical notes below belongs to Step 2B.
 
 ## Components
 
@@ -16,7 +17,7 @@ Currently supported agent backends:
 - Auth: password gate using `CODEX_WEB_PASSWORD` (required). Cookie-based session (`codoxear_auth`).
 - Session discovery: scans `~/.local/share/codoxear/socks/*.sock` for broker control sockets and reads the adjacent `*.json` metadata.
 - Web-owned sessions: `/api/sessions` (POST) spawns a new broker process with `CODEX_WEB_OWNER=web` and a chosen `agent_backend`.
-- Terminal-owned sessions: created by running `codoxear-broker` with the desired backend environment (for example plain Codex broker wrappers, `CODEX_WEB_AGENT_BACKEND=pi` for Pi, or `CODEX_WEB_AGENT_BACKEND=cc` for Claude Code).
+- Terminal-owned Pi sessions: created by running `codoxear-broker` with `CODEX_WEB_AGENT_BACKEND=pi` (also the default).
 - `GET /api/sessions` returns backend-aware launch defaults, including provider/model/reasoning choices per backend.
 - Runtime state directory: `~/.local/share/codoxear` (legacy `~/.local/share/codex-web` is no longer used).
 - Additional persisted UI state includes `session_sidebar.json`, `session_files.json`, `session_queues.json`, `unattended.json`, and `session_aliases.json` under the same app dir.
@@ -33,16 +34,15 @@ Currently supported agent backends:
 ### `codoxear.broker`
 
 - Foreground PTY wrapper intended to be run from a real terminal.
-- Starts the selected backend CLI (`codex`, `pi`, or `claude`), preserves terminal UX, and creates a Unix socket control channel under `~/.local/share/codoxear/socks/`.
+- Starts Pi, preserves terminal UX, and creates a Unix socket control channel under `~/.local/share/codoxear/socks/`. OAR uses its separate headless host.
 - Writes a `*.json` sidecar with: `agent_backend`, session/thread id, pid(s), cwd, log_path, sock_path, owner tag, and launch settings.
-- Detects the active session log and keeps `log_path` updated by scanning the process tree for open backend log files (`~/.codex/sessions/rollout-*.jsonl` for Codex, `~/.pi/agent/sessions/*.jsonl` for Pi, `~/.claude/projects/**/*.jsonl` for Claude Code) plus backend-specific resume/discovery fallbacks.
-- Ignores Codex sub-agent rollout logs (`session_meta.payload.source.subagent`) so the UI stays bound to the main session.
+- Detects the active Pi session log and keeps `log_path` updated from Pi's bridge/session discovery; the legacy `codex_pid` sidecar field remains the Pi process id.
 - Linux and macOS.
 
 ### `codoxear.sessiond`
 
 - Headless session helper that can launch a backend session without an interactive terminal.
-- Uses backend adapter-owned launch options for Codex, Pi, and Claude Code, including backend-specific model/provider/reasoning flags.
+- Uses backend adapter-owned launch options, including backend-specific model/provider/reasoning flags.
 - Writes the same `socks/*.sock` + `socks/*.json` metadata shape the server expects and exposes the same control state schema (`busy`, `queue_len`, `token`, `interrupted_idle`) for readiness/token projection.
 - Reuses shared terminal-query responses and backend log busy reducers where behavior should match the broker; it intentionally does not provide a foreground terminal UX.
 - Linux and macOS.

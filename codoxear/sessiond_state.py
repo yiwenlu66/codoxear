@@ -41,8 +41,6 @@ class State:
     agent_backend: str = ""
     session_name_control: bool = False
     backend_session_name: str = ""
-    pending_session_name: str | None = None
-    pending_session_name_ts: float = 0.0
     slash_commands: list[dict[str, str]] = field(default_factory=list)
     turn_open: bool = False
     turn_has_completion_candidate: bool = False

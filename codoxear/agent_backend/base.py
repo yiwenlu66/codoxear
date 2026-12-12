@@ -22,8 +22,8 @@ _REQUEST_ENV_VARS = (
     "CODEX_WEB_RESUME_LOG_PATH",
 )
 
-_BACKEND_HOME_ENV_VARS = ("CODEX_HOME", "PI_HOME", "CLAUDE_CONFIG_DIR")
-_BACKEND_BIN_ENV_VARS = ("CODEX_BIN", "PI_BIN", "CLAUDE_BIN")
+_BACKEND_HOME_ENV_VARS = ("PI_HOME", "OAR_HOME")
+_BACKEND_BIN_ENV_VARS = ("PI_BIN", "OAR_NODE_BIN")
 _SESSION_ID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.I)
 
 
@@ -44,21 +44,14 @@ class BackendCapabilities:
     name_projection: str = "none"
     has_log_session_name: bool = False
     settings_control: str = "none"
-    supports_service_tier: bool = False
     uses_pi_bridge_extension: bool = False
     approve_project_resources: bool = False
     preallocate_session_path: bool = False
     exclude_pi_subagent_paths: bool = False
-    resume_has_git_metadata: bool = False
-    detach_tail_marker: str = ""
-    discover_open_log: bool = False
-    coerce_main_thread_log: bool = False
-    replay_busy_log_on_bind: bool = False
     supports_tmux: bool = False
     supports_headless: bool = False
     transcript_row_types: tuple[str, ...] = ()
     filters_harness_messages: bool = False
-    requires_pending_tool_context: bool = False
     exposed_in_ui: bool = False
     display_name: str = ""
     logo_path: str = ""
@@ -113,19 +106,12 @@ class AgentBackend:
         log_path: Path,
         *,
         read_pi_run_settings: Callable[[Path], tuple[str | None, str | None, str | None]],
-        read_cc_run_settings: Callable[[Path], tuple[str | None, str | None, str | None]],
-        read_session_meta_or_none_func: Callable[..., dict[str, Any] | None],
-        clean_optional_text: Callable[[Any], str | None],
-        display_reasoning_effort: Callable[[Any], str | None],
-        find_latest_turn_context: Callable[..., Any],
     ) -> tuple[str | None, str | None, str | None]:
         raise NotImplementedError(f"{self.name} backend does not implement run-settings extraction")
 
     def run_settings_from_log_rows(
         self,
         objs: list[dict[str, Any]],
-        *,
-        turn_context_run_settings: Callable[[Any], tuple[str | None, str | None]],
     ) -> tuple[str | None, str | None, str | None]:
         """Project the newest settings evidence in one ordered JSONL range."""
         raise NotImplementedError(f"{self.name} backend does not implement incremental run-settings extraction")
@@ -140,7 +126,7 @@ class AgentBackend:
     def message_keeps_turn_busy(self, obj: Mapping[str, Any]) -> bool:
         return False
 
-    def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
+    def chat_event_from_log_row(self, obj: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
 
     def read_session_header(self, log_path: Path, *, read_default: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
@@ -170,12 +156,7 @@ class AgentBackend:
         model: str | None,
         validation_error_type: type[ValueError],
         normalize_model_provider: Callable[..., str | None],
-        normalize_preferred_auth_method: Callable[[Any], str | None],
-        normalize_reasoning_effort: Callable[[Any], str | None],
         normalize_pi_reasoning_effort: Callable[..., str | None],
-        normalize_cc_reasoning_effort: Callable[[Any], str | None],
-        normalize_service_tier: Callable[[Any], str | None],
-        codex_launch_defaults_provider: Callable[[], dict[str, Any]],
         pi_launch_defaults_provider: Callable[[], dict[str, Any]],
     ) -> dict[str, str | None]:
         raise NotImplementedError(f"{self.name} backend does not implement launch request normalization")
@@ -188,7 +169,6 @@ class AgentBackend:
         self,
         *,
         spawn_cwd: Path,
-        codex_trust_override: str,
         model_provider: str | None = None,
         preferred_auth_method: str | None = None,
         model: str | None = None,
@@ -219,7 +199,6 @@ class AgentBackend:
         return [
             *self.build_launch_args(
                 spawn_cwd=self.sessiond_working_dir(root_repo_dir=root_repo_dir, requested_cwd=requested_cwd),
-                codex_trust_override="projects.*.trust_level=\"trusted\"",
                 model_provider=model_provider,
                 preferred_auth_method=preferred_auth_method,
                 model=model,

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import json
 import os
 import re
 
@@ -51,10 +50,6 @@ def resolve_dir_target(raw: str, *, field_name: str) -> Path:
     if path.exists() and not path.is_dir():
         raise ValueError(f"{field_name} is not a directory: {path}")
     return path
-
-
-def codex_trust_override_for_path(path: Path) -> str:
-    return f'projects={{ {json.dumps(str(path.resolve()))} = {{ trust_level = "trusted" }} }}'
 
 
 def resolve_new_path(raw: str, *, field_name: str) -> Path:

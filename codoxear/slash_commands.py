@@ -27,15 +27,6 @@ PI_INTERACTIVE_SLASH_COMMANDS = (
     "settings", "model", "scoped-models", "import", "tree", "login",
     "resume", "quit", "fork", "clone", "trust",
 )
-CC_SLASH_COMMANDS = (
-    {"name": "model", "description": "Select model"},
-    {"name": "effort", "description": "Set reasoning effort"},
-    {"name": "compact", "description": "Compact conversation context"},
-    {"name": "cost", "description": "Show session cost and token usage"},
-    {"name": "status", "description": "Show session status"},
-    {"name": "doctor", "description": "Diagnose Claude Code installation"},
-)
-
 
 def _clean_commands(value: Any) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
@@ -61,36 +52,23 @@ def default_slash_commands(backend: str, *, pi_bridge_capable: bool = False) -> 
         source = get_agent_backend(backend).capabilities.slash_commands_source if str(backend or "").strip() else "none"
     except ValueError:
         source = "none"
-    if source == "pi_bridge":
-        commands = list(PI_BUILTIN_SLASH_COMMANDS)
-        if pi_bridge_capable:
-            commands += [
-                {"name": "effort", "description": "Set the reasoning effort (thinking level) for the current model"},
-                {"name": "thinking", "description": "Alias for /effort"},
-            ]
-        return _clean_commands(commands)
-    if source == "builtin":
-        return _clean_commands(CC_SLASH_COMMANDS)
-    return []
+    if source != "pi_bridge":
+        return []
+    commands = list(PI_BUILTIN_SLASH_COMMANDS)
+    if pi_bridge_capable:
+        commands += [
+            {"name": "effort", "description": "Set the reasoning effort (thinking level) for the current model"},
+            {"name": "thinking", "description": "Alias for /effort"},
+        ]
+    return _clean_commands(commands)
 
 
 def slash_commands_for_backend(backend: str, caps: Any = None, *, pi_bridge_capable: bool = False) -> list[dict[str, str]]:
-    """Project commands the browser can invoke from a live backend session.
-
-    Codex capabilities are emitted only by a broker that successfully attached
-    its typed app-server control transport; preserving those rows makes the
-    browser picker available. Claude Code has a stable browser-safe command
-    set, while Pi filters its live extension registry for commands whose TUI
-    flow is interactive.
-    """
+    """Project Pi commands the browser can invoke from the live bridge."""
     try:
         source = get_agent_backend(backend).capabilities.slash_commands_source if str(backend or "").strip() else "none"
     except ValueError:
         source = "none"
-    if source == "control":
-        return _clean_commands(caps)
-    if source == "builtin":
-        return default_slash_commands(backend)
     if source != "pi_bridge":
         return []
     if pi_bridge_capable and isinstance(caps, (list, tuple)):

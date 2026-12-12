@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable, TypedDict
 
-from .cc_log import cc_assistant_content_parts, cc_user_tool_result_ids
 from .pi_message import pi_assistant_content_parts, pi_log_row_is_transcript_excluded, pi_tool_result_id
-from .rollout_events import _codex_event_text
 
 
 class ActivityPeek(TypedDict):
@@ -83,53 +81,22 @@ def _row_updates(obj: dict[str, Any]) -> Iterable[tuple[str, str | None, str]]:
         elif kind == "reasoning" and isinstance(body.get("content"), dict) and body["content"].get("kind") == "text":
             yield "thinking", None, "thinking"
         return
-    for part in pi_assistant_content_parts(obj) + cc_assistant_content_parts(obj):
+    for part in pi_assistant_content_parts(obj):
         kind = part.get("type")
-        if kind in ("toolCall", "tool_use"):
+        if kind == "toolCall":
             name = part.get("name")
             if isinstance(name, str) and name.strip():
                 call_id = part.get("id")
                 yield "call", call_id if isinstance(call_id, str) else None, format_tool_label(
-                    name, part.get("arguments") if kind == "toolCall" else part.get("input")
+                    name, part.get("arguments")
                 )
         elif kind == "thinking":
             text = _first_line(part.get("thinking"))
             yield "thinking", None, _label(f"thinking: {text}" if text else "thinking")
 
     pi_result = pi_tool_result_id(obj)
-    for call_id in ([pi_result] if pi_result is not None else []) + cc_user_tool_result_ids(obj):
-        yield "result", call_id, ""
-
-    payload = obj.get("payload")
-    if not isinstance(payload, dict):
-        return
-    kind = payload.get("type")
-    call_id = payload.get("call_id")
-    call_id = call_id if isinstance(call_id, str) else None
-    if obj.get("type") == "response_item":
-        if kind in ("function_call", "custom_tool_call"):
-            name = payload.get("name")
-            if isinstance(name, str) and name.strip():
-                yield "call", call_id, format_tool_label(name, payload.get("arguments", payload.get("input")))
-        elif kind == "local_shell_call":
-            yield "call", call_id, format_tool_label("local_shell_call", payload.get("action"))
-        elif kind in ("function_call_output", "custom_tool_call_output"):
-            yield "result", call_id, ""
-        elif kind == "reasoning":
-            summary = payload.get("summary")
-            text = next(
-                (text for part in summary if isinstance(part, dict) and (text := _first_line(part.get("text")))),
-                "",
-            ) if isinstance(summary, list) else _first_line(summary)
-            yield "thinking", None, _label(f"thinking: {text}" if text else "thinking")
-    elif obj.get("type") == "event_msg":
-        if kind == "agent_reasoning":
-            text = _first_line(payload.get("text")) or _first_line(_codex_event_text(payload))
-            yield "thinking", None, _label(f"thinking: {text}" if text else "thinking")
-        elif kind == "exec_command_begin":
-            yield "call", call_id, format_tool_label("bash", payload)
-        elif kind == "exec_command_end":
-            yield "result", call_id, ""
+    if pi_result is not None:
+        yield "result", pi_result, ""
 
 
 def scan_window_activity(objs: Iterable[Any]) -> tuple[bool, ActivityPeek | None]:

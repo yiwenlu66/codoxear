@@ -62,7 +62,7 @@ class OarBackend(AgentBackend):
         except (OSError, ValueError):
             return None
 
-    def chat_event_from_log_row(self, obj: Mapping[str, Any], *, cc_pending_tool_ids: set[str] | None = None) -> dict[str, Any] | None:
+    def chat_event_from_log_row(self, obj: Mapping[str, Any]) -> dict[str, Any] | None:
         if obj.get("type") == "oar_error":
             msg = obj.get("message")
             if not isinstance(msg, str) or not msg:
@@ -133,7 +133,7 @@ class OarBackend(AgentBackend):
         return [python_executable, "-m", "codoxear.oar_host", "--session-id", uuid.uuid4().hex,
                 "--runtime", runtime, "--cwd", str(spawn_cwd), "--app-dir", str(app_dir), *backend_args]
 
-    def build_launch_args(self, *, spawn_cwd, codex_trust_override, model_provider=None,
+    def build_launch_args(self, *, spawn_cwd, model_provider=None,
                           preferred_auth_method=None, model=None, reasoning_effort=None, service_tier=None):
         return (["--model", model] if model else []) + (["--effort", reasoning_effort] if reasoning_effort else [])
 
@@ -164,8 +164,7 @@ class OarBackend(AgentBackend):
             return None, None, None
         return self.run_settings_from_log_rows(objs)
 
-    def run_settings_from_log_rows(self, objs, **kwargs):
-        del kwargs
+    def run_settings_from_log_rows(self, objs):
         model: str | None = None
         effort: str | None = None
         for obj in objs:

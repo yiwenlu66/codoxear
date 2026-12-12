@@ -18,7 +18,6 @@ class VoiceRuntimeCoordinator:
     refresh_session_meta: Callable[[str], None]
     read_jsonl_from_offset: Callable[..., tuple[list[dict[str, Any]], int]]
     extract_delivery_messages: Callable[..., list[Any]]
-    cc_pending_tool_ids_before: Callable[[Path, int], set[str]]
 
     def attach_notification_texts(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         voice_push = self.voice_push()
@@ -70,8 +69,7 @@ class VoiceRuntimeCoordinator:
         with self.lock:
             session = self.sessions().get(session_id)
             resume_muted = bool(session and session.resume_session_id)
-        initial_cc_pending = self.cc_pending_tool_ids_before(log_path, old_off) if log_path is not None and old_off > 0 else set()
-        messages = self.extract_delivery_messages(objs, initial_cc_pending_tool_ids=initial_cc_pending)
+        messages = self.extract_delivery_messages(objs)
         if (not messages) or resume_muted:
             self.mark_delivery_offset(session_id, new_off)
             return

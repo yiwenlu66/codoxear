@@ -3,25 +3,20 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .agent_backend import CC_BACKEND
-from .agent_backend import CODEX_BACKEND
 from .agent_backend import PI_BACKEND
+from .agent_backend import get_agent_backend
+from .agent_backend import infer_agent_backend_from_log_path
 
 
 def session_id_from_rollout_path(log_path: Path) -> str | None:
-    return CODEX_BACKEND.session_id_from_log_path(log_path)
+    backend_name = infer_agent_backend_from_log_path(log_path)
+    return get_agent_backend(backend_name).session_id_from_log_path(log_path) if backend_name else None
 
-
-def _is_codex_rollout_log_path(path: Path) -> bool:
-    return CODEX_BACKEND.is_session_log_path(path)
 
 
 def _is_pi_session_log_path(path: Path, *, sessions_dir: Path | None = None) -> bool:
     return PI_BACKEND.is_session_log_path(path, sessions_dir=sessions_dir)
 
-
-def _is_cc_session_log_path(path: Path, *, sessions_dir: Path | None = None) -> bool:
-    return CC_BACKEND.is_session_log_path(path, sessions_dir=sessions_dir)
 
 
 def _paths_match(a: Path, b: Path) -> bool:

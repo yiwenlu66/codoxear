@@ -76,12 +76,9 @@ def _registry_input_locks(manager: Any) -> dict[str, Any]:
 @dataclass(frozen=True)
 class DiscoveryFactoryDeps:
     broker_interrupted_idle_from_state: Any
-    coerce_main_thread_log: Any
     compute_idle_from_log: Any
     find_latest_token_update: Any
     pid_alive: Any
-    proc_find_open_rollout_log: Any
-    read_session_meta_or_none: Any
     sock_error_definitely_stale: Any
 
 
@@ -129,15 +126,8 @@ class ListFactoryDeps:
 
 @dataclass(frozen=True)
 class RefreshFactoryDeps:
-    broker_tail_has_session_detach_marker: Any
     clean_optional_text: Any
-    coerce_main_thread_log: Any
     log_invalid_sidecar_metadata: Any
-    normalize_requested_service_tier: Any
-    pid_alive: Any
-    proc_find_open_rollout_log: Any
-    proc_root: Any
-    read_session_meta_or_none: Any
 
 
 @dataclass(frozen=True)
@@ -173,7 +163,6 @@ class ReviewCommentFactoryDeps:
 
 @dataclass(frozen=True)
 class VoiceRuntimeFactoryDeps:
-    cc_pending_tool_ids_before: Any
     extract_delivery_messages: Any
     read_jsonl_from_offset: Any
 
@@ -184,7 +173,6 @@ class LogRuntimeFactoryDeps:
     compute_idle_from_log: Any
     find_latest_token_update: Any
     read_jsonl_from_offset: Any
-    turn_context_run_settings: Any
 
 
 @dataclass(frozen=True)
@@ -289,7 +277,6 @@ class PrelogRecorderFactoryDeps:
 
 @dataclass(frozen=True)
 class WebLaunchFactoryDeps:
-    codex_trust_override_for_path: Any
     create_git_worktree: Any
     dotenv_path: Any
     drain_stream: Any
@@ -362,12 +349,9 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
     return SessionManagerCoordinatorDeps(
         discovery_deps=DiscoveryFactoryDeps(
             broker_interrupted_idle_from_state=server._broker_interrupted_idle_from_state,
-            coerce_main_thread_log=server._coerce_main_thread_log,
             compute_idle_from_log=server._compute_idle_from_log,
             find_latest_token_update=server._rollout_log._find_latest_token_update,
             pid_alive=server._pid_alive,
-            proc_find_open_rollout_log=server._proc_find_open_rollout_log,
-            read_session_meta_or_none=server._read_session_meta_or_none,
             sock_error_definitely_stale=server._sock_error_definitely_stale,
         ),
         queue_coordinator=QueueFactoryDeps(
@@ -407,15 +391,8 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
             unattended_default_max_injections=server.UNATTENDED_DEFAULT_MAX_INJECTIONS,
         ),
         refresh_coordinator=RefreshFactoryDeps(
-            broker_tail_has_session_detach_marker=server._broker_tail_has_session_detach_marker,
             clean_optional_text=server._clean_optional_text,
-            coerce_main_thread_log=server._coerce_main_thread_log,
             log_invalid_sidecar_metadata=server._log_invalid_sidecar_metadata,
-            normalize_requested_service_tier=server._normalize_requested_service_tier,
-            pid_alive=server._pid_alive,
-            proc_find_open_rollout_log=server._proc_find_open_rollout_log,
-            proc_root=server.PROC_ROOT,
-            read_session_meta_or_none=server._read_session_meta_or_none,
         ),
         readiness_coordinator=ReadinessFactoryDeps(
             not_ready_error=server.SessionNotReadyError,
@@ -437,7 +414,6 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
         ),
         review_comment_coordinator=ReviewCommentFactoryDeps(now=server.time.time),
         voice_runtime=VoiceRuntimeFactoryDeps(
-            cc_pending_tool_ids_before=server._rollout_log._cc_pending_tool_ids_before,
             extract_delivery_messages=server._extract_delivery_messages,
             read_jsonl_from_offset=server._read_jsonl_from_offset,
         ),
@@ -446,7 +422,6 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
             compute_idle_from_log=server._compute_idle_from_log,
             find_latest_token_update=server._rollout_log._find_latest_token_update,
             read_jsonl_from_offset=server._read_jsonl_from_offset,
-            turn_context_run_settings=server._turn_context_run_settings,
         ),
         ui_state_coordinator=UiStateFactoryDeps(
             clean_alias=server._clean_alias,
@@ -527,13 +502,12 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
             submitted_user_messages=server._submitted_user_messages,
         ),
         web_launch_coordinator=WebLaunchFactoryDeps(
-            codex_trust_override_for_path=server._codex_trust_override_for_path,
             create_git_worktree=server._create_git_worktree,
             dotenv_path=server._DOTENV,
             drain_stream=server._drain_stream,
             early_meta_wait_s=server.TMUX_EARLY_META_WAIT_SECONDS,
             environ=server.os.environ,
-            homes={'codex': server.CODEX_HOME, 'pi': server.PI_HOME, 'cc': server.CC_HOME, 'oar': server.APP_DIR},
+            homes={'pi': server.PI_HOME, 'oar': server.APP_DIR},
             launch_error=server.SessionLaunchError,
             list_resume_candidates_for_cwd=server._list_resume_candidates_for_cwd,
             load_env_file=server._load_env_file,
@@ -570,19 +544,6 @@ def session_manager_coordinator_deps(server: Any) -> SessionManagerCoordinatorDe
 def discovery_deps_for_manager(manager: Any, deps: DiscoveryFactoryDeps) -> DiscoveryDeps:
     return DiscoveryDeps(
         pid_alive=deps.pid_alive,
-        proc_find_open_rollout_log=lambda proc_root, root_pid, agent_backend, cwd, ignored_paths: deps.proc_find_open_rollout_log(
-            proc_root=proc_root,
-            root_pid=root_pid,
-            agent_backend=agent_backend,
-            cwd=cwd,
-            ignored_paths=ignored_paths,
-        ),
-        read_session_meta_or_none=lambda log_path, agent_backend, context: deps.read_session_meta_or_none(
-            log_path,
-            agent_backend=agent_backend,
-            context=context,
-        ),
-        coerce_main_thread_log=lambda thread_id, log_path: deps.coerce_main_thread_log(thread_id=thread_id, log_path=log_path),
         session_transport=lambda meta: manager._session_transport(meta=meta),
         session_run_settings=lambda meta, log_path, agent_backend: manager._session_run_settings(
             meta=meta,
@@ -687,16 +648,8 @@ def refresh_coordinator_for_manager(manager: Any, deps: RefreshFactoryDeps) -> A
         prune_stale_socket_without_metadata=manager._prune_stale_socket_without_metadata,
         log_invalid_sidecar_metadata=deps.log_invalid_sidecar_metadata,
         session_transport=manager._session_transport,
-        sock_call=lambda sock, req, **kwargs: manager._sock_call(sock, req, **kwargs),
-        broker_tail_has_session_detach_marker=deps.broker_tail_has_session_detach_marker,
-        pid_alive=deps.pid_alive,
-        proc_find_open_rollout_log=deps.proc_find_open_rollout_log,
-        proc_root=deps.proc_root,
-        read_session_meta_or_none=deps.read_session_meta_or_none,
-        coerce_main_thread_log=deps.coerce_main_thread_log,
         clean_optional_text=deps.clean_optional_text,
         session_run_settings=manager._session_run_settings,
-        normalize_requested_service_tier=deps.normalize_requested_service_tier,
         reset_log_caches=lambda session, log_off: manager._reset_log_caches(session, meta_log_off=log_off),
         commit_log_observation=manager.commit_log_observation,
         queue_len=manager._queue_len,
@@ -791,8 +744,7 @@ def voice_runtime_for_manager(manager: Any, deps: VoiceRuntimeFactoryDeps) -> An
         prune_dead_sessions=manager._prune_dead_sessions,
         refresh_session_meta=lambda session_id: manager.refresh_session_meta(session_id),
         read_jsonl_from_offset=deps.read_jsonl_from_offset,
-        extract_delivery_messages=lambda objs, **kwargs: deps.extract_delivery_messages(objs, **kwargs),
-        cc_pending_tool_ids_before=deps.cc_pending_tool_ids_before,
+        extract_delivery_messages=deps.extract_delivery_messages,
     )
 
 
@@ -801,7 +753,6 @@ def log_runtime_for_manager(manager: Any, deps: LogRuntimeFactoryDeps) -> Any:
         lock=_registry_lock(manager),
         sessions=lambda: _registry_sessions(manager),
         analyze_log_chunk=deps.analyze_log_chunk,
-        turn_context_run_settings=deps.turn_context_run_settings,
         compute_idle_from_log=deps.compute_idle_from_log,
         read_jsonl_from_offset=deps.read_jsonl_from_offset,
         find_latest_token_update=deps.find_latest_token_update,
@@ -1047,7 +998,6 @@ def web_launch_coordinator_for_manager(manager: Any, deps: WebLaunchFactoryDeps)
     return SessionWebLaunchCoordinator(
         resolve_dir_target=deps.resolve_dir_target,
         create_git_worktree=deps.create_git_worktree,
-        codex_trust_override_for_path=deps.codex_trust_override_for_path,
         list_resume_candidates_for_cwd=deps.list_resume_candidates_for_cwd,
         resume_candidate_from_log=deps.resume_candidate_from_log,
         live_session_for_resume_target=manager._live_session_for_resume_target,

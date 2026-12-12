@@ -21,9 +21,8 @@ class Session:
     queue_len: int = 0
     token: dict[str, Any] | None = None
     pi_thinking_command: bool = False
-    # Live session-title control (bridge socket / typed app-server / native
-    # command) and the backend's own recorded title, which is never the
-    # authority but is adopted when the session has no alias.
+    # Live Pi bridge session-title control and the backend's observed title.
+    # The observed title is never authoritative over the alias store.
     session_name_control: bool = False
     backend_session_name: str = ""
     slash_commands: list[dict[str, str]] = field(default_factory=list)
@@ -46,10 +45,6 @@ class Session:
     log_projection_end: int = 0
     meta_thinking: int = 0
     meta_thinking_tokens: int = 0
-    # Codex token-count rows repeat a cumulative reasoning total. Keep the
-    # last total separately from the visible per-episode counter so a new
-    # snapshot can be safely differenced (including fork re-baselining).
-    meta_codex_reasoning_total: int | None = None
     meta_tools: int = 0
     meta_system: int = 0
     # Persistent counting-window state for the incremental log scanner. This is

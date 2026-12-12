@@ -54,7 +54,6 @@ import sys
 import threading
 from typing import Any, Callable, Iterable, MutableMapping, Protocol
 
-from .agent_backend import get_agent_backend
 from .session_discovery import DiscoveryRegistration
 from .session_model import Session
 from .session_snapshot import EntryKey
@@ -315,7 +314,7 @@ class SessionSnapshotCoordinator:
             preferred_auth_method=preferred_auth_method,
             model=model,
             reasoning_effort=reasoning_effort,
-            service_tier=_clean_text(meta.get("service_tier")) if get_agent_backend(backend).capabilities.supports_service_tier else None,
+            service_tier=None,
             tmux=session.transport == "tmux",
             saved_at=self.now(),
             start_ts=float(session.start_ts),
@@ -351,7 +350,7 @@ class SessionSnapshotCoordinator:
 
         A registry session continues the entry when it is the same broker
         incarnation, has bound the entry's thread, declares that thread as
-        its resume target (a Codex/Claude Code resume still binding its log),
+        its resume target while a replacement broker is still binding its log),
         or holds the entry's log. Discovery can skip a live broker whose
         state call timed out, so the entry's own sidecar on disk is consulted
         too: a live broker pid there on the same transcript counts as live.

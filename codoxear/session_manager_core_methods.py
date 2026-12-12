@@ -76,10 +76,7 @@ def session_run_settings_for_manager(
         log_path=log_path,
         agent_backend=agent_backend,
         clean_optional_text=server._clean_optional_text,
-        normalize_requested_preferred_auth_method=server._normalize_requested_preferred_auth_method,
-        display_reasoning_effort=server._display_reasoning_effort,
         display_pi_reasoning_effort=server._display_pi_reasoning_effort,
-        normalize_requested_cc_reasoning_effort=server._normalize_requested_cc_reasoning_effort,
         read_run_settings_from_log=server._read_run_settings_from_log,
     )
 
