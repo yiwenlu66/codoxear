@@ -361,7 +361,10 @@ self.addEventListener("fetch", (event) => {
   // Mutation verification and ephemeral keystroke completions must stay native.
   // Page aborts do not propagate to FetchEvent.request.signal in Chromium, so
   // retaining completion reads would let obsolete queries exhaust read slots.
-  if (request.cache === "no-store" || /^\/api\/sessions\/[^/]+\/(?:attachments\/upload-status|file\/complete)$/.test(pathname)) return;
+  // The restate source is here because it is not a display read: it supplies
+  // text the composer will send, so a cached body (this worker's exact-URL
+  // fallback) quotes a request that is no longer the last one.
+  if (request.cache === "no-store" || /^\/api\/sessions\/[^/]+\/(?:attachments\/upload-status|file\/complete|messages\/last-user)$/.test(pathname)) return;
   // Native media/derivative clients own streaming and Range semantics. These
   // conversions can spend unbounded time before headers, so a reachability
   // race or cached full response is the wrong transport policy for them.

@@ -22,13 +22,21 @@ def http_address(monkeypatch, request):
     # Real route dispatch, JSON/body helpers and HTTP parser; no session runtime.
     monkeypatch.setattr(server, "URL_PREFIX", getattr(request, "param", ""))
     monkeypatch.setattr(server, "HMAC_SECRET", _TEST_SECRET)
-    monkeypatch.setattr(server, "MANAGER", SimpleNamespace(
+    manager = SimpleNamespace(
         _voice_push=SimpleNamespace(listener_heartbeat=lambda **kwargs: kwargs),
         upload_status=lambda session_id, upload_id: {
             "ok": True, "upload_id": upload_id, "state": "absent",
             "attachments": [], "pending_attachment": None, "attachments_revision": 0,
         },
-    ))
+        # The restate source route needs a session; a session with no bound log
+        # answers "nothing to restate" while still carrying its transport policy.
+        refresh_session_meta=lambda session_id: None,
+        get_session=lambda session_id: SimpleNamespace(
+            log_path=None, thread_id="thread-test", agent_backend="pi",
+            session_id=session_id,
+        ),
+    )
+    monkeypatch.setattr(server, "MANAGER", manager)
     base_handler = make_server_handler(server)
 
     class Handler(base_handler):
@@ -197,6 +205,24 @@ def test_upload_status_is_no_store_only_for_its_request(http_address):
         with connection.makefile("rb") as stream:
             status, headers, body = _response(stream)
             assert status == 200, body
+            assert headers["cache-control"] == "no-store"
+            status, headers, _body = _response(stream)
+            assert status == 200
+            assert headers.get("cache-control") != "no-store"
+
+
+def test_restate_source_answer_is_no_store_only_for_its_request(http_address):
+    """The quoted request becomes outgoing text, so no cache may keep it.
+
+    A cache-served copy is not a slightly old screen: it is a wrong prompt, and
+    the reader cannot see the substitution. The next response on the same
+    keep-alive connection proves the marker is scoped to this request.
+    """
+    with socket.create_connection(http_address, timeout=3) as connection:
+        connection.sendall(_request(path="/api/sessions/test/messages/last-user?skip_prefix=Restating") + _request(path="/api/me"))
+        with connection.makefile("rb") as stream:
+            status, headers, _body = _response(stream)
+            assert status == 200
             assert headers["cache-control"] == "no-store"
             status, headers, _body = _response(stream)
             assert status == 200

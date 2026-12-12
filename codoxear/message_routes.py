@@ -1140,6 +1140,10 @@ def handle_messages_last_user(handler: Any, *, session_id: str, query: str, mana
         return
     qs = urllib.parse.parse_qs(query)
     skip_prefix = (qs.get("skip_prefix") or [""])[0] or ""
+    # The answer changes with every turn and becomes outgoing message content,
+    # so no cache (browser, worker, or intermediary) may keep a copy: a stale
+    # one quotes a request that is no longer the last.
+    handler._codoxear_response_no_store = True
     identity = _message_transcript_identity(session)
     log_path = session.log_path
     if log_path is None or not log_path.exists():
