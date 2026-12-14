@@ -446,11 +446,14 @@ def test_repeated_local_decode_failure_never_becomes_unknown_or_blocks_send() ->
     )
     assert result["staged"] is False
     assert result["retry"] is False
-    assert result["first"] == {"pending": False, "calls": 0, "phase": "compressing: image decode failed"}
+    # The decode failure is not the blocker the chip reports: this file is over
+    # the upload cap and cannot be shrunk, so the size limit is what the user
+    # must act on (and no bytes were ever put on the wire).
+    assert result["first"] == {"pending": False, "calls": 0, "phase": "compressing: file too large (max 1024 B)"}
     assert result["calls"] == 0
     assert result["pending"] is False
     assert result["chips"] == 1
-    assert result["phase"] == "compressing: image decode failed"
+    assert result["phase"] == "compressing: file too large (max 1024 B)"
     assert result["badge"] == ""
     assert result["badgeDisplay"] == "none"
 
