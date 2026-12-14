@@ -65,7 +65,7 @@ def wait(fn, seconds=25):
 
 
 def chips():
-    return js('Array.from(document.querySelectorAll("#stagedAttachments .stagedAttachmentChip")).map(e=>({'
+    return js('Array.from(document.querySelectorAll("#stagedFiles .stagedAttachmentChip")).map(e=>({'
               'text:(e.textContent||"").trim(),pending:e.dataset.pending||null,failed:e.dataset.failed||null,'
               'thumbs:e.querySelectorAll("img.stagedAttachmentThumb").length}))')
 
@@ -111,7 +111,7 @@ wait(lambda: js('!document.querySelector("#attachBtn").disabled'))
 js('''(() => {
   window.__heicChipStates = [];
   const seen = new Set();
-  const tray = document.querySelector("#stagedAttachments");
+  const tray = document.querySelector("#stagedFiles");
   const record = () => {
     for (const chip of tray.querySelectorAll(".stagedAttachmentChip")) {
       const state = {
@@ -157,9 +157,9 @@ png_path.write_bytes(PNG_1X1)
 choose(png_path)
 wait(lambda: len(attachments()) == 2)
 wait(lambda: len(chips()) == 2 and not any(c['pending'] for c in chips()))
-by_name = {c['text'].split()[0]: c for c in chips()}
-assert by_name.get('dot.png', {}).get('thumbs') == 1, chips()
-assert by_name.get('photo.HEIC', {}).get('thumbs') == 0, chips()
+thumb_chips = chips()
+assert any(c['text'].startswith('dot.png') and c['thumbs'] == 1 for c in thumb_chips), thumb_chips
+assert any(c['text'].startswith('photo.HEIC') and c['thumbs'] == 0 for c in thumb_chips), thumb_chips
 check('png_thumbnail_kept', {'chips': chips()})
 
 # 3. A HEIC past the cap: the size limit is the blocker, and it is what the
@@ -183,9 +183,12 @@ server_files = subprocess.check_output(
      'find "$HOME/.local/share/codoxear/uploads" -type f -exec sha256sum {} \\;'], text=True)
 assert heic_digest in server_files, server_files
 assert hashlib.sha256(PNG_1X1).hexdigest() in server_files, server_files
-mutations = subprocess.check_output(
+log = subprocess.check_output(
     ['docker', 'exec', a.container, 'sh', '-c',
      'cat "$HOME/broker-mutations.jsonl" 2>/dev/null || true'], text=True)
-assert not mutations, mutations
-check('bytes_unchanged', {'server_hashes': server_files, 'broker_mutations': 0})
+# The server's own session-name projection is not a prompt: only a send or an
+# inject would be one, and staging must never produce one.
+mutations = [json.loads(line) for line in log.splitlines() if line.strip()]
+assert not [m for m in mutations if m.get('cmd') != 'name'], mutations
+check('bytes_unchanged', {'server_hashes': server_files, 'non_name_mutations': 0})
 print('PASS heic uploads as-is (no conversion, no broken thumb, size cap named)', flush=True)
