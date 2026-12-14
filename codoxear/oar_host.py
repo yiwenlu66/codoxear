@@ -59,9 +59,17 @@ def _bridge_child_setup(parent_pid: int) -> None:
         os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _resume_seq_offset(log_path: Path) -> int:
-    """A native OAR stream restarts its sequence on open; persisted IDs must not."""
+def _resume_scan(log_path: Path) -> tuple[int, str]:
+    """Recover what a resumed transcript owes the new bridge.
+
+    A native OAR stream restarts its sequence on open; persisted IDs must not.
+    The bridge's session name lives only in its process, so the transcript's
+    latest ``oar_session_name`` row is the name the new bridge must hold again:
+    the server's projection records the name per transcript identity and will
+    not re-push an unchanged name to a resumed host.
+    """
     latest = -1
+    name = ""
     if log_path.is_file():
         with log_path.open(encoding="utf-8") as stream:
             for line in stream:
@@ -69,10 +77,14 @@ def _resume_seq_offset(log_path: Path) -> int:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                seq = row.get("seq") if isinstance(row, dict) else None
+                if not isinstance(row, dict):
+                    continue
+                seq = row.get("seq")
                 if isinstance(seq, int) and not isinstance(seq, bool):
                     latest = max(latest, seq)
-    return latest + 1
+                if row.get("type") == "oar_session_name" and isinstance(row.get("name"), str):
+                    name = row["name"]
+    return latest + 1, name
 
 
 class Host:
@@ -107,7 +119,7 @@ class Host:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         if self.sock_path.exists() or self.sidecar_path.exists():
             raise RuntimeError("session ID already has a socket/sidecar; choose a new ID")
-        self.seq_offset = _resume_seq_offset(self.log_path) if args.log_path is not None else 0
+        self.seq_offset, self.transcript_name = _resume_scan(self.log_path) if args.log_path is not None else (0, "")
         self.transcript = self.log_path.open("a" if args.log_path is not None else "x", encoding="utf-8")
         self.metadata = {
             "session_id": args.session_id, "agent_backend": "oar", "oar_runtime": args.runtime,
@@ -117,6 +129,7 @@ class Host:
             "launch_id": os.environ.get("CODEX_WEB_LAUNCH_ID"),
             "spawn_nonce": os.environ.get("CODEX_WEB_SPAWN_NONCE"),
             "control_protocol_version": 2, "control_capabilities": {"sync_send": True},
+            "session_name_control": True,
             "model": args.model, "reasoning_effort": args.effort,
             "resume_session_id": args.resume,
             "oar_session_id": args.resume,
@@ -125,7 +138,7 @@ class Host:
         self.handlers = {
             "state": self.state_handler, "tail": lambda _: ({"tail": ""}, None),
             "send": self.send_handler, "shutdown": lambda _: ({"ok": True}, self.dispose),
-            "keys": self.keys_handler, "settings": self.unsupported, "name": self.unsupported,
+            "keys": self.keys_handler, "settings": self.unsupported, "name": self.name_handler,
         }
 
     def row(self, kind, **fields):
@@ -184,8 +197,15 @@ class Host:
                 self.row("oar_session_open", sessionId=message["sessionId"], runtime=self.args.runtime, cwd=str(self.args.cwd),
                          capabilities=self.capabilities)
                 self.set_state("OPEN")
+                if self.transcript_name:
+                    # A resumed transcript's name must reach the new bridge without
+                    # waiting for the projection, which already counts it applied.
+                    self.request_name(self.transcript_name)
             elif kind == "event":
-                self.row("oar_event", seq=self.seq_offset + message["seq"], agentPath=message["agentPath"], body=message["body"])
+                origin = message.get("origin")
+                extra = {"origin": origin} if isinstance(origin, dict) else {}
+                self.row("oar_event", seq=self.seq_offset + message["seq"], agentPath=message["agentPath"],
+                         body=message["body"], **extra)
                 body = message.get("body")
                 if not message.get("agentPath") and isinstance(body, dict) and body.get("kind") == "usage":
                     usage = body.get("usage")
@@ -227,6 +247,12 @@ class Host:
                         if pending.get("optimistic") and self.status_generation == pending["generation"]:
                             self.optimistic = False
                             self.set_state(pending["previous"])
+                    if "name" in pending:
+                        # The bridge's acknowledgement is the only writer of the
+                        # held name, so a reply that outlives its waiter still lands.
+                        self.pending.pop(message["reqSeq"], None)
+                        if message["outcome"] == "accepted":
+                            self.record_name(pending["name"])
                     pending["response"] = response
                     pending["done"].set()
             elif kind in ("open_failed", "error"):
@@ -295,6 +321,69 @@ class Host:
     @staticmethod
     def unsupported(_request):
         return {"error": "unsupported"}, None
+
+    def record_name(self, name):
+        # Caller holds the host lock. The transcript row is what a resumed host
+        # re-applies; the sidecar field is informational only. It is deliberately
+        # not `backend_session_name`: OAR has no terminal where a user could set
+        # a title, so nothing here may be adopted as one.
+        if name != self.transcript_name:
+            self.row("oar_session_name", name=name)
+            self.transcript_name = name
+        if name != self.metadata.get("session_name", ""):
+            if name:
+                self.metadata["session_name"] = name
+            else:
+                self.metadata.pop("session_name", None)
+            self.save_sidecar()
+
+    def request_name(self, name):
+        # Caller holds the host lock.
+        self.next_seq += 1
+        seq = self.next_seq
+        pending = {"done": threading.Event(), "previous": self.state,
+                   "generation": self.status_generation, "optimistic": False, "name": name}
+        self.pending[seq] = pending
+        try:
+            self.send_wire({"t": "set_name", "seq": seq, "name": name})
+        except Exception:
+            self.pending.pop(seq, None)
+            raise
+        return pending
+
+    def name_handler(self, request):
+        raw_name = request.get("name")
+        if not isinstance(raw_name, str):
+            return {"error": "name required"}, None
+        name = raw_name.strip()
+        with self.lock:
+            thread_id = self.metadata.get("oar_session_id") or ""
+            if self.state in ("STARTING", "OPEN") and not self.dispose_requested:
+                # The projection retries a pending name after 2 s; blocking here
+                # for readiness would overrun its 2 s socket budget instead.
+                return {"pending": True, "thread_id": thread_id}, None
+            if self.state not in ("IDLE", "RUNNING") or self.dispose_requested:
+                return {"error": self.error or "session not ready"}, None
+            in_flight = any("name" in waiting for waiting in self.pending.values())
+            if not in_flight and name == self.metadata.get("session_name", ""):
+                # The bridge already acknowledged exactly this name; a retry after
+                # a late acknowledgement settles here instead of waiting again.
+                return {"ok": True, "name": name, "thread_id": thread_id}, None
+            try:
+                pending = self.request_name(name)
+            except Exception as exc:
+                return {"error": str(exc)}, None
+        # Shorter than the projection's 2 s socket timeout, so a slow bridge is
+        # reported as pending rather than as a transport failure.
+        pending["done"].wait(1.5)
+        with self.lock:
+            response = pending.get("response")
+            thread_id = self.metadata.get("oar_session_id") or thread_id
+            if response is None:
+                return {"pending": True, "thread_id": thread_id}, None
+            if response.get("outcome") == "accepted":
+                return {"ok": True, "name": name, "thread_id": thread_id}, None
+            return {"error": response.get("error") or "name rejected"}, None
 
     def send_handler(self, request):
         text = request.get("text")
@@ -425,8 +514,12 @@ class Host:
                 )
                 threading.Thread(target=self.read_bridge, daemon=True, name="oar-events").start()
                 options = {key: getattr(self.args, key) for key in ("model", "effort") if getattr(self.args, key)}
+                # A resumed name registers intercom presence before the native
+                # runtime finishes starting; the set_name after `ready` is what
+                # records the bridge's acknowledgement.
+                named = {"name": self.transcript_name} if self.transcript_name else {}
                 self.send_wire({"t": "open", "runtime": self.args.runtime, "cwd": str(self.args.cwd),
-                                "sessionId": self.args.resume, "options": options})
+                                "sessionId": self.args.resume, "options": options, **named})
             except Exception as exc:
                 self.fail(str(exc), "spawn_failed")
                 if self.proc is None:

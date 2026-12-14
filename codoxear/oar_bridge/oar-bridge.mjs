@@ -3,6 +3,7 @@
 import { Console } from 'node:console';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { OarIntercom, intercomEnabled } from './oar-intercom.mjs';
 
 console = new Console({ stdout: process.stderr, stderr: process.stderr });
 const MAX_LINE = 4 * 1024 * 1024;
@@ -18,7 +19,11 @@ const RUNTIMES = {
   qoder: { module: '@botiverse/oar/runtimes/qoder', exportName: 'qoderRuntime' },
   qwen: { module: '@botiverse/oar/runtimes/qwen', exportName: 'qwenRuntime' },
 };
-let runtimeId, runtime, installation, session, opening, closing;
+let runtimeId, runtime, installation, session, opening, closing, intercom;
+function intercomHook(callback) {
+  try { return callback(); }
+  catch (error) { console.error(`OAR intercom: ${error.message ?? error}`); }
+}
 let failed = false;
 let unsubscribe;
 let inputEnded = false;
@@ -45,6 +50,7 @@ async function close(code = 0) {
     }, 10_000);
     try {
       if (opening) await opening;
+      try { await intercom?.dispose(); } catch (error) { console.error(`OAR intercom cleanup: ${error.message ?? error}`); }
       if (session) await session.dispose();
       unsubscribe?.();
       if (!failed && code === 0) emit({ t: 'exit', code: 0 });
@@ -81,8 +87,11 @@ function checkFolds() {
   for (const name of ['status', 'usage', 'model', 'effort']) {
     const { value, seq } = session[name]();
     const serialized = JSON.stringify(value);
+    // Context usage has its own fold; token totals need not change when it does.
+    if (name === 'usage') intercomHook(() => intercom?.updateFold(name, value));
     if (folds.get(name) === serialized) continue;
     folds.set(name, serialized);
+    if (name !== 'usage') intercomHook(() => intercom?.updateFold(name, value));
     if (name === 'usage') {
       // No fabricated zeros, null totals, or casing changes.
       if (value.total !== null) emit({ t: 'usage', total: value.total, seq });
@@ -139,17 +148,29 @@ async function open(command) {
         delete options[key];
       }
     }
-    session = await runtime.session(availableInstallation(await probe()), options);
+    const found = availableInstallation(await probe());
+    if (intercomEnabled()) {
+      try {
+        intercom = await OarIntercom.create({ cwd: command.cwd, name: command.name,
+          initialModel: options.model, runtimeId });
+        if (!options.mcpServers?.some(server => server.name === 'intercom')) {
+          options.mcpServers = [...(options.mcpServers ?? []), intercom.mcpServer];
+        }
+      } catch (error) { console.error(`OAR intercom setup: ${error.message ?? error}`); }
+    }
+    session = await runtime.session(found, options);
     emit({ t: 'ready', sessionId: session.id, capabilities: session.capabilities,
       refusedOptions: runtime.refusedSessionOptions ?? {} });
     unsubscribe = session.events(event => {
       try {
         // Event is flat; only its envelope moves outside body. ControlEventBody is retained too.
         const { seq, agentPath, sessionId, receivedAt, spanId, elided, ...body } = event;
-        emit({ t: 'event', seq, agentPath, body });
+        const origin = intercomHook(() => intercom?.onEvent(body, agentPath));
+        emit({ t: 'event', seq, agentPath, body, ...(origin ? { origin } : {}) });
         checkFolds();
       } catch (error) { void fatal(error); }
     }, { coalesceText: true });
+    intercomHook(() => intercom?.bind(session));
     checkFolds(); // An idle session must become ready even without a further native event.
   } catch (error) {
     failed = true;
@@ -158,6 +179,7 @@ async function open(command) {
       ? { t: 'open_failed', code: error.code, message: error.message } : openFailure(error));
     await flush();
     // session() owns cleanup on failed open. If subscription setup failed, close our opened session.
+    try { await intercom?.dispose(); } catch (failure) { console.error(`OAR intercom cleanup: ${failure.message ?? failure}`); }
     if (session) await session.dispose();
     process.exit(1);
   }
@@ -209,8 +231,13 @@ async function dispatch(command) {
     return emit({ t: 'auth', status: result.kind, ...(result.account?.email ? { account: result.account.email } : {}) });
   }
   if (!session) throw new Error('session not open');
-  if (command.t !== 'prompt' && command.t !== 'abort') throw new Error(`unknown command: ${command.t}`);
+  if (!['prompt', 'abort', 'set_name'].includes(command.t)) throw new Error(`unknown command: ${command.t}`);
   if (!Number.isSafeInteger(command.seq)) throw new Error('control seq must be an integer');
+  if (command.t === 'set_name') {
+    if (typeof command.name !== 'string') throw new Error('control name must be a string');
+    intercomHook(() => intercom?.setName(command.name));
+    return emit({ t: 'control', reqSeq: command.seq, outcome: 'accepted', seq: 0 });
+  }
   if (command.t === 'prompt' && typeof command.text !== 'string') throw new Error('prompt text required');
   const result = command.t === 'prompt'
     ? await session.prompt(command.text, { inputId: command.inputId })

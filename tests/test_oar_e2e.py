@@ -122,14 +122,20 @@ def main():
             outcomes = [row["body"]["outcome"]["kind"] for row in events if row["body"]["kind"] == "turn_ended"]
             assert outcomes[-1:] == ["completed"], f"turn did not complete: {outcomes}"
             assert call(sock, {"cmd": "tail"}) == {"tail": ""}
-            for command in ("keys", "settings", "name"):
+            for command in ("keys", "settings"):
                 assert call(sock, {"cmd": command}) == {"error": "unsupported"}
+            # The real bridge acknowledges set_name; the host records the held name.
+            native_id = json.loads(sock.with_suffix(".json").read_text())["oar_session_id"]
+            evidence["name"] = call(sock, {"cmd": "name", "name": "oar-e2e"})
+            assert evidence["name"] == {"ok": True, "name": "oar-e2e", "thread_id": native_id}, evidence["name"]
+            assert json.loads(sock.with_suffix(".json").read_text())["session_name"] == "oar-e2e"
             evidence["shutdown"] = call(sock, {"cmd": "shutdown"})
             assert evidence["shutdown"] == {"ok": True}
             assert proc.wait(timeout=15) == 0, f"unclean host exit: {log_path.read_text()}"
             observed = rows(transcript)
             end = [row for row in observed if row["type"] == "oar_session_end"]
             assert len(end) == 1 and end[0]["reason"] == "disposed" and end[0]["code"] == 0, end
+            assert [row["name"] for row in observed if row["type"] == "oar_session_name"] == ["oar-e2e"]
             assert not sock.exists(), "stale control socket"
             sidecar = json.loads(sock.with_suffix(".json").read_text())
             assert sidecar["oar_session_id"] and sidecar["state"] == "DISPOSED", sidecar
