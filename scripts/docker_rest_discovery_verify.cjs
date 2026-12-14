@@ -36,6 +36,7 @@ function fits(g, label) {
 }
 async function main() {
   browser = await chromium.launch({ headless: true });
+  const digestRequests = [];
   for (const enabled of [false, true]) {
     const base = enabled ? process.env.CODOXEAR_VERIFY_DEFAULT_BASE : process.env.CODOXEAR_VERIFY_OFF_BASE;
     assert.ok(base && !/:8743(?:\/|$)/.test(base), "refusing missing/live base URL");
@@ -44,6 +45,7 @@ async function main() {
       const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 });
       const page = activePage = await context.newPage();
       const errors = []; page.on("pageerror", e => errors.push(e.message));
+      page.on("request", r => { if (r.url().includes("/api/rest/digest")) digestRequests.push(r.url()); });
       await page.goto(base, { waitUntil: "domcontentloaded" });
       await page.fill("#pw", password); await page.click("#loginBtn");
       await page.waitForSelector(".app .topbar");
@@ -52,15 +54,22 @@ async function main() {
       if (enabled) { assert.equal(rest.window, "00:00-07:00"); assert.equal(rest.phase, "open"); }
       assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), phone);
       await sidebar(page, phone);
-      await page.waitForSelector(".restDigestLead", { state: "attached" });
+      await page.waitForSelector(".restNoticeLead", { state: "attached" });
       if (!enabled) {
         await page.waitForSelector(".restOffNotice");
         assert.equal(await page.locator(".restOffNoticeText").textContent(), copy);
         assert.equal(await page.evaluate(() => {
-          const lead = document.querySelector(".restDigestLead"), sessions = document.getElementById("sessions");
+          const lead = document.querySelector(".restNoticeLead"), sessions = document.getElementById("sessions");
           return lead.parentNode === sessions.parentNode && lead.nextElementSibling === sessions && !sessions.contains(lead) && !document.querySelector("dialog[open]");
         }), true, "notice is a non-modal session-list lead");
-      } else assert.equal(await page.locator(".restOffNotice").count(), 0);
+      } else {
+        // A configured instance shows the session list and nothing above it.
+        assert.equal(await page.locator(".restOffNotice").count(), 0);
+        assert.deepEqual(await page.evaluate(() => {
+          const lead = document.querySelector(".restNoticeLead");
+          return { hidden: lead.hidden, children: lead.children.length };
+        }), { hidden: true, children: 0 }, "configured instance has no sidebar card");
+      }
       const entry = { label, rest, themes: [] }; report.cases.push(entry);
       for (const family of ["clay", "slate", "paper"]) {
         for (const mode of ["light", "dark"]) {
@@ -99,8 +108,13 @@ async function main() {
       }
       await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForSelector(".app .topbar");
       await sidebar(page, phone);
-      await page.waitForSelector(".restDigestLead", { state: "attached" });
+      await page.waitForSelector(".restNoticeLead", { state: "attached" });
       assert.equal(await page.locator(".restOffNotice").count(), 0, "no notice after dismiss/reload or configured boot");
+      assert.equal(await page.evaluate(() => {
+        const lead = document.querySelector(".restNoticeLead");
+        return lead.hidden === true && lead.children.length === 0;
+      }), true, "no card above the session list after reload");
+      assert.deepEqual(digestRequests, [], "the client never requests a rest digest");
       // The read-only documentation remains discoverable after dismissal.
       await page.click("#settingsBtnSide"); await page.locator("#restSettingsSection").scrollIntoViewIfNeeded();
       await page.waitForFunction(() => !document.querySelector("#restSettingsSection .fieldHint").textContent.includes("Loading"));

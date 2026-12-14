@@ -321,11 +321,11 @@ CODOXEAR_REST_UNLOCK_DELAY_SECONDS=180
 
 Times are server local time, and a window may wrap midnight (`23:30-06:45`). Unset or empty disables the feature; a malformed value stops the server at startup instead of silently disabling it. While unconfigured, the app shows a one-time notice and a read-only Rest mode row in Settings naming the variable to set.
 
-**What you see.** 30 minutes before the window a quiet strip appears under the top bar; at 5 minutes it turns urgent (`send your last instruction`). At the boundary, any open page switches to a rest screen without a reload — no session list, no transcripts, no notifications, no voice, and open live streams end. At the end of the window the app reopens by itself. The next morning, one dismissible card above the session list summarizes what ran overnight and lists the previous night's unlocks, with no prompt sent to any agent.
+**What you see.** 30 minutes before the window a quiet strip appears under the top bar; at 5 minutes it turns urgent (`send your last instruction`). At the boundary, any open page switches to a rest screen without a reload — no session list, no transcripts, no notifications, no voice, and open live streams end. At the end of the window the app reopens by itself, with the session list where you left it — no card or summary is placed above it.
 
 **Emergency bypass.** Tap *Emergency unlock*, wait, then type why. The wait (default 3 minutes) is enforced by the server, so reloading, opening another device, or restarting the page does not reset it. A 3 a.m. impulse rarely survives three minutes; a production incident does. Unlocks are logged, and the app then offers *Back to rest* in one tap — leaving costs minutes, returning costs nothing.
 
-**What it does not stop.** Anyone with shell access can stop the server, edit `~/.local/share/codoxear/rest_mode.json`, or move the system clock. Rest mode records those instead of pretending to prevent them: a server start inside a closed window and a backward clock jump appear in the next morning's summary. If you want a firmer wall, enforce it below this app (router schedule, DNS block, or the host's firewall) — Codoxear is one layer, not the only one.
+**What it does not stop.** Anyone with shell access can stop the server, edit `~/.local/share/codoxear/rest_mode.json`, or move the system clock. Rest mode records those instead of pretending to prevent them: a server start inside a closed window and a backward clock jump are appended to the rest-mode ledger (`~/.local/share/codoxear/rest_mode.json`). If you want a firmer wall, enforce it below this app (router schedule, DNS block, or the host's firewall) — Codoxear is one layer, not the only one.
 
 ## Keyboard shortcuts
 

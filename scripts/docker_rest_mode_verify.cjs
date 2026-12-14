@@ -7,7 +7,7 @@
  * local streaming provider across a live rest window:
  *   pre-window -> boundary lock -> offline reload -> online recovery ->
  *   emergency unlock countdown + reason -> unlocked banner -> one-tap rearm ->
- *   reload durability -> window end auto-reopen -> morning digest + dismiss.
+ *   reload durability -> window end auto-reopen -> sidebar carries no card.
  */
 "use strict";
 
@@ -236,6 +236,15 @@ async function main() {
     const desktopPage = await desktopCtx.newPage();
     const phonePage = await phoneCtx.newPage();
     const preOfflinePage = await preOfflineCtx.newPage();
+
+    // The overnight summary card is gone from the sidebar, so no page may ever
+    // ask the server for a digest.
+    const digestRequests = [];
+    for (const page of [desktopPage, phonePage, preOfflinePage]) {
+      page.on("request", (request) => {
+        if (request.url().includes("/api/rest/digest")) digestRequests.push(request.url());
+      });
+    }
 
     const desktopCdp = await desktopCtx.newCDPSession(desktopPage);
     const phoneCdp = await phoneCtx.newCDPSession(phonePage);
@@ -644,7 +653,7 @@ for f in files:
     log("Step 5 OK: countdown, short-reason rejection, unlock banner, one-tap rearm, reload durability all verified");
 
     // ------------------------------------------------------------------
-    // Step 6: After window ends -> auto-reopen, digest card, select, dismiss persists
+    // Step 6: After window ends -> auto-reopen, card-free sidebar, session still live
     // ------------------------------------------------------------------
     const waitEndMs = Math.max(0, winInfo.end_ts * 1000 - Date.now());
     if (waitEndMs > 0) {
@@ -658,91 +667,97 @@ for f in files:
     }
     log("Both desktop and phone reopened the app automatically after window end");
 
-    // Verify digest card appears above #sessions (NOT inside #sessions).
-    const digestPlacement = await waitFor(() => desktopPage.evaluate(() => {
-      const lead = document.querySelector(".restDigestLead");
+    // The sidebar after reopen is the session list and nothing else. The
+    // "Overnight: …" summary card that used to sit above #sessions is gone; the
+    // lead host stays in the DOM (it carries the disabled-instance setup notice)
+    // but must stay hidden and empty on a configured instance, and no page may
+    // request a digest.
+    const leadState = await desktopPage.evaluate(() => {
       const sessions = document.getElementById("sessions");
-      const toggle = lead?.querySelector(".restDigestToggle");
-      if (!lead || lead.hidden || !sessions || !toggle) return null;
+      const lead = document.querySelector(".restNoticeLead");
       return {
-        summary: toggle.textContent.trim(),
-        insideSessions: sessions.contains(lead),
-        isSiblingBeforeSessions: lead.parentNode === sessions.parentNode && lead.nextElementSibling === sessions,
-        toggleTruncated: toggle.scrollWidth > toggle.clientWidth + 1,
+        leadHidden: lead ? lead.hidden : null,
+        leadChildren: lead ? lead.children.length : null,
+        leadBeforeSessions: Boolean(lead && sessions && lead.parentNode === sessions.parentNode && lead.nextElementSibling === sessions),
+        cards: document.querySelectorAll(".restNotice, .restOffNotice").length,
+        digestCards: document.querySelectorAll(".restDigest, .restDigestLead, .restDigestToggle").length,
+        sessionRows: sessions ? sessions.querySelectorAll(".session").length : 0,
       };
-    }), "digest card above #sessions on desktop", 20000, 300);
-    check(!digestPlacement.insideSessions, "digest card must NOT live inside #sessions", digestPlacement);
-    check(digestPlacement.isSiblingBeforeSessions, "digest card must sit immediately before #sessions", digestPlacement);
-    check(!digestPlacement.toggleTruncated, "digest summary must not truncate in sidebar", digestPlacement);
-    check(
-      /Overnight:\s*1 session active\s*·\s*\d+ waiting on you\s*·\s*1 unlock/.test(digestPlacement.summary),
-      "unexpected digest summary text",
-      digestPlacement,
-    );
+    });
+    check(leadState.digestCards === 0, "no overnight card may exist after reopen", leadState);
+    check(leadState.cards === 0, "no card may sit above the session list after reopen", leadState);
+    check(leadState.leadHidden !== false, "the sidebar lead host must stay hidden on a configured instance", leadState);
+    check(leadState.leadChildren === 0, "the sidebar lead host must hold no card", leadState);
+    check(leadState.leadBeforeSessions, "the hidden lead host must still sit immediately before #sessions", leadState);
+    check(leadState.sessionRows > 0, "the session list must render after reopen", leadState);
+    await desktopPage.waitForSelector("#sessions .session", { timeout: 20000 });
+    await checkLayout(desktopPage, "step6-sidebar-desktop");
+    await saveShot(desktopPage, "06-reopened-sidebar-desktop.png");
 
-    // Expand digest on desktop and verify session + ledger rows.
-    await desktopPage.click(".restDigestToggle");
-    const digestDetail = await waitFor(() => desktopPage.evaluate(() => {
-      const sessions = [...document.querySelectorAll(".restDigestSession")].map((n) => n.textContent.trim());
-      const ledger = [...document.querySelectorAll(".restDigestLedger")].map((n) => n.textContent.trim());
-      return sessions.length && ledger.length ? { sessions, ledger } : null;
-    }), "expanded digest rows on desktop", 10000, 200);
-    check(digestDetail.sessions.some((s) => s.includes(CANARY_SESSION_NAME)), "digest must list active overnight session", digestDetail);
-    check(digestDetail.ledger.some((l) => l.includes(`Unlocked: ${UNLOCK_REASON}`)), "digest ledger must show unlock with reason", digestDetail);
-    check(digestDetail.ledger.some((l) => l.includes("Returned to rest")), "digest ledger must show return to rest (rearm)", digestDetail);
-
-    await checkLayout(desktopPage, "step6-digest-desktop");
-    await saveShot(desktopPage, "06-digest-expanded-desktop.png");
-
-    // On phone, open sidebar drawer, expand digest, verify, and screenshot.
-    await phonePage.click("#toggleSidebarBtn");
-    await waitFor(() => phonePage.evaluate(() => {
-      const lead = document.querySelector(".restDigestLead");
-      return Boolean(lead && !lead.hidden && lead.querySelector(".restDigestToggle"));
-    }), "digest card on phone sidebar", 15000, 300);
-    await phonePage.click(".restDigestToggle");
-    await phonePage.waitForSelector(".restDigestDetails", { timeout: 10000 });
-    await checkLayout(phonePage, "step6-digest-phone");
-    await saveShot(phonePage, "06-digest-expanded-phone.png");
-
-    // Click session row in digest on desktop -> selects that session and renders overnight transcript!
-    await desktopPage.click(".restDigestSession");
+    // The reopened app is still live: the overnight session still selects and renders.
+    await desktopPage.click("#sessions .session");
     await waitFor(
       () => desktopPage.evaluate((canary) => {
         const el = document.querySelector("#chatInner");
         const active = document.querySelector("#sessions .session.active");
         return Boolean(el && el.innerText.includes(canary) && active);
       }, CANARY_OVERNIGHT),
-      "selecting session from digest row",
+      "selecting the overnight session after reopen",
       20000,
       300,
     );
-    log("Clicking digest session row selected session and rendered overnight reply");
+    log("Selecting the sidebar row after reopen rendered the overnight reply");
 
-    // Dismiss digest -> hides immediately and stays hidden after reload.
-    await desktopPage.click(".restDigestDismiss");
-    await waitFor(() => desktopPage.evaluate(() => {
-      const lead = document.querySelector(".restDigestLead");
-      return Boolean(lead && lead.hidden);
-    }), "digest dismissed immediately", 10000, 200);
+    // Phone: the drawer shows the same card-free list.
+    await phonePage.click("#toggleSidebarBtn");
+    await waitFor(
+      () => phonePage.evaluate(() => {
+        const lead = document.querySelector(".restNoticeLead");
+        return Boolean(lead && document.querySelectorAll("#sessions .session").length > 0);
+      }),
+      "phone sidebar after reopen",
+      15000,
+      300,
+    );
+    const phoneLeadState = await phonePage.evaluate(() => {
+      const lead = document.querySelector(".restNoticeLead");
+      return {
+        leadHidden: lead ? lead.hidden : null,
+        leadChildren: lead ? lead.children.length : null,
+        cards: document.querySelectorAll(".restNotice, .restOffNotice").length,
+        digestCards: document.querySelectorAll(".restDigestLead, .restDigestToggle").length,
+      };
+    });
+    check(phoneLeadState.digestCards === 0, "no overnight card in the phone sidebar", phoneLeadState);
+    check(phoneLeadState.cards === 0 && phoneLeadState.leadChildren === 0, "phone sidebar lead host must hold no card", phoneLeadState);
+    await checkLayout(phonePage, "step6-sidebar-phone");
+    await saveShot(phonePage, "06-reopened-sidebar-phone.png");
 
+    // A reload cannot resurrect it either.
     await desktopPage.reload({ waitUntil: "domcontentloaded" });
     await desktopPage.waitForSelector(".app .topbar", { timeout: 20000 });
     await sleep(1500);
-    const hiddenAfterReload = await desktopPage.evaluate(() => {
-      const lead = document.querySelector(".restDigestLead");
-      return Boolean(lead && lead.hidden);
+    const afterReload = await desktopPage.evaluate(() => {
+      const lead = document.querySelector(".restNoticeLead");
+      return {
+        leadHidden: lead ? lead.hidden : null,
+        leadChildren: lead ? lead.children.length : null,
+        cards: document.querySelectorAll(".restNotice, .restOffNotice").length,
+        digestCards: document.querySelectorAll(".restDigestLead, .restDigestToggle").length,
+      };
     });
-    check(hiddenAfterReload === true, "digest must stay hidden after reload");
+    check(afterReload.digestCards === 0, "no overnight card after reload", afterReload);
+    check(afterReload.cards === 0 && afterReload.leadChildren === 0, "no sidebar card after reload", afterReload);
+    check(digestRequests.length === 0, "the client must never request /api/rest/digest", digestRequests);
 
     report.steps.step6_post_window = {
       pass: true,
-      digest_summary: digestPlacement.summary,
-      digest_sessions: digestDetail.sessions,
-      digest_ledger: digestDetail.ledger,
-      hidden_after_reload: hiddenAfterReload,
+      sidebar_lead: leadState,
+      phone_sidebar_lead: phoneLeadState,
+      sidebar_after_reload: afterReload,
+      digest_requests: digestRequests,
     };
-    log("Step 6 OK: auto-reopen, digest card + ledger, session select, dismiss persistence verified");
+    log("Step 6 OK: auto-reopen, card-free sidebar, overnight session still selectable, no digest request");
 
     await desktopCtx.close();
     await phoneCtx.close();

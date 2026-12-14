@@ -18,7 +18,7 @@ import * as CodoxearRest from "./app_rest.js";
   rest = CodoxearRest.createRestController({
     document, api, isStale: CodoxearApi.apiResponseStale,
     cleanupApp: controller.cleanupActiveApp, renderApp,
-    selectSession: controller.selectSession, resetLock: CodoxearApi.resetRestLock, claimLock: CodoxearApi.claimRestLock,
+    resetLock: CodoxearApi.resetRestLock, claimLock: CodoxearApi.claimRestLock,
     cacheStorage: typeof caches === "undefined" ? null : caches,
   });
   CodoxearApi.setRestLockHandler((state) => rest.showRest(state));

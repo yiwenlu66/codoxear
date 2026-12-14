@@ -10,7 +10,7 @@
 #   3. Automatic lock at window start without reload, 423 gate, empty digest, agent untouched
 #   4. Offline reload during rest window (offline rest screen, zero cache leak)
 #   5. Back online: countdown, short-reason rejection, unlock banner, one-tap rearm, reload durability
-#   6. Automatic reopen after window end, morning digest (session + ledger), select, dismiss persistence
+#   6. Automatic reopen after window end: sidebar carries no card, session still live, no digest request
 #   7. Desktop + 390x844 phone screenshots saved to /tmp/rest-e2e (or CODOXEAR_REST_SCREENSHOTS)
 set -euo pipefail
 

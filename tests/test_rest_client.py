@@ -11,7 +11,7 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8').replace(/export\s*\{[^}]+\};/, '');
 const context = { console, Date, setInterval, clearInterval };
 vm.createContext(context); vm.runInContext(source, context);
-const {upcomingWindow, countdown, bannerState, digestSummary, createRestController, createRestSettingsSection} = vm.runInContext('({upcomingWindow,countdown,bannerState,digestSummary,createRestController,createRestSettingsSection})', context);
+const {upcomingWindow, countdown, bannerState, createRestController, createRestSettingsSection} = vm.runInContext('({upcomingWindow,countdown,bannerState,createRestController,createRestSettingsSection})', context);
 assert.equal(upcomingWindow({enabled:true,upcoming:[[100,200]]},100).end_ts,200);
 assert.equal(upcomingWindow({enabled:true,upcoming:[[100,200]]},200),null);
 assert.equal(upcomingWindow({enabled:false,upcoming:[[100,200]]},150),null);
@@ -19,7 +19,6 @@ assert.equal(countdown(61.1),'1:02'); assert.equal(countdown(-2),'0:00');
 assert.equal(bannerState({phase:'wind_down',next:{start_ts:1800}},0).kind,'wind_down');
 assert.equal(bannerState({phase:'wind_down',next:{start_ts:300}},0).kind,'urgent');
 assert.equal(bannerState({phase:'unlocked',unlock:{reason:'help'}},0).text,'Rest unlocked: help');
-assert.equal(digestSummary({sessions:[{state:'running'},{state:'waiting'}],ledger:[{kind:'unlock'}]}),'Overnight: 2 sessions active · 1 waiting on you · 1 unlock');
 class Node {
  constructor(tag){this.tagName=tag;this.children=[];this.parentNode=null;this.dataset={};this.attrs={};this.value='';this.textContent='';this.isConnected=true;}
  appendChild(c){c.parentNode=this;this.children.push(c);return c;} append(...cs){cs.forEach(c=>this.appendChild(c));}
@@ -28,7 +27,7 @@ class Node {
  setAttribute(k,v){this.attrs[k]=v;} get firstChild(){return this.children[0]||null;}
  get nextSibling(){if(!this.parentNode)return null;const i=this.parentNode.children.indexOf(this);return i>=0?this.parentNode.children[i+1]||null:null;}
 }
-let t=100, interval, calls=[], selected=[], cleaned=0, rendered=0, deleted=0, locked=0, reset=0;
+let t=100, interval, calls=[], cleaned=0, rendered=0, deleted=0, locked=0, reset=0;
 const root=new Node('root'), main=new Node('main'), topbar=new Node('div'), chatWrap=new Node('div'), sidebar=new Node('sidebar'), sessions=new Node('sessions');
 topbar.className='topbar'; chatWrap.className='chatWrap'; main.append(topbar, chatWrap);
 main.querySelector=q=>q==='.topbar'?topbar:null;
@@ -40,7 +39,7 @@ let restFailure = false, staleRest = false;
 let api=async(path,options={})=>{calls.push([path,options]); if(path==='/api/rest' && restFailure) throw Error('offline'); if(path==='/api/rest' && staleRest) return {...rest, stale:true}; if(path==='/api/rest/unlock/request'){rest={...rest,request:{ready_at:105,expires_at:110}};return rest;} if(path==='/api/rest/unlock'){rest={...rest,phase:'unlocked',unlock:{reason:options.body.reason}};return rest;} if(path==='/api/rest/rearm'){rest={...rest,phase:'closed',request:null};return rest;} if(path==='/api/rest/digest')return digest; if(path==='/api/rest/digest/dismiss')return {ok:true}; if(path==='/api/rest')return rest; if(path==='/api/me')return {rest}; throw Error(path);};
 const storeMap = new Map();
 const storage = { getItem: k => storeMap.has(k) ? storeMap.get(k) : null, setItem: (k, v) => storeMap.set(k, String(v)), removeItem: k => storeMap.delete(k) };
-const ctl=createRestController({document,api,isStale:x=>!!x.stale,cleanupApp:()=>cleaned++,renderApp:()=>rendered++,selectSession:id=>selected.push(id),resetLock:()=>reset++,claimLock:()=>locked++,cacheStorage:{delete:()=>{deleted++;return Promise.resolve();}},storage,now:()=>t,setInterval:f=>(interval=f,1),clearInterval:()=>{}});
+const ctl=createRestController({document,api,isStale:x=>!!x.stale,cleanupApp:()=>cleaned++,renderApp:()=>rendered++,resetLock:()=>reset++,claimLock:()=>locked++,cacheStorage:{delete:()=>{deleted++;return Promise.resolve();}},storage,now:()=>t,setInterval:f=>(interval=f,1),clearInterval:()=>{}});
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  ctl.showRest(rest); assert.equal(cleaned,1);assert.equal(deleted,1);assert.equal(locked,1);
@@ -50,8 +49,9 @@ const flush=()=>new Promise(r=>setImmediate(r));
  input.value='urgent';input.oninput(); assert.equal(controls.children[1].disabled,false); await interval(); assert.strictEqual(controls.children[0],input);
  await controls.children[1].onclick();await flush();assert.equal(rendered,1);assert.equal(reset,1);
  let banner=main.children[1];assert.strictEqual(main.children[0],topbar);assert.match(banner.children[0].textContent,/urgent/);
- let lead=sidebar.children[0];assert.equal(lead.hidden,false);let head=lead.children[0].children[0];head.children[0].onclick();lead.children[0].children[1].children[0].onclick();assert.deepEqual(selected,['s1']);
- await lead.children[0].children[0].children[1].onclick();assert.equal(lead.hidden,true);assert.equal(calls.at(-1)[0],'/api/rest/digest/dismiss');
+ // A configured instance shows nothing above the session list: no overnight card, no digest request.
+ let lead=sidebar.children[0];assert.equal(lead.className,'restNoticeLead');assert.equal(lead.hidden,true);assert.equal(lead.children.length,0);
+ assert.equal(calls.some(c=>c[0].startsWith('/api/rest/digest')),false);
  await main.children[1].children[1].onclick();assert.equal(cleaned,2);assert.equal(root.children[0].className,'restScreen');
  await root.children[0].children[0].children[2].children[0].onclick();t=116;await interval();assert.match(root.children[0].children[0].children[3].textContent,/expired/);
  ctl.showRest({...rest,current:{start_ts:100,end_ts:200}},true); assert.equal(root.children[0].children[0].children[2].children[0].textContent,'Reconnect to unlock.');
@@ -67,22 +67,22 @@ const flush=()=>new Promise(r=>setImmediate(r));
  t=550; assert.equal(ctl.showOfflineIfInWindow(), false);
  ctl.showApp({enabled:false,phase:'off'}); t=450; assert.equal(ctl.showOfflineIfInWindow(), false);
  ctl.stop();
- // Explicitly disabled state renders a non-modal lead, even with a late digest.
+ // Explicitly disabled state renders a non-modal lead.
  const offCopy='Rest mode is off. Set CODOXEAR_REST_WINDOW=default in .env and restart to lock this app overnight while your agents keep running.';
  rest={enabled:false,phase:'off'}; ctl.showApp(rest);await flush();
  const latestLead=()=>sidebar.children[sidebar.children.indexOf(sessions)-1];
  let noticeLead=latestLead();assert.equal(noticeLead.hidden,false);
- assert.equal(noticeLead.children[0].className,'restDigest restOffNotice');
+ assert.equal(noticeLead.children[0].className,'restNotice restOffNotice');
  assert.equal(noticeLead.children[0].children[0].children[0].textContent,offCopy);
  assert.notEqual(noticeLead.parentNode,sessions);
  assert.equal(sessions.children.length,0);
  noticeLead.children[0].children[0].children[1].onclick();assert.equal(noticeLead.hidden,true);
  await ctl.refresh();assert.equal(noticeLead.hidden,true);ctl.stop();
- const reload=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},selectSession(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
+ const reload=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
  reload.showApp(rest);await flush();assert.equal(latestLead().hidden,true);reload.stop();
  // Configured state never shows the notice, including on a fresh browser.
- storeMap.clear();rest={enabled:true,phase:'open',window:'00:00-07:00'};digest={show:false};
- const fresh=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},selectSession(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
+ storeMap.clear();rest={enabled:true,phase:'open',window:'00:00-07:00'};digest={show:true,window:{start_ts:0,end_ts:99},sessions:[],ledger:[]};
+ const fresh=createRestController({document,api,isStale:()=>false,cleanupApp(){},renderApp(){},resetLock(){},claimLock(){},storage,now:()=>t,setInterval:()=>1,clearInterval(){}});
  fresh.showApp(rest);await flush();assert.equal(latestLead().hidden,true);fresh.stop();
  // Settings is read-only and refreshes configuration on activation, not a timer.
  const el=(tag,attrs={},children=[])=>{const n=new Node(tag);for(const [k,v] of Object.entries(attrs)){if(k==='text')n.textContent=v;else n.setAttribute(k,v);}n.append(...children);return n;};

@@ -67,16 +67,9 @@ function bannerState(rest, now = Date.now() / 1000) {
     ? { kind: "urgent", text: `Rest in ${minutes} min — send your last instruction` }
     : { kind: "wind_down", text: `Rest starts at ${clock(rest.next.start_ts)} · ${minutes} min` };
 }
-function digestSummary(digest) {
-  const sessions = Array.isArray(digest?.sessions) ? digest.sessions : [];
-  const waiting = sessions.filter((s) => s.state === "waiting").length;
-  const unlocks = (digest?.ledger || []).filter((entry) => entry.kind === "unlock").length;
-  return `Overnight: ${sessions.length} session${sessions.length === 1 ? "" : "s"} active · ${waiting} waiting on you · ${unlocks} unlock${unlocks === 1 ? "" : "s"}`;
-}
-
-function createRestController({ document, api, isStale, cleanupApp, renderApp, selectSession, resetLock, claimLock, cacheStorage, storage = typeof localStorage === "undefined" ? null : localStorage, now = () => Date.now() / 1000, setInterval: every = setInterval, clearInterval: cancel = clearInterval }) {
+function createRestController({ document, api, isStale, cleanupApp, renderApp, resetLock, claimLock, cacheStorage, storage = typeof localStorage === "undefined" ? null : localStorage, now = () => Date.now() / 1000, setInterval: every = setInterval, clearInterval: cancel = clearInterval }) {
   let state = null, timer = null, mounted = false, offline = false, checking = false, lastRefresh = 0, lastAttempt = 0;
-  let host = null, banner = null, digestHost = null, expanded = false, digest = null;
+  let host = null, banner = null, noticeHost = null;
   let generation = 0;
   let noticeDismissed = false;
   try { noticeDismissed = storage?.getItem(NOTICE_DISMISSED_KEY) === "1"; } catch (_) {}
@@ -169,55 +162,25 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
       }
     }, 1000);
   }
-  async function refreshDigest() {
-    const g = generation;
-    try { const data = await api("/api/rest/digest", { cache: "no-store" }); if (g !== generation || isStale(data)) return; digest = data; renderDigest(); }
-    catch (e) { if (g === generation) console.warn("rest digest unavailable", e); }
-  }
-  function renderDigest() {
-    if (!digestHost) return;
-    digestHost.replaceChildren();
-    if (state?.enabled === false) {
-      digestHost.hidden = noticeDismissed;
-      if (noticeDismissed) return;
-      const card = node("div", "restDigest restOffNotice");
-      const head = node("div", "restDigestHead");
-      const text = node("p", "restOffNoticeText", REST_OFF_COPY);
-      const dismiss = node("button", "restDigestDismiss", "×");
-      dismiss.type = "button"; dismiss.setAttribute("aria-label", "Dismiss rest mode notice");
-      dismiss.onclick = () => {
-        noticeDismissed = true;
-        try { storage?.setItem(NOTICE_DISMISSED_KEY, "1"); } catch (_) {}
-        renderDigest();
-      };
-      head.append(text, dismiss); card.appendChild(head); digestHost.appendChild(card);
-      return;
-    }
-    digestHost.hidden = !state?.enabled || !digest?.show;
-    if (digestHost.hidden) return;
-    const card = node("div", "restDigest"); const head = node("div", "restDigestHead");
-    const toggle = node("button", "restDigestToggle", digestSummary(digest)); toggle.type = "button"; toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.onclick = () => { expanded = !expanded; renderDigest(); };
-    const dismiss = node("button", "restDigestDismiss", "×"); dismiss.type = "button"; dismiss.setAttribute("aria-label", "Dismiss overnight digest");
-    dismiss.onclick = async () => {
-      dismiss.disabled = true;
-      try { await api("/api/rest/digest/dismiss", { method: "POST", body: { window_start: digest.window.start_ts } }); digest = null; renderDigest(); }
-      catch (e) { dismiss.disabled = false; dismiss.title = e.message; }
+  // The lead host above the session list carries one thing only: the one-time
+  // setup notice for an instance that has no rest window configured. A
+  // configured instance shows nothing here — the sidebar is the session list.
+  function renderNotice() {
+    if (!noticeHost) return;
+    noticeHost.replaceChildren();
+    noticeHost.hidden = state?.enabled !== false || noticeDismissed;
+    if (noticeHost.hidden) return;
+    const card = node("div", "restNotice restOffNotice");
+    const head = node("div", "restNoticeHead");
+    const text = node("p", "restOffNoticeText", REST_OFF_COPY);
+    const dismiss = node("button", "restNoticeDismiss", "×");
+    dismiss.type = "button"; dismiss.setAttribute("aria-label", "Dismiss rest mode notice");
+    dismiss.onclick = () => {
+      noticeDismissed = true;
+      try { storage?.setItem(NOTICE_DISMISSED_KEY, "1"); } catch (_) {}
+      renderNotice();
     };
-    head.append(toggle, dismiss); card.appendChild(head);
-    if (expanded) {
-      const detail = node("div", "restDigestDetails");
-      for (const session of digest.sessions || []) {
-        const row = node("button", "restDigestSession", `${session.display_name} · ${session.state} · ${clock(session.updated_ts)}`); row.type = "button";
-        row.onclick = () => selectSession(session.session_id); detail.appendChild(row);
-      }
-      for (const entry of digest.ledger || []) {
-        const label = entry.kind === "unlock" ? `Unlocked: ${entry.reason || ""}` : entry.kind === "server_start" ? "Server restarted during rest" : entry.kind === "clock_back" ? "Clock moved back" : entry.kind === "rearm" ? "Returned to rest" : entry.kind === "unlock_request" ? "Unlock requested" : "";
-        if (label) detail.appendChild(node("div", "restDigestLedger", `${clock(entry.ts)} · ${label}`));
-      }
-      card.appendChild(detail);
-    }
-    digestHost.appendChild(card);
+    head.append(text, dismiss); card.appendChild(head); noticeHost.appendChild(card);
   }
   function renderBanner() {
     if (!banner) return;
@@ -238,10 +201,9 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
       const next = await api("/api/rest", { cache: "no-store", timeoutMs: 5000 });
       if (g !== generation) return;
       if (isStale(next)) { if (boundary) showRest(state, true); return; }
-      const previous = state?.phase; state = next; lastRefresh = now(); writeSchedule(storage, next);
+      state = next; lastRefresh = now(); writeSchedule(storage, next);
       if (next.phase === "closed") { showRest(next); return; }
-      renderBanner(); renderDigest();
-      if ((previous === "closed" || previous === "unlocked") && next.phase !== previous) void refreshDigest();
+      renderBanner(); renderNotice();
     } catch (_) { if (g === generation && boundary) showRest(state, true); }
     finally { checking = false; }
   }
@@ -251,8 +213,8 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
     mounted = true; banner = node("div", "restBanner"); banner.hidden = true;
     const topbar = typeof main.querySelector === "function" ? main.querySelector(".topbar") : null;
     main.insertBefore(banner, topbar ? topbar.nextSibling : main.firstChild);
-    digestHost = node("div", "restDigestLead"); digestHost.hidden = true; sessions.parentNode.insertBefore(digestHost, sessions);
-    renderBanner(); renderDigest(); void refreshDigest(); lastRefresh = now();
+    noticeHost = node("div", "restNoticeLead"); noticeHost.hidden = true; sessions.parentNode.insertBefore(noticeHost, sessions);
+    renderBanner(); renderNotice(); lastRefresh = now();
     timer = every(() => {
       if (!mounted) return;
       renderBanner();
@@ -265,4 +227,4 @@ function createRestController({ document, api, isStale, cleanupApp, renderApp, s
   }
   return Object.freeze({ showRest, showApp, showOfflineIfInWindow, stop, refresh });
 }
-export { upcomingWindow, countdown, bannerState, digestSummary, createRestController, createRestSettingsSection };
+export { upcomingWindow, countdown, bannerState, createRestController, createRestSettingsSection };
