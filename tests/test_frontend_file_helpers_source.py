@@ -136,9 +136,6 @@ def eval_file_helpers_real_order() -> dict:
           attachmentStemFallback: helpers.attachmentSafeStem("$$$"),
           attachmentExtUpper: helpers.attachmentExtensionLower("Photo.HEIC"),
           attachmentExtNone: helpers.attachmentExtensionLower("README"),
-          attachmentHeicType: helpers.attachmentIsLikelyHeic({{ type: "image/heif", name: "x.bin" }}),
-          attachmentHeicExt: helpers.attachmentIsLikelyHeic({{ type: "", name: "x.HEIC" }}),
-          attachmentHeicNo: helpers.attachmentIsLikelyHeic({{ type: "image/jpeg", name: "x.jpg" }}),
           attachmentImageType: helpers.attachmentLooksLikeImage({{ type: "image/svg+xml", name: "x.txt" }}),
           attachmentImageExt: helpers.attachmentLooksLikeImage({{ type: "", name: "x.webp" }}),
           attachmentImageNo: helpers.attachmentLooksLikeImage({{ type: "application/pdf", name: "x.pdf" }}),
@@ -256,9 +253,6 @@ class TestFrontendFileHelpersSource(unittest.TestCase):
         self.assertEqual(result["attachmentStemFallback"], "_")
         self.assertEqual(result["attachmentExtUpper"], "heic")
         self.assertEqual(result["attachmentExtNone"], "")
-        self.assertTrue(result["attachmentHeicType"])
-        self.assertTrue(result["attachmentHeicExt"])
-        self.assertFalse(result["attachmentHeicNo"])
         self.assertTrue(result["attachmentImageType"])
         self.assertTrue(result["attachmentImageExt"])
         self.assertFalse(result["attachmentImageNo"])

@@ -126,7 +126,7 @@ import * as CodoxearWiring from "./app_wiring.js";
       normalizeDraftFilePath, filePickerSectionLabel,
       duplicateFilePickerPaths, rawByteDuplicatePaths, filePickerIdentityHint, filePickerTitle,
       dataTransferHasFiles, extractFilesFromClipboardData, extractFilesFromDropData, safeAttachmentStem,
-      isLikelyHeic, looksLikeImage, b64FromBytes, codoxearFilePicker, codoxearFileViewer,
+      looksLikeImage, b64FromBytes, codoxearFilePicker, codoxearFileViewer,
       codoxearFileEditor, normalizeLineNumber, parseLocalFileRef,
       isPreviewableFilePath, isPreviewableFileKind, markdownPreviewHtml, chatMarkdownHtmlCached, iconSvg,
       cleanupActiveApp, renderLogin, setActiveAppCleanup, clearActiveAppCleanup, onAppCleanup, onAppAuthenticated
@@ -828,7 +828,6 @@ import * as CodoxearWiring from "./app_wiring.js";
           handleAppAuthLoss: handleAppAuthLoss,
           helpViewer: helpViewer,
           imgInput: imgInput,
-          isLikelyHeic: isLikelyHeic,
           isModalTargetOpen: isModalTargetOpen,
           isTextEntryElement: isTextEntryElement,
           jumpBtn: jumpBtn,

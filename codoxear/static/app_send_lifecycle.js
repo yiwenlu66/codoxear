@@ -31,7 +31,7 @@
       ATTACH_UPLOAD_MAX_BYTES, AbortController, EventSource, $, addAppEvent, api, apiResponseStale, attachBtn, b64FromBytes, chatInner, codoxearAttachments, codoxearMessageFlow, composer,
       confirmApp, chooseApp, dataTransferHasFiles, document, el,
       extractFilesFromClipboardData, extractFilesFromDropData, fmtBytes, handleAppAuthLoss,
-      imgInput, isLikelyHeic, looksLikeImage, navigator, networkStatus,
+      imgInput, looksLikeImage, navigator, networkStatus,
       resizeComposer, resolveAppUrl, restoreUndeliveredDraft, reviewCommentsStore, restateStage,
       safeAttachmentStem, sessionHasOrphanQueueRecovery, sessionHasUnknownSend, sessionIsOrphanRecovery, sessionLaunchFailed, setTimeout, setToast,
       textarea, window, wiring
@@ -71,7 +71,6 @@ attachmentsController = codoxearAttachments.createAttachmentsController(wiring.c
   el,
   fmtBytes,
   safeAttachmentStem,
-  isLikelyHeic,
   looksLikeImage,
   b64FromBytes,
   dataTransferHasFiles,

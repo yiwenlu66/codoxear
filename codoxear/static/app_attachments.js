@@ -65,7 +65,6 @@
     const el = requireFunction(options.el, "el");
     const fmtBytes = requireFunction(options.fmtBytes, "fmtBytes");
     const safeAttachmentStem = requireFunction(options.safeAttachmentStem, "safeAttachmentStem");
-    const isLikelyHeic = requireFunction(options.isLikelyHeic, "isLikelyHeic");
     const looksLikeImage = requireFunction(options.looksLikeImage, "looksLikeImage");
     requireFunction(options.b64FromBytes, "b64FromBytes"); // Legacy DI contract; binary uploads need no base64 copy.
     const dataTransferHasFiles = requireFunction(options.dataTransferHasFiles, "dataTransferHasFiles");
@@ -80,6 +79,13 @@
     let stagedAttachments = [];
     let pendingUploads = [];
     const localThumbs = new Map();
+    // Object URLs whose own <img> reported a decode failure. A thumbnail is a
+    // rendering of the file's bytes, so the browser is the only authority on
+    // whether it can draw them (Chrome cannot decode HEIC/HEIF; Safari can),
+    // and an error is its verdict: the chip drops the image and stops asking,
+    // because a broken box claims the file is damaged when it merely is not a
+    // format this browser renders.
+    const unrenderableThumbs = new Set();
     const freshIds = new Set();
     let composerDragDepth = 0;
     const globalSetTimeout = typeof setTimeout === "function" ? setTimeout : null;
@@ -132,6 +138,7 @@
     }
 
     function revokeThumbUrl(url) {
+      if (url) unrenderableThumbs.delete(url);
       if (!url || !objectUrlApi || typeof objectUrlApi.revokeObjectURL !== "function") return;
       try {
         objectUrlApi.revokeObjectURL(url);
@@ -333,6 +340,16 @@
       else chip.removeAttribute("data-failed");
     }
 
+    function appendThumb(chip, url) {
+      if (!url || unrenderableThumbs.has(url)) return;
+      const img = el("img", { class: "stagedAttachmentThumb", src: url, alt: "" });
+      img.onerror = () => {
+        unrenderableThumbs.add(url);
+        img.remove();
+      };
+      chip.appendChild(img);
+    }
+
     function renderPendingChip(entry) {
       const phaseText = pendingPhaseLabel(entry);
       const chip = el("div", {
@@ -341,7 +358,7 @@
         title: entry.failed ? entry.failReason || "upload failed" : `${entry.name} · ${phaseText}`,
       });
       chip.setAttribute("data-upload-key", entry.key);
-      if (entry.thumbUrl) chip.appendChild(el("img", { class: "stagedAttachmentThumb", src: entry.thumbUrl, alt: "" }));
+      appendThumb(chip, entry.thumbUrl);
       chip.appendChild(el("span", { class: "stagedAttachmentName", text: middleEllipsis(entry.name) }));
       chip.appendChild(el("span", { class: "stagedAttachmentPhase", text: phaseText }));
       syncPendingChipContent(chip, entry);
@@ -425,8 +442,7 @@
       for (const item of stagedAttachments) {
         const chip = el("div", { class: "stagedAttachmentChip", title: attachmentIdentityText(item) });
         if (freshIds.has(item.id)) chip.setAttribute("data-fresh", "1");
-        const thumbUrl = localThumbs.get(item.id) || "";
-        if (thumbUrl) chip.appendChild(el("img", { class: "stagedAttachmentThumb", src: thumbUrl, alt: "" }));
+        appendThumb(chip, localThumbs.get(item.id) || "");
         const name = item.display_name || item.filename || "file";
         chip.appendChild(el("span", { class: "stagedAttachmentName", text: middleEllipsis(name) }));
         chip.appendChild(el("span", { class: "stagedAttachmentMeta", text: fmtBytes(item.size || 0) }));
@@ -651,21 +667,34 @@
       throw new Error("server is still processing; retry to check again");
     }
 
+    // Shrinking is a size remedy, never a format conversion. A file over the
+    // cap is re-encoded to JPEG only in an attempt to fit; HEIC rides the raw
+    // path, because the browser cannot decode it (Chrome: img.decode ->
+    // EncodingError, createImageBitmap -> InvalidStateError) and the server
+    // takes arbitrary bytes. A transcode that cannot decode the source leaves
+    // the cap as the real, unavoidable blocker, so it reports the size.
     async function prepareUpload(entry) {
       if (entry.blob) return;
       let blob = entry.file;
-      if (looksLikeImage(blob) && (blob.size > uploadMaxBytes || isLikelyHeic(blob))) {
+      if (looksLikeImage(blob) && blob.size > uploadMaxBytes) {
         entry.phase = "compressing";
         renderStagedAttachments();
-        const name = `${safeAttachmentStem(entry.name)}.jpg`;
-        for (const attempt of [
-          { maxDim: 2048, quality: 0.86 }, { maxDim: 1600, quality: 0.82 },
-          { maxDim: 1600, quality: 0.72 }, { maxDim: 1280, quality: 0.68 }, { maxDim: 1280, quality: 0.58 },
-        ]) {
-          blob = await toJpegBlob(entry.file, attempt);
-          if (blob.size <= uploadMaxBytes) break;
+        try {
+          for (const attempt of [
+            { maxDim: 2048, quality: 0.86 }, { maxDim: 1600, quality: 0.82 },
+            { maxDim: 1600, quality: 0.72 }, { maxDim: 1280, quality: 0.68 }, { maxDim: 1280, quality: 0.58 },
+          ]) {
+            blob = await toJpegBlob(entry.file, attempt);
+            if (blob.size <= uploadMaxBytes) break;
+          }
+        } catch (_) {
+          // The decode failure is not the user's problem; the cap is. An
+          // undecodable image over the cap cannot be shrunk and cannot be sent.
+          throw new Error(`file too large (max ${fmtBytes(uploadMaxBytes)})`);
         }
-        entry.name = name;
+        // The name only takes the JPEG stem when a JPEG actually replaced the
+        // source bytes; a shrink that never fit keeps the original identity.
+        if (blob !== entry.file) entry.name = `${safeAttachmentStem(entry.name)}.jpg`;
       }
       if (!blob || blob.size > uploadMaxBytes) throw new Error(`file too large (max ${fmtBytes(uploadMaxBytes)})`);
       entry.blob = blob;
@@ -821,7 +850,7 @@
         sessionId, file, blob: null,
         name: file.name || (source === "paste" ? pastedFileName(file, index, seed) : "file"),
         size: Number(file.size) || 0,
-        phase: looksLikeImage(file) && (file.size > uploadMaxBytes || isLikelyHeic(file)) ? "compressing" : "uploading",
+        phase: looksLikeImage(file) && file.size > uploadMaxBytes ? "compressing" : "uploading",
         progress: null, chipKey: "",
         done: false, failed: false, unknown: false, submitted: false, failReason: "", canceled: false,
         cancelRequested: false, canceling: false, working: false,

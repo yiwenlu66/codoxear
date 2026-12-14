@@ -423,12 +423,6 @@ function listFromFilesField(val) {
     return dot >= 0 ? s.slice(dot + 1).toLowerCase() : "";
   }
 
-  function attachmentIsLikelyHeic(file) {
-    const t = String(file && file.type ? file.type : "").toLowerCase();
-    const e = attachmentExtensionLower(file && file.name ? file.name : "");
-    return t.includes("heic") || t.includes("heif") || e === "heic" || e === "heif";
-  }
-
   function attachmentLooksLikeImage(file) {
     const t = String(file && file.type ? file.type : "").toLowerCase();
     if (t.startsWith("image/")) return true;
@@ -445,4 +439,4 @@ function listFromFilesField(val) {
     return btoaFunc(bin);
   }
 
-export { listFromFilesField, listFromFileRecords, stripPathLocationSuffix, isTextFileKind, isDiffableFileKind, isPreviewableFileKind, isPreviewableFilePath, MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, blockedFileMessage, formatPriorityOffset, fileMediaPreviewErrorText, fileSearchScore, normalizeDraftFilePath, filePickerFoldedSearchText, filePickerOriginalRangeForFolded, filePickerMatchRanges, filePickerMatchRangesForQuery, filePickerCandidateScore, compareFilePickerEntries, normalizeFileCandidateSource, filePickerSectionLabel, duplicateFilePickerPaths, rawByteDuplicatePaths, filePickerIdentityHint, filePickerTitle, positionAfterInsertedText, fileEditorDeleteCommandForKey, dataTransferHasFiles, extractFilesFromClipboardData, extractFilesFromDropData, attachmentSafeStem, attachmentExtensionLower, attachmentIsLikelyHeic, attachmentLooksLikeImage, bytesToBase64 };
+export { listFromFilesField, listFromFileRecords, stripPathLocationSuffix, isTextFileKind, isDiffableFileKind, isPreviewableFileKind, isPreviewableFilePath, MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, blockedFileMessage, formatPriorityOffset, fileMediaPreviewErrorText, fileSearchScore, normalizeDraftFilePath, filePickerFoldedSearchText, filePickerOriginalRangeForFolded, filePickerMatchRanges, filePickerMatchRangesForQuery, filePickerCandidateScore, compareFilePickerEntries, normalizeFileCandidateSource, filePickerSectionLabel, duplicateFilePickerPaths, rawByteDuplicatePaths, filePickerIdentityHint, filePickerTitle, positionAfterInsertedText, fileEditorDeleteCommandForKey, dataTransferHasFiles, extractFilesFromClipboardData, extractFilesFromDropData, attachmentSafeStem, attachmentExtensionLower, attachmentLooksLikeImage, bytesToBase64 };

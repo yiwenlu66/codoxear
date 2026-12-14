@@ -144,7 +144,7 @@ def run_controller_harness() -> dict[str, Any]:
           sessionHasOrphanQueueRecovery: () => false, api: async () => ({{}}), setToast: noop,
           handleAppAuthLoss: noop, refreshSessions: async () => {{}}, setPollFastUntilMs: noop, kickPoll: noop,
           resizeComposer: noop, getTray: () => node(), el: () => node(), fmtBytes: (n) => `${{n}} B`,
-          safeAttachmentStem: (name) => name, isLikelyHeic: () => false, looksLikeImage: () => false,
+          safeAttachmentStem: (name) => name, looksLikeImage: () => false,
           b64FromBytes: () => "", dataTransferHasFiles: () => false,
           extractFilesFromClipboardData: () => [], extractFilesFromDropData: () => [],
           addEventListener: (target, type, handler) => target.addEventListener(type, handler), uploadMaxBytes: 1024,

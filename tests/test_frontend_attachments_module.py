@@ -142,7 +142,7 @@ def run_attachments(body: str) -> dict:
           setPollFastUntilMs: (value) => pollCalls.push(["fast", value]), kickPoll: (value) => pollCalls.push(["kick", value]),
           resizeComposer: () => pollCalls.push("resize"), getTray: () => tray, el,
           fmtBytes: (bytes) => `${{bytes}} B`, safeAttachmentStem: (name) => name,
-          isLikelyHeic: () => false, looksLikeImage: (file) => String(file && file.type || "").startsWith("image/"),
+          looksLikeImage: (file) => String(file && file.type || "").startsWith("image/") || /\\.(png|jpe?g|webp|gif|bmp|svg|avif|heic|heif)$/i.test(String(file && file.name || "")),
           b64FromBytes: (bytes) => Buffer.from(bytes).toString("base64"),
           dataTransferHasFiles: () => false, extractFilesFromClipboardData: () => [], extractFilesFromDropData: () => [],
           addEventListener: (target, type, handler) => target.addEventListener(type, handler),
@@ -590,3 +590,99 @@ def test_discard_clears_the_server_list_and_keeps_the_local_copy_in_sync() -> No
     assert result["calls"] == [{"path": "/api/sessions/sid/attachments/clear", "body": {}}]
     assert result["staged"] == []
     assert result["row"] == {"revision": 5, "pending": False}
+
+
+def test_heic_attachment_uploads_its_own_bytes_without_a_transcode_phase() -> None:
+    """A format this browser cannot decode is still a file the server takes.
+    The upload must carry the original bytes, and no phase may claim a
+    conversion: the browser's own decode APIs cannot read HEIC, so a transcode
+    was a hard failure on a file that uploads fine as-is."""
+    result = run_attachments(
+        """
+        const payload = new Uint8Array([0, 0, 0, 28, 102, 116, 121, 112, 104, 101, 105, 120]);
+        const file = { name: "photo.HEIC", size: payload.length, type: "", arrayBuffer: async () => payload.buffer };
+        const staging = controller.stageFiles([file], { sid: "sid", source: "picker" });
+        const pendingPhase = tray.children[0].getAttribute("data-phase");
+        staging.then((staged) => {
+          process.stdout.write(JSON.stringify({
+            staged,
+            upload: apiCalls[0],
+            pendingPhase,
+            toasts,
+          }));
+        });
+        """
+    )
+    assert result["upload"]["path"] == "/api/sessions/sid/inject_file"
+    assert result["upload"]["rawName"] == "photo.HEIC"
+    assert result["upload"]["headers"]["X-Codoxear-Filename"] == "photo.HEIC"
+    assert result["upload"]["headers"]["Content-Type"] == "application/octet-stream"
+    assert result["upload"]["headers"]["X-Codoxear-Upload-Id"]
+    assert "body" not in result["upload"]
+    assert result["staged"] is True
+    assert result["pendingPhase"] == "uploading"
+    assert result["toasts"][-1] == "file staged"
+
+
+def test_over_cap_undecodable_image_reports_the_size_cap_not_a_decode_error() -> None:
+    """An image over the cap that this browser cannot decode has exactly one
+    blocker: the size cap. The chip must name it instead of surfacing a decode
+    error the user can neither act on nor understand."""
+    result = run_attachments(
+        """
+        const file = { name: "IMG_3389.HEIC", size: 4096, type: "", arrayBuffer: async () => new ArrayBuffer(4096) };
+        controller.stageFiles([file], { sid: "sid", source: "picker" }).then((staged) => {
+          const chip = tray.children[0];
+          const phaseNode = chip.children.find((child) => child.className === "stagedAttachmentPhase");
+          process.stdout.write(JSON.stringify({
+            staged,
+            uploads: apiCalls.length,
+            failed: chip.getAttribute("data-failed"),
+            label: phaseNode.textContent,
+            toasts,
+          }));
+        });
+        """
+    )
+    assert result["staged"] is False
+    assert result["uploads"] == 0
+    assert result["failed"] == "1"
+    assert result["label"] == "compressing: file too large (max 1024 B)"
+    assert result["toasts"] == ["attach error: IMG_3389.HEIC: file too large (max 1024 B)"]
+
+
+def test_a_thumbnail_the_browser_cannot_decode_is_dropped_instead_of_showing_a_broken_box() -> None:
+    """The browser is the only authority on what it can draw. A format it
+    decodes (HEIC on Safari) keeps its thumbnail; one it cannot reports an
+    <img> error, and that verdict removes the image for good — including after
+    the pending chip becomes the staged chip."""
+    result = run_attachments(
+        """
+        apiImpl = async () => ({ ok: true, attachment: { id: "att-heic" }, attachments: [
+          { id: "att-heic", display_name: "photo.HEIC", filename: "photo.HEIC", size: 12, created_ts: 3 },
+        ] });
+        const payload = new Uint8Array([0, 0, 0, 28, 102, 116, 121, 112, 104, 101, 105, 120, 1]);
+        const file = { name: "photo.HEIC", size: payload.length, type: "", arrayBuffer: async () => payload.buffer };
+        const staging = controller.stageFiles([file], { sid: "sid", source: "picker" });
+        const pendingChip = tray.children[0];
+        const thumb = pendingChip.children.find((child) => child.className === "stagedAttachmentThumb");
+        thumb.onerror();
+        staging.then((staged) => {
+          const stagedChip = tray.children[0];
+          controller.setStagedAttachments([{ id: "att-heic", display_name: "photo.HEIC", size: 13, created_ts: 3 }]);
+          const rerendered = tray.children[0];
+          process.stdout.write(JSON.stringify({
+            staged,
+            pendingThumbSrc: thumb.getAttribute("src"),
+            stagedClasses: stagedChip.children.map((child) => child.className),
+            rerenderedClasses: rerendered.children.map((child) => child.className),
+            toasts,
+          }));
+        });
+        """
+    )
+    assert result["staged"] is True
+    assert result["pendingThumbSrc"] == "blob:thumb-photo.HEIC"
+    assert result["stagedClasses"] == ["stagedAttachmentName", "stagedAttachmentMeta", "stagedAttachmentRemove"]
+    assert result["rerenderedClasses"] == ["stagedAttachmentName", "stagedAttachmentMeta", "stagedAttachmentRemove"]
+    assert result["toasts"][-1] == "file staged"

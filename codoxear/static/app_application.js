@@ -505,10 +505,6 @@ const global = window;
         return CodoxearFileHelpers.attachmentSafeStem(name);
       }
 
-      function isLikelyHeic(file) {
-        return CodoxearFileHelpers.attachmentIsLikelyHeic(file);
-      }
-
       function looksLikeImage(file) {
         return CodoxearFileHelpers.attachmentLooksLikeImage(file);
       }
@@ -618,7 +614,7 @@ const global = window;
         normalizeDraftFilePath, filePickerSectionLabel,
         duplicateFilePickerPaths, rawByteDuplicatePaths, filePickerIdentityHint, filePickerTitle,
         dataTransferHasFiles, extractFilesFromClipboardData, extractFilesFromDropData, safeAttachmentStem,
-        isLikelyHeic, looksLikeImage, b64FromBytes, codoxearFilePicker: CodoxearFilePicker, codoxearFileViewer: CodoxearFileViewer,
+        looksLikeImage, b64FromBytes, codoxearFilePicker: CodoxearFilePicker, codoxearFileViewer: CodoxearFileViewer,
         codoxearFileEditor: CodoxearFileEditor, normalizeLineNumber, parseLocalFileRef,
         isPreviewableFilePath, isPreviewableFileKind, markdownPreviewHtml, chatMarkdownHtmlCached, iconSvg,
         cleanupActiveApp, renderLogin,
