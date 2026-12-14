@@ -708,12 +708,18 @@ for f in files:
     );
     log("Selecting the sidebar row after reopen rendered the overnight reply");
 
-    // Phone: the drawer shows the same card-free list.
-    await phonePage.click("#toggleSidebarBtn");
+    // Phone: open the drawer and verify the same card-free list in the viewport
+    // the phone actually uses (a closed drawer keeps the DOM, so the screenshot
+    // has to show the surface, not just its nodes).
+    if (!await phonePage.evaluate(() => document.body.classList.contains("sidebar-open"))) {
+      await phonePage.click("#toggleSidebarBtn");
+    }
     await waitFor(
       () => phonePage.evaluate(() => {
         const lead = document.querySelector(".restNoticeLead");
-        return Boolean(lead && document.querySelectorAll("#sessions .session").length > 0);
+        const drawer = document.querySelector(".sidebar");
+        return Boolean(lead && drawer && Math.abs(drawer.getBoundingClientRect().left) < 1
+          && document.querySelectorAll("#sessions .session").length > 0);
       }),
       "phone sidebar after reopen",
       15000,
