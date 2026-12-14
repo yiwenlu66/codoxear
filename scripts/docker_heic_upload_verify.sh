@@ -49,7 +49,7 @@ if ! (cd "$root/source" && npx --yes esbuild codoxear/static/app.js --bundle --f
 fi
 docker run -d --name "$container" -p "127.0.0.1:${port}:19881" \
   -e HOME=/tmp/heic-home -e PYTHONPATH=/workspace -e PYTHONDONTWRITEBYTECODE=1 \
-  -e CODEX_WEB_PASSWORD=heic-verify-password -e CODEX_WEB_HOST=127.0.0.1 -e CODEX_WEB_PORT=19882 \
+  -e CODEX_WEB_PASSWORD=heic-verify-password -e CODEX_WEB_HOST=127.0.0.1 -e CODEX_WEB_PORT=19881 \
   -e CODEX_WEB_DISCOVER_MIN_INTERVAL_SECONDS=0.1 \
   -e CODEX_WEB_ATTACH_MAX_BYTES="$attach_cap" \
   -v "$root/source:/workspace:ro" -w /workspace "$image" sh -c '
