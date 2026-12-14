@@ -8,7 +8,7 @@ const loader = fileURLToPath(new URL('./mock_oar_loader.mjs', import.meta.url));
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 function start(t, env = {}) {
   const child = spawn(process.execPath, ['--experimental-loader', loader, bridge], {
-    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, CODOXEAR_OAR_INTERCOM: '0', CODOXEAR_OAR_INTERCOM_NO_SPAWN: '1', ...env },
   });
   const messages = [], invalid = [];
   let buffer = '', stderr = '';
@@ -262,3 +262,23 @@ test('list_models reports runtime and capability unsupported results', async t =
   missing.send({ t: 'dispose' });
   assert.equal((await missing.exited).code, 0);
 });
+
+test('set_name has a stable accepted control envelope even when intercom is disabled', async t => {
+  const b = start(t); await b.open();
+  for (const [seq, name] of [[20, 'renamed'], [21, '']]) {
+    b.send({ t: 'set_name', seq, name });
+    assert.deepEqual(await b.wait(m => m.reqSeq === seq), { t: 'control', reqSeq: seq, outcome: 'accepted', seq: 0 });
+  }
+  b.send({ t: 'dispose' }); assert.equal((await b.exited).code, 0);
+  const options = JSON.parse(b.stderr().split('\n').find(line => line.startsWith('mock session options: ')).slice('mock session options: '.length));
+  assert.equal(options.mcpServers, undefined);
+});
+
+for (const command of [{ t: 'set_name', seq: 1, name: 5 }, { t: 'set_name', seq: 1.2, name: 'name' },
+  { t: 'set_name', seq: Number.MAX_SAFE_INTEGER + 1, name: 'name' }]) {
+  test(`set_name validates name and safe sequence: ${JSON.stringify(command)}`, async t => {
+    const b = start(t); await b.open(); b.send(command);
+    assert.equal((await b.wait(m => m.t === 'error')).fatal, true);
+    assert.equal((await b.exited).code, 1);
+  });
+}

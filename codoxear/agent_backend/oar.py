@@ -25,6 +25,10 @@ OAR_RUNTIME_SPECS = [
     {"id": "qwen", "label": "Qwen", "binary": "qwen"},
 ]
 OAR_SUPPORTED_RUNTIMES = tuple(spec["id"] for spec in OAR_RUNTIME_SPECS)
+# Bridge-stamped origins of a turn that no human typed (an intercom delivery,
+# an automation trigger). The turn is real agent work, but its input is not a
+# request the user would restate.
+OAR_INTERNAL_ORIGIN_KINDS = ("notification", "automation")
 
 
 class OarBackend(AgentBackend):
@@ -123,6 +127,9 @@ class OarBackend(AgentBackend):
                 return None
         else:
             return None
+        origin = obj.get("origin")
+        if event.get("role") == "user" and isinstance(origin, dict) and origin.get("kind") in OAR_INTERNAL_ORIGIN_KINDS:
+            event["agent_internal_delivery"] = True
         if isinstance(obj.get("ts"), (int, float)) and not isinstance(obj.get("ts"), bool):
             event["ts"] = obj["ts"]
         return event

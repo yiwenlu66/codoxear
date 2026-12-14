@@ -5,7 +5,7 @@ from codoxear.message_routes import _line_may_hold_user_row, _read_last_user_req
 from codoxear.rollout_chat_batch import _extract_chat_events
 from codoxear.rollout_chat_events import _sidebar_conversation_ts, _single_chat_event
 from codoxear.rollout_delivery import _extract_delivery_messages
-from codoxear.rollout_idle import _analyze_log_chunk
+from codoxear.rollout_idle import _analyze_log_chunk, _compute_idle_from_log
 from codoxear.transcript_search import session_log_paths_for_search
 from codoxear.activity_peek import format_tool_label, scan_window_activity
 
@@ -35,6 +35,77 @@ def test_oar_chat_projection():
         assert _single_chat_event(row(kind)) == {"role": "system", "kind": "compaction", "ts": 123.0, "message_id": "compaction:oar-12"}
     for kind in ("tool_call_started", "reasoning", "turn_active"):
         assert _single_chat_event(row(kind)) is None
+
+
+INTERCOM_ORIGIN = {"kind": "notification", "source": "intercom"}
+
+
+def test_oar_internal_origin_marks_only_user_rows_as_agent_internal_delivery():
+    intercom = {**row("turn_started", requestId="ic-1", input="**From worker-b**: ping"), "origin": INTERCOM_ORIGIN}
+    assert _single_chat_event(intercom) == {
+        "role": "user",
+        "text": "**From worker-b**: ping",
+        "ts": 123.0,
+        "message_id": "oar-user-ic-1",
+        "agent_internal_delivery": True,
+    }
+    automation = {**row("user_message", input="nightly check"), "origin": {"kind": "automation"}}
+    assert _single_chat_event(automation)["agent_internal_delivery"] is True
+    # A human turn, explicitly or by omission, is the user's own request.
+    for origin in ({"kind": "user"}, None, "notification", {"source": "intercom"}):
+        typed = row("turn_started", requestId="h-1", input="typed")
+        if origin is not None:
+            typed["origin"] = origin
+        assert "agent_internal_delivery" not in _single_chat_event(typed)
+    # The flag is a property of user input only; the reply stays a normal reply.
+    reply = {**row("text_delta", text="pong"), "origin": INTERCOM_ORIGIN}
+    assert _single_chat_event(reply) == {"role": "assistant", "text": "pong", "ts": 123.0, "message_id": "oar-12"}
+
+
+def test_oar_intercom_turn_is_busy_rendered_and_skipped_by_restate(tmp_path):
+    human = {**row("turn_started", requestId="h-1", input="Fix the flaky test"), "seq": 1, "ts": 10.0}
+    human_reply = {**row("text_delta", text="Fixed."), "seq": 2, "ts": 11.0}
+    human_end = {**row("turn_ended", outcome={"kind": "completed"}), "seq": 3, "ts": 12.0}
+    intercom = {**row("turn_started", requestId="ic-1", input="**From worker-b**: rerun it"), "seq": 4, "ts": 20.0,
+                "origin": INTERCOM_ORIGIN}
+    working = {**row("tool_call_started", callId="c1", tool="run_command"), "seq": 5, "ts": 21.0}
+    intercom_end = {**row("turn_ended", outcome={"kind": "completed"}), "seq": 6, "ts": 22.0}
+
+    # The agent genuinely works an intercom turn: it opens busy and closes on turn_ended.
+    open_chunk = [intercom, working]
+    assert _analyze_log_chunk(open_chunk)[-1].turn_open is True
+    assert _analyze_log_chunk([intercom, working, intercom_end])[-1].turn_open is False
+    log = tmp_path / "oar.jsonl"
+    log.write_text("".join(json.dumps(r) + "\n" for r in [human, human_reply, human_end, intercom, working]), encoding="utf-8")
+    assert _compute_idle_from_log(log) is False
+
+    # Restate quotes the human request, not the delivery that came after it.
+    found, _stats = _read_last_user_request([log], skip_prefix="")
+    assert found is not None and found["text"] == "Fix the flaky test"
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(intercom_end) + "\n")
+    assert _compute_idle_from_log(log) is True
+
+    # The delivery still renders for the reader.
+    events, _counts, flags, _diag = _extract_chat_events([human, human_reply, human_end, intercom, working, intercom_end])
+    assert [(e["role"], e["text"], e.get("agent_internal_delivery", False)) for e in events] == [
+        ("user", "Fix the flaky test", False),
+        ("assistant", "Fixed.", False),
+        ("user", "**From worker-b**: rerun it", True),
+    ]
+    assert flags["turn_start"] is True and flags["turn_end"] is True
+
+
+def test_oar_session_name_rows_are_not_chat_and_do_not_move_turn_state(tmp_path):
+    name_row = {"type": "oar_session_name", "ts": 30.0, "name": "worker-a"}
+    assert _single_chat_event(name_row) is None
+    started = {**row("turn_started", input="go"), "ts": 10.0}
+    assert _analyze_log_chunk([started, name_row])[-1].turn_open is True
+    ended = {**row("turn_ended", outcome={"kind": "completed"}), "ts": 11.0}
+    log = tmp_path / "oar.jsonl"
+    log.write_text("".join(json.dumps(r) + "\n" for r in [started, ended, name_row]), encoding="utf-8")
+    assert _compute_idle_from_log(log) is True
+    assert _sidebar_conversation_ts(name_row) is None
 
 
 def test_oar_ignores_subagent_events():

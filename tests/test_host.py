@@ -113,8 +113,9 @@ class HostSocketTests(unittest.TestCase):
         idle = self.wait_state(lambda value: value["state"] == "IDLE")
         self.assertEqual(idle["token"], {"input": 100, "output": 20, "cacheRead": 30, "reasoning": 4})
         self.assertEqual(call(self.sock, {"cmd": "tail"}), {"tail": ""})
-        for command in ("keys", "settings", "name"):
+        for command in ("keys", "settings"):
             self.assertEqual(call(self.sock, {"cmd": command}), {"error": "unsupported"})
+        self.assertEqual(call(self.sock, {"cmd": "name"}), {"error": "name required"})
         self.assertEqual(call(self.sock, {"cmd": "bogus"}), {"error": "unknown cmd"})
         self.assertEqual(call(self.sock, []), {"error": "invalid request"})
         self.assertEqual(call(self.sock, {"cmd": "send", "text": "  "}), {"error": "text required"})
