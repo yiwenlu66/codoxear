@@ -72,3 +72,34 @@ Prediction held: no HEIC decode path in the browser.
 - Acceptance script written: `scripts/docker_heic_upload_verify.sh` (+ `.py`):
   archives the commit, rebuilds `dist/app.bundle.js` from that snapshot,
   `CODEX_WEB_ATTACH_MAX_BYTES=131072`, fake upload broker, real Chromium.
+
+## 2026-12-15 00:32 — unit tests
+`tests/test_frontend_attachments_module.py` + `test_frontend_file_helpers_source.py`
++ `test_composer_sendability.py`: 25 passed. New cases: HEIC raw upload with
+only uploading/confirming phases; over-cap undecodable → `file too large (max
+1024 B)`; `<img>` error drops the thumbnail and it stays gone.
+`tests/test_frontend_upload_recovery.py` also pinned the old decode-error
+label for an over-cap image; updated to the size refusal.
+`tests/test_deploy_script.py` was red at HEAD (6526e574): `deploy.sh` runs
+`npm ci` for the OAR bridge and the test's fake bin had no `npm` — added the
+fake. Verified the other 10 suite failures exist at 6526e574 unchanged.
+
+## 2026-12-15 00:40 — Docker browser verification
+`scripts/docker_heic_upload_verify.sh 42f12d16` PASS (artifacts
+/tmp/codoxear-heic-results.iAn9NQ):
+- `heic_upload`: attachment `photo.HEIC` size 487; chip states observed were
+  `uploading` → `confirming` → staged (no `compressing`); no thumbnail img.
+- `png_thumbnail_kept`: dot.png chip still has 1 thumb next to photo.HEIC's 0.
+- `over_cap_size_refusal`: chip text `compressing: file too large (max 128 KB)`,
+  no decode wording, no thumbnail, attachment list unchanged.
+- `bytes_unchanged`: container-side sha256 of the staged HEIC equals the
+  fixture's; no send/inject reached the fake broker.
+Debug iterations: the container server must bind 0.0.0.0 for the mapped
+port; attachment chips live in `#stagedFiles` (the outer `#stagedAttachments`
+tray also holds the restate and review-comment chips).
+
+## 2026-12-15 00:42 — deploy
+`scripts/deploy.sh 108ab01d` → deployed from
+`~/.local/share/codoxear/deploy`; smoke test passed; service active.
+Snapshot bundle (`00:41`) is the rebuilt one; its only remaining `heic/heif`
+strings are the `attachmentLooksLikeImage` extension list.

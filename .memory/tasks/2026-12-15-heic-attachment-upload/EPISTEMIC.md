@@ -34,12 +34,12 @@ failure on a file that would have uploaded fine at native size.
   `decode()` call; the `<img>`/`createImageBitmap` failures already establish
   no usable path.)*
 
-## Decision
+## Decision (implemented, verified, deployed)
 Transcode only to satisfy a real constraint (the size cap), never to satisfy an
-assumed format constraint. Drop `isLikelyHeic` from both the trigger and the
-phase label. HEIC/HEIF (and any other undecodable image) rides the raw path.
-Over-cap and undecodable must surface the size refusal, not a decode error.
-Suppress the thumbnail for formats the browser cannot render.
+assumed format constraint. `isLikelyHeic` is gone from the trigger, the phase
+label, the DI contract and the helpers; HEIC/HEIF (and any undecodable image)
+rides the raw path. Over-cap and undecodable surface the size refusal. The
+thumbnail is dropped on the `<img>`'s own error, so the browser decides.
 
 ## Supporting evidence
 - Upload cap: 16 MiB (`CODEX_WEB_ATTACH_MAX_BYTES`), server enforces 413.
