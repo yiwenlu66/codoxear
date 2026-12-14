@@ -90,6 +90,15 @@ for arg in "$@"; do
 done
 """,
     )
+    # The deploy snapshot installs the OAR bridge's own dependencies with npm
+    # ci; the fake records the operation instead of reaching the network.
+    _write_executable(
+        fake_bin / "npm",
+        f"""#!/usr/bin/env bash
+set -eu
+printf 'npm %s\\n' "$*" >> {operation_log!s}
+""",
+    )
     _write_executable(
         fake_bin / "agent-browser",
         f"""#!/usr/bin/env bash
@@ -142,6 +151,7 @@ esac
         assert "agent-browser click #loginBtn" in operations
         assert "agent-browser eval" in operations
         assert operations.index(f"node --check {deploy_dir}/codoxear/static/app.js") < operations.index("pipx install --force")
+        assert "npm ci --omit=dev --no-audit --no-fund" in operations
 
         (deploy_dir / "must-stay-unmodified").write_text("dirty")
         operation_log.write_text("")
