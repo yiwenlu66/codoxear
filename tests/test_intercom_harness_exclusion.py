@@ -40,7 +40,7 @@ def _texts(events: list[dict[str, object]]) -> list[str]:
     return [event["text"] for event in events if isinstance(event.get("text"), str)]
 
 
-def test_intercom_harness_and_test_posts_are_excluded_from_every_transcript_projection(tmp_path: Path) -> None:
+def test_intercom_is_visible_but_harness_and_test_posts_are_excluded(tmp_path: Path) -> None:
     log_path = tmp_path / "pi-session.jsonl"
     intercom_post = _pi_custom_post("intercom_message", "intercom traffic")
     intercom_delivery_post = _pi_custom_post("subagent_control_notice", "**📨 From supervisor**\n\nintercom delivery")
@@ -62,11 +62,11 @@ def test_intercom_harness_and_test_posts_are_excluded_from_every_transcript_proj
     test_count, test_matches, _test_truncated = search_chat_log_bounded(log_path, "test")
     real_count, real_matches, _real_truncated = search_chat_log_bounded(log_path, "real user")
 
-    # The POSTs reach the shared normalizer, but only human conversation is
-    # recordable in transcript tail/history/export/search projections.
-    assert _texts(tail) == ["real user message"]
-    assert _texts(history) == ["real user message"]
-    assert _texts(exported) == ["real user message"]
+    # Intercom is visible in transcript projections without becoming a user message.
+    assert _texts(tail) == ["intercom traffic", "real user message"]
+    assert _texts(history) == ["intercom traffic", "real user message"]
+    assert _texts(exported) == ["intercom traffic", "real user message"]
+    assert tail[0]["role"] == "system" and tail[0]["kind"] == "intercom"
     assert (intercom_count, intercom_matches) == (0, [])
     assert (delivery_count, delivery_matches) == (0, [])
     assert (harness_count, harness_matches) == (0, [])

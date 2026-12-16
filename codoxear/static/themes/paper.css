@@ -8,6 +8,8 @@
    color token declared in app.css :root must be overridden in each dark
    block (tests/test_theme_token_coverage.py enforces this). */
 :root[data-theme="paper"][data-mode="dark"] {
+  --intercom-accent: #b0a3d0;
+  --intercom-border: #6b5f8a;
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
   --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   color-scheme: dark;

@@ -8,6 +8,8 @@
    family language: every theme renders through the base (paper) font tokens
    in app.css. See themes/paper.css for the theme file contract. */
 :root[data-theme="clay"] {
+  --intercom-accent: #8b7ba8;
+  --intercom-border: #c4b8da;
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
   --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   --ink: #35302a;
@@ -105,6 +107,8 @@
 }
 
 :root[data-theme="clay"][data-mode="dark"] {
+  --intercom-accent: #b5a3ce;
+  --intercom-border: #6d5e80;
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
   --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   color-scheme: dark;

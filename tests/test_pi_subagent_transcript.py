@@ -38,10 +38,9 @@ def test_pi_backend_normalizes_subagent_notices_but_excludes_generic_coordinatio
         "content": "Subagent needs attention: executor is waiting for a supervisor reply",
     }
     assert pi.chat_event_from_log_row(intercom) == {
-        "role": "assistant",
-        "text": "Subagent needs attention",
-        "message_class": "commentary",
-        "message_id": "pi-subagent:intercom-1",
+        "role": "system", "kind": "intercom", "intercom_source": "Intercom",
+        "text": "Subagent needs attention: executor is waiting for a supervisor reply",
+        "message_id": "intercom-1",
         "ts": 1_785_888_001.0,
     }
 

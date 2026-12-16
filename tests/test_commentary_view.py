@@ -126,6 +126,15 @@ function msgRow(options) {
   row.className = "msg-row " + options.role;
   row.dataset.role = options.role;
   if (options.ts) row.dataset.ts = String(options.ts);
+  if (options.kind === "intercom") {
+    row.dataset.kind = "intercom";
+    row.dataset.commentary = "1";
+    const text = doc.createElement("div");
+    text.className = "intercom-text";
+    text.textContent = options.text || "";
+    row.appendChild(text);
+    return row;
+  }
   if (options.messageClass) {
     row.dataset.messageClass = options.messageClass;
     if (options.messageClass === "commentary") row.dataset.commentary = "1";
@@ -288,6 +297,16 @@ const out = {};
   out.storedHidden = { mode: f.controller.mode(), hidden: hiddenRows(f.root), stubs: stubs(f.root).length };
 }
 
+// Intercom forms a separate, hideable run even without a final answer.
+{
+  const f = build({ state: { turnOpen: false }, rows: [
+    { role: "assistant", messageClass: "commentary", text: "note", ts: 1000 },
+    { role: "system", kind: "intercom", text: "first", ts: 1010 },
+    { role: "system", kind: "intercom", text: "second", ts: 1020 },
+  ] });
+  out.intercom = { hidden: hiddenRows(f.root), stubs: stubs(f.root) };
+}
+
 // 9. The button is unavailable until a session is selected.
 {
   const f = build({ state: { selected: null }, rows: [] });
@@ -388,6 +407,14 @@ def test_stored_hidden_preference_applies_at_construction() -> None:
     assert out["mode"] == "hidden"
     assert out["hidden"] == 1
     assert out["stubs"] == 1
+
+
+def test_intercom_has_its_own_stub_even_without_an_answer() -> None:
+    out = _run()["intercom"]
+    assert out["hidden"] == 2
+    assert len(out["stubs"]) == 1
+    assert "2 intercom" in out["stubs"][0]["text"]
+    assert "second" in out["stubs"][0]["text"]
 
 
 def test_button_follows_selection() -> None:

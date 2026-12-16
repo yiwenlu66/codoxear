@@ -59,7 +59,7 @@ function clockLabel(row, time24) {
 }
 
 function latestLine(row) {
-  const md = row && typeof row.querySelector === "function" ? row.querySelector(".msg .md") : null;
+  const md = row && typeof row.querySelector === "function" ? row.querySelector(row.dataset.kind === "intercom" ? ".intercom-text" : ".msg .md") : null;
   const text = String((md && md.textContent) || "").replace(/\s+/g, " ").trim();
   if (!text) return "";
   return text.length > LATEST_LINE_CHARS ? text.slice(0, LATEST_LINE_CHARS - 1) + "\u2026" : text;
@@ -124,7 +124,8 @@ function createCommentaryViewController(options = {}) {
   function makeStub(run, identity, turnOpen, isLastRun, expanded) {
     const doc = documentTarget;
     const stub = doc.createElement("div");
-    stub.className = "commentary-stub";
+    const intercom = run[0].dataset.kind === "intercom";
+    stub.className = intercom ? "commentary-stub intercom-stub" : "commentary-stub";
     stub.setAttribute("role", "button");
     stub.setAttribute("tabindex", "0");
     stub.dataset.run = identity;
@@ -134,22 +135,26 @@ function createCommentaryViewController(options = {}) {
     const last = clockLabel(run[run.length - 1], time24);
     const range = first && last && first !== last ? `${first}\u2013${last}` : first;
     const latest = latestLine(run[run.length - 1]);
-    const summary = `${run.length} commentary${range ? ", " + range : ""}`;
+    const label = intercom ? "intercom" : "commentary";
+    const summary = `${run.length} ${label}${range ? ", " + range : ""}`;
     stub.setAttribute("aria-label", `${summary} \u2014 ${expanded ? "hide" : "show"}`);
     if (expanded) stub.dataset.expanded = "1";
 
     const caret = doc.createElement("span");
     caret.className = "stubCaret";
     caret.setAttribute("aria-hidden", "true");
-    caret.textContent = expanded ? "\u25be" : "\u25b8";
+    if (intercom) {
+      caret.className = "stubIcon";
+      caret.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3"/><path d="M19 3v6m-3-3h6"/></svg>';
+    } else caret.textContent = expanded ? "\u25be" : "\u25b8";
     stub.appendChild(caret);
 
     const count = doc.createElement("span");
     count.className = "stubCount";
-    count.textContent = `${run.length} commentary`;
+    count.textContent = `${run.length} ${label}`;
     stub.appendChild(count);
 
-    if (range) {
+    if (range && !intercom) {
       const sep = doc.createElement("span");
       sep.className = "stubSep";
       sep.setAttribute("aria-hidden", "true");
@@ -218,7 +223,8 @@ function createCommentaryViewController(options = {}) {
         continue;
       }
       const start = index;
-      while (index < rows.length && rows[index].dataset && rows[index].dataset.commentary === "1") index += 1;
+      const kind = rows[start].dataset.kind === "intercom" ? "intercom" : "commentary";
+      while (index < rows.length && rows[index].dataset && rows[index].dataset.commentary === "1" && (rows[index].dataset.kind === "intercom" ? "intercom" : "commentary") === kind) index += 1;
       runs.push({ start: start, end: index });
     }
     if (runs.length) {
@@ -228,7 +234,7 @@ function createCommentaryViewController(options = {}) {
 
     for (const run of runs) {
       const members = rows.slice(run.start, run.end);
-      const hideable = runIsHideable(rows, run.end, turnOpen);
+      const hideable = members[0].dataset.kind === "intercom" || runIsHideable(rows, run.end, turnOpen);
       const identity = runIdentity(members[0]);
       const isLastRun = run.start === lastRunStart && run.end === lastRunEnd;
       const expanded = expandedRuns.has(identity);

@@ -9,6 +9,8 @@
         --text: var(--ink);
         --muted: #6b6862;
         --accent: #2f2b26;
+        --intercom-accent: #7c6f9b;
+        --intercom-border: #b8aed4;
         --accent-weak: #efeee9;
         --danger: #b91c1c;
         /* The in-app dog-ear mark is Paper ink on Paper surfaces by default.
@@ -1661,6 +1663,29 @@
         0%, 100% { opacity: 1; }
         50% { opacity: 0.25; }
       }
+      .intercom-stub { border-color: var(--intercom-border); border-left: 2px solid var(--intercom-accent); }
+      .intercom-stub .stubCount { color: var(--intercom-accent); font-family: var(--font-ui); font-weight: 600; }
+      .intercom-stub .stubIcon { width: 14px; height: 14px; flex: 0 0 auto; color: var(--intercom-accent); }
+      .intercom-stub .stubIcon svg { display: block; width: 100%; height: 100%; }
+      .msg-row.intercom-row {
+        align-self: flex-start;
+        align-items: flex-start;
+        gap: var(--space-3);
+        max-width: min(760px, 92%);
+        min-width: 0;
+        padding: var(--space-2) var(--space-4);
+        border-left: 2px solid var(--intercom-accent);
+      }
+      .intercom-icon { display: block; width: 16px; height: 16px; color: var(--intercom-accent); }
+      .intercom-body { flex: 1 1 auto; min-width: 0; }
+      .intercom-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); margin-bottom: 2px; color: var(--intercom-accent); font-size: var(--font-xs); font-weight: 600; }
+      .intercom-direction, .intercom-time { color: var(--muted); font-size: var(--font-2xs); font-weight: 400; }
+      .intercom-text { color: var(--text); font-size: var(--font-sm); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .intercom-text.truncated { max-height: 4.2em; overflow: hidden; position: relative; }
+      .intercom-text.truncated::after { content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 1.4em; background: linear-gradient(transparent, var(--paper)); }
+      .intercom-expand { border: 0; padding: 0; margin-top: 2px; color: var(--muted); background: transparent; font-size: var(--font-2xs); cursor: pointer; }
+      .intercom-expand:hover { text-decoration: underline; }
+      .intercom-expand[hidden] { display: none; }
       .msg-row {
         display: flex;
         margin-top: var(--space-2);

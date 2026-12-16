@@ -899,7 +899,7 @@ class TestChatTranscriptRuntime(unittest.TestCase):
               steer: starts({{ wasTurnOpen: true, turnStart: true, nowBusy: true }}),
               openSnapshot: starts({{ wasTurnOpen: true, turnStart: false, nowBusy: true }}),
               resetForHuman: shouldReset(false, true, true, [{{ role: "user", text: "human request" }}]),
-              resetForSubagentResult: shouldReset(false, true, true, [{{ role: "user", text: "**📨 From subagent-result** (/workspace)" }}]),
+              resetForSubagentResult: shouldReset(false, true, true, [{{ role: "system", kind: "intercom", text: "subagent result" }}]),
               resetForTaggedSubagentControl: shouldReset(false, true, true, [{{ role: "user", text: "ignored", agent_internal_delivery: true }}]),
               resetForBusyWithoutUser: shouldReset(false, false, true, []),
             }}));

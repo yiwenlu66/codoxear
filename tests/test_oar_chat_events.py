@@ -43,11 +43,8 @@ INTERCOM_ORIGIN = {"kind": "notification", "source": "intercom"}
 def test_oar_internal_origin_marks_only_user_rows_as_agent_internal_delivery():
     intercom = {**row("turn_started", requestId="ic-1", input="**From worker-b**: ping"), "origin": INTERCOM_ORIGIN}
     assert _single_chat_event(intercom) == {
-        "role": "user",
-        "text": "**From worker-b**: ping",
-        "ts": 123.0,
-        "message_id": "oar-user-ic-1",
-        "agent_internal_delivery": True,
+        "role": "system", "kind": "intercom", "intercom_source": "Intercom",
+        "text": "**From worker-b**: ping", "ts": 123.0, "message_id": "oar-user-ic-1",
     }
     automation = {**row("user_message", input="nightly check"), "origin": {"kind": "automation"}}
     assert _single_chat_event(automation)["agent_internal_delivery"] is True
@@ -91,7 +88,7 @@ def test_oar_intercom_turn_is_busy_rendered_and_skipped_by_restate(tmp_path):
     assert [(e["role"], e["text"], e.get("agent_internal_delivery", False)) for e in events] == [
         ("user", "Fix the flaky test", False),
         ("assistant", "Fixed.", False),
-        ("user", "**From worker-b**: rerun it", True),
+        ("system", "**From worker-b**: rerun it", False),
     ]
     assert flags["turn_start"] is True and flags["turn_end"] is True
 

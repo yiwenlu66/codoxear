@@ -56,8 +56,57 @@
     return { row, bubble: null };
   }
 
+  function makeIntercomRow(ev, { ts }, deps) {
+    const el = requireFunction(deps && deps.el, "el");
+    const time24 = requireFunction(deps && deps.time24, "time24");
+    const row = el("div", { class: "msg-row intercom-row" });
+    row.dataset.role = "system";
+    row.dataset.kind = "intercom";
+    row.dataset.commentary = "1";
+    if (typeof ts === "number" && Number.isFinite(ts)) row.dataset.ts = String(ts);
+    if (ev.message_id) row.dataset.messageId = ev.message_id;
+    if (ev.history_cursor) row.dataset.historyCursor = ev.history_cursor;
+    row.appendChild(el("span", { "aria-hidden": "true", html: '<svg class="intercom-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3"/><path d="M19 3v6m-3-3h6"/></svg>' }));
+    const body = el("div", { class: "intercom-body" });
+    const header = el("div", { class: "intercom-header" });
+    header.appendChild(el("span", { class: "intercom-source", text: ev.intercom_source || "Intercom" }));
+    header.appendChild(el("span", { class: "intercom-direction", text: "→ this session" }));
+    if (typeof ts === "number" && Number.isFinite(ts)) header.appendChild(el("span", { class: "intercom-time", text: time24(new Date(ts * 1000)) }));
+    body.appendChild(header);
+    const text = el("div", { class: "intercom-text", text: ev.text });
+    body.appendChild(text);
+    const expand = el("button", { class: "intercom-expand", type: "button", text: "Show more", "aria-expanded": "false" });
+    expand.hidden = true;
+    expand.onclick = () => {
+      const expanded = expand.getAttribute("aria-expanded") === "true";
+      text.classList.toggle("truncated", expanded);
+      expand.setAttribute("aria-expanded", expanded ? "false" : "true");
+      expand.textContent = expanded ? "Show more" : "Show less";
+    };
+    body.appendChild(expand);
+    row.appendChild(body);
+    // Measure after the row has a viewport width; a ResizeObserver retries when
+    // commentary was initially collapsed and the row becomes visible.
+    text.classList.add("truncated");
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(() => {
+        if (!row.isConnected) { observer.disconnect(); return; }
+        if (!text.clientHeight) return;
+        expand.hidden = text.scrollHeight <= text.clientHeight + 1;
+        if (expand.hidden) text.classList.remove("truncated");
+        observer.disconnect();
+      });
+      observer.observe(text);
+    } else {
+      expand.hidden = ev.text.length < 120 && ev.text.split("\n").length <= 3;
+      if (expand.hidden) text.classList.remove("truncated");
+    }
+    return { row, bubble: null };
+  }
+
   function makeRow(ev, { ts, pending }, deps) {
     if (ev.kind === "compaction") return makeCompactionRow(ev, { ts }, deps);
+    if (ev.kind === "intercom") return makeIntercomRow(ev, { ts }, deps);
     const el = requireFunction(deps && deps.el, "el");
     const chatMarkdownHtmlCached = requireFunction(deps && deps.chatMarkdownHtmlCached, "chatMarkdownHtmlCached");
     const upgradeCandidateFileRefs = requireFunction(deps && deps.upgradeCandidateFileRefs, "upgradeCandidateFileRefs");

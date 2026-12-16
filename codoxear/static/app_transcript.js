@@ -9,11 +9,11 @@
   }
 
   function isTranscriptEvent(ev) {
-    return Boolean(ev && (ev.role === "user" || ev.role === "assistant" || (ev.role === "system" && ev.kind === "compaction")));
+    return Boolean(ev && (ev.role === "user" || ev.role === "assistant" || (ev.role === "system" && (ev.kind === "compaction" || ev.kind === "intercom"))));
   }
 
   function eventKey(ev) {
-    if (ev?.kind === "compaction") return ev.message_id || `compaction|${ev.ts ?? ""}`;
+    if (ev?.kind === "compaction" || ev?.kind === "intercom") return ev.message_id || `${ev.kind}|${ev.ts ?? ""}|${ev.text ?? ""}`;
     if (!ev || (ev.role !== "user" && ev.role !== "assistant")) return "";
     const ts = typeof ev.ts === "number" && Number.isFinite(ev.ts) ? ev.ts : null;
     if (ts === null) return "";
@@ -90,7 +90,9 @@
     if (!isTranscriptEvent(ev)) return null;
     const compaction = ev.kind === "compaction";
     if (!compaction && (typeof ev.text !== "string" || !ev.text.trim())) return null;
-    const out = compaction ? { role: "system", kind: "compaction" } : { role: ev.role, text: ev.text };
+    const out = compaction ? { role: "system", kind: "compaction" } : ev.kind === "intercom"
+      ? { role: "system", kind: "intercom", text: ev.text, intercom_source: ev.intercom_source }
+      : { role: ev.role, text: ev.text };
     if (compaction) {
       for (const key of ["tokens_before", "tokens_after", "kept_messages"]) {
         if (Number.isInteger(ev[key]) && ev[key] >= 0) out[key] = ev[key];
@@ -385,7 +387,6 @@
   }
 
   const AGENT_INTERNAL_DELIVERY_PREFIXES = [
-    "**📨 From ",
     "Subagent progress update.",
     "Background task completed:",
   ];
@@ -981,7 +982,7 @@
       let prevDay = null;
       let lastDay = null;
       for (const row of rows) {
-        const role = row.dataset.kind === "compaction" ? "system" : row.classList.contains("user") ? "user" : "assistant";
+        const role = row.dataset.role === "system" ? "system" : row.classList.contains("user") ? "user" : "assistant";
         const ts = Number(row.dataset.ts || "0");
         const day = ts ? ymd(new Date(ts * 1000)) : null;
         row.classList.remove("grouped");

@@ -9,6 +9,8 @@
    Typeface is family-invariant: fonts live in app.css base only and are not
    retuned per family. See themes/paper.css for the theme file contract. */
 :root[data-theme="slate"] {
+  --intercom-accent: #8b7ba8;
+  --intercom-border: #c4b8da;
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
   --comment-highlight-active: color-mix(in srgb, var(--accent) 36%, transparent);
   --ink: #0d0d0d;
@@ -101,6 +103,8 @@
 }
 
 :root[data-theme="slate"][data-mode="dark"] {
+  --intercom-accent: #a899c4;
+  --intercom-border: #5c5278;
   --comment-highlight: color-mix(in srgb, var(--accent) 16%, transparent);
   /* Light accent is painted on dark prose; the active tint must not wash the text out. */
   --comment-highlight-active: color-mix(in srgb, var(--accent) 32%, transparent);

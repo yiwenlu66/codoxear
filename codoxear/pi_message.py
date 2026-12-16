@@ -84,9 +84,14 @@ def _mapping_has_transcript_excluded_tag(value: Any) -> bool:
 def pi_log_row_is_transcript_excluded(obj: dict[str, Any]) -> bool:
     """Whether a Pi log row is agent plumbing rather than user transcript.
 
-    Structural exclusion only — no text prefix matching.
-    All custom_message rows are Pi harness coordination traffic.
+    Intercom envelopes and custom messages are visible; other tagged and
+    custom messages remain plumbing.
     """
+    if obj.get("type") == "custom_message" and obj.get("customType") == "intercom_message":
+        return False
+    text = pi_user_text(obj)
+    if isinstance(text, str) and text.lstrip().startswith("**📨 From "):
+        return False
     if obj.get("type") in ("active_long_running", "custom_message"):
         return True
     if _mapping_has_transcript_excluded_tag(obj):

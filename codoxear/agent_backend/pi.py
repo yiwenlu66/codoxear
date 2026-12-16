@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -44,42 +43,6 @@ def _pi_subagent_control_summary(content: str, details: Mapping[str, Any] | None
     summary = f"{headline}{f' — {agent}' if agent else ''}{_pi_subagent_run_label(run_id)}"
     if status:
         summary = f"{summary}: {status}"
-    return _compact_pi_subagent_text(summary, limit=200)
-
-
-def _pi_subagent_intercom_summary(content: str) -> str | None:
-    lines = [line.strip() for line in content.splitlines() if line.strip()]
-    if not lines:
-        return None
-    run_id = _pi_subagent_field(lines, "Run")
-    if not run_id:
-        run_match = re.search(r"\brun\s+([0-9a-f-]{8,})", content, re.I)
-        run_id = run_match.group(1) if run_match else None
-    if "subagent needs attention" in content.lower():
-        agent = None
-        for line in lines:
-            match = re.match(r"(.+?) needs attention in run\b", line, re.I)
-            if match:
-                agent = match.group(1).strip()
-                break
-        return _compact_pi_subagent_text(
-            f"Subagent needs attention{f' — {agent}' if agent else ''}{_pi_subagent_run_label(run_id)}",
-            limit=200,
-        )
-    status = _pi_subagent_field(lines, "Status")
-    if status and status.split(maxsplit=1)[0].lower() not in {"completed", "failed", "stopped", "running"}:
-        status = None
-    children = _pi_subagent_field(lines, "Children")
-    summary_text = None
-    for index, line in enumerate(lines):
-        if line.rstrip(":").lower() == "summary":
-            summary_text = next((candidate for candidate in lines[index + 1 :] if candidate), None)
-            break
-    summary = f"Subagent result{f' — {status}' if status else ''}{_pi_subagent_run_label(run_id)}"
-    if children:
-        summary = f"{summary}; {children}"
-    if summary_text:
-        summary = f"{summary}: {summary_text}"
     return _compact_pi_subagent_text(summary, limit=200)
 
 
@@ -235,7 +198,9 @@ class PiBackend(AgentBackend):
                     row.get("details") if isinstance(row.get("details"), Mapping) else None,
                 )
             elif custom_type == "intercom_message":
-                summary = _pi_subagent_intercom_summary(content)
+                from ..intercom_event import intercom_event
+
+                return intercom_event(content, _event_ts(row), message_id=row.get("id") if isinstance(row.get("id"), str) else None)
             else:
                 summary = None
             return self._subagent_commentary_event(row, summary) if summary else None
@@ -244,6 +209,10 @@ class PiBackend(AgentBackend):
         user_text = pi_user_text(row)
         if isinstance(user_text, str) and user_text:
             ts = _event_ts(row)
+            if user_text.lstrip().startswith("**📨 From "):
+                from ..intercom_event import intercom_event
+
+                return intercom_event(user_text, ts, message_id=row.get("id") if isinstance(row.get("id"), str) else None)
             event: dict[str, Any] = {"role": "user", "text": user_text}
             if pi_user_is_agent_internal_delivery(row):
                 event["agent_internal_delivery"] = True

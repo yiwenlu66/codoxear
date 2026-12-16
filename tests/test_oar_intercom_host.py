@@ -423,12 +423,12 @@ def test_intercom_turn_is_persisted_with_origin_rendered_busy_and_skipped_by_res
     assert "origin" not in human
     assert intercom["origin"] == INTERCOM_ORIGIN
 
-    # Rendered for the reader, but marked as not the user's words.
+    # Rendered for the reader as intercom, not the user's words.
     events, _counts, flags, _diag = _extract_chat_events(rows)
     users = [event for event in events if event["role"] == "user"]
-    assert [event["text"] for event in users] == ["then-intercom", INTERCOM_TEXT]
-    assert "agent_internal_delivery" not in users[0]
-    assert users[1]["agent_internal_delivery"] is True
+    deliveries = [event for event in events if event.get("kind") == "intercom"]
+    assert [event["text"] for event in users] == ["then-intercom"]
+    assert [(event["intercom_source"], event["text"]) for event in deliveries] == [("worker-b", "please rerun the suite")]
     assert flags["turn_start"] is True
 
     # The agent really works the intercom turn: it opens busy and closes on turn_ended.

@@ -128,6 +128,14 @@ class OarBackend(AgentBackend):
         else:
             return None
         origin = obj.get("origin")
+        if event.get("role") == "user" and isinstance(origin, dict) and origin.get("kind") == "notification" and origin.get("source") == "intercom":
+            from ..intercom_event import intercom_event
+
+            ts = obj.get("ts")
+            ts = ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+            seq = obj.get("seq")
+            event_id = event.get("message_id") or (f"oar-intercom-{seq}" if isinstance(seq, int) and not isinstance(seq, bool) else None)
+            return intercom_event(event["text"], ts, message_id=event_id)
         if event.get("role") == "user" and isinstance(origin, dict) and origin.get("kind") in OAR_INTERNAL_ORIGIN_KINDS:
             event["agent_internal_delivery"] = True
         if isinstance(obj.get("ts"), (int, float)) and not isinstance(obj.get("ts"), bool):
