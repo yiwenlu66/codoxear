@@ -13,6 +13,7 @@
   function createWiring(_deps = {}) {
     return Object.freeze({
       createShellDOMOptions(deps) { return select(deps, ['root', 'el', 'iconSvg', 'resolveAppUrl', 'versionedShellAssetPath']); },
+      createSidebarResizeOptions(deps) { return select(deps, ['sidebarResizer', 'documentTarget', 'windowTarget', 'subscribeSidebarCollapsed', 'storageGetItem', 'storageSetItem', 'storageRemoveItem', 'onWidthChange']); },
       createNetworkStatusOptions(deps) { return select(deps, ['status', 'statusText', 'navigatorLike']); },
       createUnattendedDomOptions(deps) { return select(deps, ['el', 'iconSvg', 'unattendedBtn']); },
       createEventBindingsOptions(deps) { return select(deps, ['addEvent']); },

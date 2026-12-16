@@ -136,6 +136,14 @@
           --sidebar-w: 380px;
         }
       }
+      /* Resizing is a desktop-mouse feature: on wide touch tablets (hover:
+         none / coarse pointer) the sidebar stays at its fixed default and the
+         resizer handle never appears. */
+      @media (min-width: 881px) and (hover: hover) and (pointer: fine) {
+        :root {
+          --sidebar-w: clamp(300px, var(--sidebar-user-w, 380px), min(720px, calc(100vw - 320px)));
+        }
+      }
       *,
       *::before,
       *::after {
@@ -254,7 +262,65 @@
       .brandLogo .brandLogoTerminal {
         stroke: var(--brand-logo-terminal);
       }
+      .sidebarResizer {
+        display: none;
+      }
+      /* The drag handle only exists where a hover-capable fine pointer can use
+         it; wide touch tablets keep the fixed default width instead. */
+      @media (min-width: 881px) and (hover: hover) and (pointer: fine) {
+        .sidebarResizer {
+          display: block;
+          position: absolute;
+          inset: 0 auto 0 calc(var(--sidebar-w) - 1px);
+          width: 6px;
+          cursor: col-resize;
+          touch-action: none;
+          z-index: 15;
+        }
+        /* Visual indicator: invisible at rest, a 2px quiet muted seam on
+           deliberate hover (the 80ms delay keeps quick mouse crossings from
+           the sidebar into chat from flashing), and an immediate accent
+           hairline on keyboard focus or during an active drag. */
+        .sidebarResizer::after {
+          content: "";
+          position: absolute;
+          inset: 0 auto 0 0;
+          width: 2px;
+          background: transparent;
+          transition: background-color 120ms ease 80ms;
+        }
+        .sidebarResizer:hover::after {
+          background: var(--muted);
+        }
+        .sidebarResizer:focus {
+          outline: none;
+        }
+        .sidebarResizer:focus-visible::after,
+        :where(html[data-input-modality="keyboard"]) .sidebarResizer:focus::after,
+        .sidebarResizer[data-dragging="true"]::after {
+          background: var(--accent);
+          transition-delay: 0ms;
+        }
+        body.sidebar-collapsed .sidebarResizer {
+          display: none;
+        }
+        body.sidebar-resizing,
+        body.sidebar-resizing * {
+          cursor: col-resize !important;
+          -webkit-user-select: none;
+          user-select: none;
+        }
+        body.sidebar-resizing .main {
+          pointer-events: none;
+        }
+      }
       @media (min-width: 881px) {
+        .sidebar .titleLine {
+          max-width: 100%;
+        }
+        .sidebar .sessionBadges {
+          flex-shrink: 0;
+        }
       }
 
       .sidebar .sessions {

@@ -344,9 +344,17 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       (next ? storageSetItem : storageRemoveItem)("codexweb.sidebarOpen", next ? "1" : undefined);
       for (const listener of Array.from(sidebarOpenListeners)) listener(next);
     }
+    const sidebarCollapsedListeners = new Set();
+    function subscribeSidebarCollapsed(listener) {
+      if (typeof listener !== "function") throw new TypeError("chat interaction dependency missing: listener");
+      sidebarCollapsedListeners.add(listener);
+      return () => sidebarCollapsedListeners.delete(listener);
+    }
     function setSidebarCollapsed(collapsed) {
-      document.body.classList.toggle("sidebar-collapsed", Boolean(collapsed));
-      (collapsed ? storageSetItem : storageRemoveItem)("codexweb.sidebarCollapsed", collapsed ? "1" : undefined);
+      const next = Boolean(collapsed);
+      document.body.classList.toggle("sidebar-collapsed", next);
+      (next ? storageSetItem : storageRemoveItem)("codexweb.sidebarCollapsed", next ? "1" : undefined);
+      for (const listener of Array.from(sidebarCollapsedListeners)) listener(next);
     }
     function clearCommitUnknownSend(sid, previewText = "") {
       return getSessionLifecycleController().clearCommitUnknownSend(sid, previewText);
@@ -394,7 +402,8 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       messagePollDelayMs: sendLifecycleController.messagePollDelayMs,
       kickPoll: sendLifecycleController.kickPoll, setPollFastUntilMs: sendLifecycleController.setPollFastUntilMs,
       openMessageEventSource: sendLifecycleController.openMessageEventSource, isMobile, useDesktopSessionActions,
-      useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend, refreshSessions,
+      useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, subscribeSidebarCollapsed,
+      clearCommitUnknownSend, refreshSessions,
       loadOlderMessages: historyController.loadOlderMessages, applySessionRuntimeFromTail: historyController.applySessionRuntimeFromTail,
       renderSessionTail: historyController.renderSessionTail, recoveryDetailsText: historyController.recoveryDetailsText,
       renderPendingTranscriptSlot: historyController.renderPendingTranscriptSlot,
@@ -403,6 +412,8 @@ import * as CodoxearTranscriptRender from "./app_transcript_render.js";
       rememberPendingHashSession: historyController.rememberPendingHashSession,
       maybeSelectPendingHashSession: historyController.maybeSelectPendingHashSession,
       dispose: () => {
+        sidebarOpenListeners.clear();
+        sidebarCollapsedListeners.clear();
         attachmentsController.dispose();
         transcript.dispose();
       },
