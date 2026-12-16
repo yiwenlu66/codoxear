@@ -15,6 +15,7 @@ const vmWindow = {};
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), { window: vmWindow });
 const resize = vmWindow.CodoxearSidebarResize;
 const key = 'codexweb.sidebarWidth';
+const RESIZE_MEDIA = '(min-width: 881px) and (hover: hover) and (pointer: fine)';
 
 function target() {
   const listeners = new Map();
@@ -34,9 +35,16 @@ function target() {
   };
 }
 
-function fixture({ width = 1280, stored = null, collapsed = false } = {}) {
+function fixture({ width = 1280, stored = null, collapsed = false, pointerFine = true, media = true } = {}) {
   const handle = target(), win = target(), doc = target();
   win.innerWidth = width;
+  const mq = {
+    matches: pointerFine, listeners: new Set(),
+    addEventListener(type, fn) { assert.equal(type, 'change'); mq.listeners.add(fn); },
+    removeEventListener(type, fn) { mq.listeners.delete(fn); },
+    fire() { for (const fn of [...mq.listeners]) fn(); },
+  };
+  if (media) win.matchMedia = (query) => { assert.equal(query, RESIZE_MEDIA); return mq; };
   const classes = new Set(collapsed ? ['sidebar-collapsed'] : []);
   const styles = new Map();
   const captures = new Set();
@@ -50,7 +58,6 @@ function fixture({ width = 1280, stored = null, collapsed = false } = {}) {
   const notifications = [], writes = [];
   const cssWidth = () => styles.get('--sidebar-user-w') ?? null;
   const widthNow = () => Number(handle.attrs.get('aria-valuenow'));
-  const density = () => doc.documentElement.attrs.get('data-sidebar-density') ?? null;
   let collapseListener;
   const controller = resize.createSidebarResizeController({
     sidebarResizer: handle, documentTarget: doc, windowTarget: win,
@@ -61,8 +68,9 @@ function fixture({ width = 1280, stored = null, collapsed = false } = {}) {
     onWidthChange() { notifications.push([cssWidth(), widthNow()]); },
   });
   return {
-    handle, win, doc, classes, captures, controller, notifications, writes, cssWidth, widthNow, density,
+    handle, win, doc, classes, captures, controller, notifications, writes, cssWidth, widthNow, mq,
     saved: () => stored, subscribed: () => Boolean(collapseListener),
+    setFine(next) { mq.matches = next; mq.fire(); },
     down: (clientX = widthNow(), event = {}) => handle.fire('pointerdown', { clientX, ...event }),
     move: (clientX, event = {}) => win.fire('pointermove', { clientX, ...event }),
     up: () => win.fire('pointerup'),
@@ -88,33 +96,45 @@ def run_js(scenario: str) -> None:
 def test_geometry_and_stored_width_parsing() -> None:
     run_js("""
     assert.deepEqual([881, 900, 1039, 1040, 1440].map(resize.maxWidth), [561, 580, 719, 720, 720]);
-    assert.equal(resize.clampWidth(42, 1280), 160);
+    assert.equal(resize.clampWidth(42, 1280), 300);
     assert.equal(resize.clampWidth(500.6, 1280), 501);
     assert.equal(resize.clampWidth(800, 881), 561);
-    for (const [raw, expected] of [['160', 160], [' 380.6 ', 381], ['720', 720],
-      [null, null], [' ', null], ['159', null], ['721', null], ['470px', null],
+    for (const [raw, expected] of [['300', 300], [' 380.6 ', 381], ['720', 720],
+      [null, null], [' ', null], ['299', null], ['160', null], ['721', null], ['470px', null],
       ['4e2', null], ['0x200', null], ['Infinity', null]]) {
       assert.equal(resize.parseStoredWidth(raw), expected, String(raw));
     }
-    assert.deepEqual([160, 199, 200, 259, 260, 299, 300, 720].map(resize.densityForWidth),
-      ['ultranarrow', 'ultranarrow', 'narrow', 'narrow', 'compact', 'compact', '', '']);
     """)
 
 
-def test_keyboard_steps_limits_reset_and_density() -> None:
+def test_startup_notifies_only_when_a_stored_width_is_restored() -> None:
+    run_js("""
+    const plain = fixture({ stored: null });
+    assert.deepEqual(plain.notifications, []);
+    assert.equal(plain.cssWidth(), null);
+    assert.equal(plain.widthNow(), 380);
+    plain.press('End');
+    assert.equal(plain.widthNow(), 720);
+    assert.deepEqual(plain.notifications, [['720px', 720]]);
+
+    const restored = fixture({ stored: '400' });
+    assert.deepEqual(restored.notifications, [['400px', 400]]);
+    """)
+
+
+def test_keyboard_steps_limits_reset() -> None:
     run_js("""
     const f = fixture();
     assert.equal(f.widthNow(), 380);
-    assert.equal(f.handle.attrs.get('aria-valuemin'), '160');
+    assert.equal(f.handle.attrs.get('aria-valuemin'), '300');
     assert.equal(f.handle.attrs.get('aria-valuemax'), '720');
     assert.equal(f.press('Tab').prevented, undefined);
-    for (const [key, shift, width, density] of [['ArrowRight', false, 396, null],
-      ['ArrowLeft', true, 348, null], ['ArrowLeft', true, 300, null], ['ArrowLeft', false, 284, 'compact'],
-      ['ArrowLeft', true, 236, 'narrow'], ['Home', false, 160, 'ultranarrow'], ['End', false, 720, null]]) {
+    for (const [key, shift, width] of [['ArrowRight', false, 396], ['ArrowLeft', true, 348],
+      ['ArrowLeft', true, 300], ['ArrowLeft', false, 300], ['ArrowLeft', true, 300],
+      ['Home', false, 300], ['End', false, 720]]) {
       assert.equal(f.press(key, shift).prevented, true);
       assert.equal(f.widthNow(), width);
       assert.equal(f.saved(), String(width));
-      assert.equal(f.density(), density);
     }
     for (const key of ['Enter', '0', 'Backspace']) {
       f.press('End'); f.press(key);
@@ -130,7 +150,6 @@ def test_drag_previews_then_commits_once_and_click_does_not_write() -> None:
     const f = fixture({ stored: '400' });
     f.down(402); f.up();
     assert.deepEqual(f.writes, []);
-    assert.deepEqual(f.notifications, [['400px', 400]]);
     f.down(402, { button: 2 }); f.move(500); f.up();
     f.down(402, { isPrimary: false }); f.move(500); f.up();
     assert.deepEqual(f.writes, []);
@@ -152,46 +171,105 @@ def test_drag_previews_then_commits_once_and_click_does_not_write() -> None:
     """)
 
 
+def test_touch_pointer_is_ignored_even_on_desktop() -> None:
+    run_js("""
+    const f = fixture({ stored: '400' });
+    assert.equal(f.down(402, { pointerType: 'touch' }).prevented, undefined);
+    assert.equal(f.classes.has('sidebar-resizing'), false);
+    assert.equal(f.captures.size, 0);
+    f.move(600);
+    assert.equal(f.cssWidth(), '400px');
+    f.up();
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.notifications, [['400px', 400]]);
+    """)
+
+
 @pytest.mark.parametrize("cancel", [
     "f.doc.fire('keydown', { key: 'Escape' })",
     "f.win.fire('pointercancel')",
     "f.handle.fire('lostpointercapture')",
     "f.win.fire('blur')",
     "f.collapse(true)",
-    "f.viewport(880)",
+    "f.setFine(false)",
 ])
 def test_interrupted_drag_restores_preference(cancel: str) -> None:
     run_js("""
     const f = fixture({ stored: '400' });
     f.down(); f.move(240);
-    assert.equal(f.density(), 'narrow');
-    assert.equal(f.cssWidth(), '240px');
+    assert.equal(f.cssWidth(), '300px');
     """ + cancel + """;
     f.up();
     assert.equal(f.classes.has('sidebar-resizing'), false);
     assert.equal(f.handle.attrs.has('data-dragging'), false);
     assert.equal(f.captures.size, 0);
     assert.equal(f.cssWidth(), '400px');
-    assert.equal(f.density(), null);
     assert.deepEqual(f.writes, []);
-    f.collapse(false); f.viewport(1280);
+    f.collapse(false); f.viewport(1280); f.setFine(true);
     assert.equal(f.widthNow(), 400);
     """)
 
 
-def test_double_click_reset_only_on_open_desktop() -> None:
+def test_media_change_to_coarse_cancels_active_drag() -> None:
     run_js("""
-    const f = fixture({ stored: '260', collapsed: true });
+    const f = fixture({ stored: '400' });
+    assert.equal(f.down().prevented, true);
+    f.move(600);
+    assert.equal(f.cssWidth(), '600px');
+    assert.equal(f.classes.has('sidebar-resizing'), true);
+    f.setFine(false);
+    assert.equal(f.classes.has('sidebar-resizing'), false);
+    assert.equal(f.handle.attrs.has('data-dragging'), false);
+    assert.equal(f.captures.size, 0);
+    assert.equal(f.cssWidth(), '400px');
+    assert.deepEqual(f.writes, []);
+    f.up();
+    assert.deepEqual(f.writes, []);
+    """)
+
+
+def test_coarse_pointer_fixture_disables_every_gesture() -> None:
+    run_js("""
+    const coarse = fixture({ stored: '400', pointerFine: false });
+    assert.deepEqual(coarse.notifications, []);
+    assert.equal(coarse.widthNow(), 400);
+    assert.equal(coarse.handle.fire('dblclick').prevented, undefined);
+    assert.equal(coarse.press('End').prevented, undefined);
+    assert.equal(coarse.down().prevented, undefined);
+    assert.deepEqual(coarse.writes, []);
+    assert.equal(coarse.classes.has('sidebar-resizing'), false);
+    """)
+
+
+def test_without_matchmedia_the_viewport_fallback_gates_resizing() -> None:
+    run_js("""
+    const f = fixture({ stored: '400', media: false });
+    assert.equal(f.press('End').prevented, true);
+    assert.equal(f.widthNow(), 720);
+    f.viewport(880);
+    assert.equal(f.press('End').prevented, undefined);
+    f.viewport(881);
+    assert.equal(f.press('Home').prevented, true);
+    assert.equal(f.widthNow(), 300);
+    assert.equal(f.saved(), '300');
+    """)
+
+
+def test_double_click_reset_only_when_resize_is_possible() -> None:
+    run_js("""
+    const f = fixture({ stored: '400', collapsed: true });
     assert.equal(f.handle.fire('dblclick').prevented, undefined);
     assert.equal(f.press('End').prevented, undefined);
     assert.equal(f.down().prevented, undefined);
-    f.collapse(false); f.viewport(880);
-    assert.equal(f.handle.fire('dblclick').prevented, undefined);
     assert.deepEqual(f.writes, []);
-    f.viewport(881);
-    assert.equal(f.density(), 'compact');
+    f.collapse(false);
+    f.setFine(false);
+    assert.equal(f.handle.fire('dblclick').prevented, undefined);
+    assert.equal(f.press('End').prevented, undefined);
+    assert.equal(f.down().prevented, undefined);
+    assert.deepEqual(f.writes, []);
+    f.setFine(true);
     assert.equal(f.handle.fire('dblclick').prevented, true);
-    assert.equal(f.density(), null);
     assert.equal(f.cssWidth(), null);
     assert.equal(f.widthNow(), 380);
     assert.deepEqual(f.writes, [null]);
@@ -216,18 +294,18 @@ def test_viewport_clamp_does_not_rewrite_preference() -> None:
 
 def test_dispose_detaches_events_collapse_subscription_and_dom_state() -> None:
     run_js("""
-    const f = fixture({ stored: '240' });
-    assert.equal(f.win.listeners.has('storage'), false);
+    const f = fixture({ stored: '300' });
+    assert.equal(f.mq.listeners.size, 1);
     f.down(); f.move(180);
-    assert.equal(f.density(), 'ultranarrow');
+    assert.equal(f.cssWidth(), '300px');
     assert.equal(f.subscribed(), true);
     f.controller.dispose();
     assert.equal(f.win.listeners.size + f.doc.listeners.size + f.handle.listeners.size, 0);
+    assert.equal(f.mq.listeners.size, 0);
     assert.equal(f.subscribed(), false);
     assert.equal(f.classes.has('sidebar-resizing'), false);
     assert.equal(f.handle.attrs.has('data-dragging'), false);
     assert.equal(f.captures.size, 0);
     assert.equal(f.cssWidth(), null);
-    assert.equal(f.density(), null);
     assert.deepEqual(f.writes, []);
     """)

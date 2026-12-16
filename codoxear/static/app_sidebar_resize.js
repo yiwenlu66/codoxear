@@ -1,7 +1,8 @@
 /* Desktop sidebar geometry. Keep the limits in sync with --sidebar-w in app.css. */
 const DESKTOP_MIN_VIEWPORT = 881;
+const DESKTOP_RESIZE_MEDIA = "(min-width: 881px) and (hover: hover) and (pointer: fine)";
 const DEFAULT_WIDTH = 380;
-const MIN_WIDTH = 160;
+const MIN_WIDTH = 300;
 const MAX_WIDTH = 720;
 const MAIN_MIN_WIDTH = 320;
 const STORAGE_KEY = "codexweb.sidebarWidth";
@@ -18,13 +19,6 @@ function parseStoredWidth(raw) {
   if (typeof raw !== "string" || !/^\d+(?:\.\d+)?$/.test(raw.trim())) return null;
   const width = Math.round(Number(raw));
   return width >= MIN_WIDTH && width <= MAX_WIDTH ? width : null;
-}
-
-function densityForWidth(width) {
-  if (width < 200) return "ultranarrow";
-  if (width < 260) return "narrow";
-  if (width < 300) return "compact";
-  return "";
 }
 
 // undefined = unhandled key; null = reset to the CSS default.
@@ -50,9 +44,11 @@ function createSidebarResizeController(options) {
   let drag = null;
   let renderedWidth;
   const listeners = [];
+  const mediaQuery = typeof windowTarget.matchMedia === "function"
+    ? windowTarget.matchMedia(DESKTOP_RESIZE_MEDIA) : null;
 
   function isDesktop() {
-    return windowTarget.innerWidth >= DESKTOP_MIN_VIEWPORT;
+    return mediaQuery ? Boolean(mediaQuery.matches) : windowTarget.innerWidth >= DESKTOP_MIN_VIEWPORT;
   }
 
   function canResize() {
@@ -63,22 +59,17 @@ function createSidebarResizeController(options) {
     return clampWidth(width ?? DEFAULT_WIDTH, windowTarget.innerWidth);
   }
 
-  function applyWidth() {
+  function applyWidth(notify = true) {
     // A viewport clamp constrains the layout, not the user's saved preference.
     const width = drag?.preview ?? preference;
     if (width === null) root.style.removeProperty("--sidebar-user-w");
     else root.style.setProperty("--sidebar-user-w", `${width}px`);
     const effective = effectiveWidth(width);
-    const density = canResize() ? densityForWidth(effective) : "";
-    if (density) root.setAttribute("data-sidebar-density", density);
-    else root.removeAttribute("data-sidebar-density");
     sidebarResizer.setAttribute("aria-valuemax", String(maxWidth(windowTarget.innerWidth)));
     sidebarResizer.setAttribute("aria-valuenow", String(effective));
     const visibleWidth = canResize() ? effective : 0;
-    if (renderedWidth !== visibleWidth) {
-      renderedWidth = visibleWidth;
-      onWidthChange();
-    }
+    if (notify && renderedWidth !== visibleWidth) onWidthChange();
+    renderedWidth = visibleWidth;
   }
 
   function storeWidth(width) {
@@ -101,6 +92,11 @@ function createSidebarResizeController(options) {
     }
   }
 
+  function onMediaChange() {
+    if (!isDesktop()) endDrag(false);
+    applyWidth();
+  }
+
   function on(target, type, listener, capture = false) {
     target.addEventListener(type, listener, capture);
     listeners.push(() => target.removeEventListener(type, listener, capture));
@@ -108,7 +104,7 @@ function createSidebarResizeController(options) {
 
   sidebarResizer.setAttribute("aria-valuemin", String(MIN_WIDTH));
   on(sidebarResizer, "pointerdown", (event) => {
-    if (drag || !canResize() || !event.isPrimary || event.button !== 0) return;
+    if (drag || !canResize() || !event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
     event.preventDefault();
     try { sidebarResizer.setPointerCapture?.(event.pointerId); } catch (_) {}
     drag = { pointerId: event.pointerId, startX: event.clientX, startWidth: effectiveWidth(), preview: null };
@@ -139,6 +135,7 @@ function createSidebarResizeController(options) {
     if (!isDesktop()) endDrag(false);
     applyWidth();
   });
+  if (typeof mediaQuery?.addEventListener === "function") on(mediaQuery, "change", onMediaChange);
   on(documentTarget, "keydown", (event) => {
     if (event.key !== "Escape" || !drag) return;
     event.preventDefault();
@@ -166,16 +163,15 @@ function createSidebarResizeController(options) {
     if (collapsed) endDrag(false);
     applyWidth();
   });
-  applyWidth();
+  applyWidth(preference !== null && canResize());
 
   function dispose() {
     for (const remove of listeners.splice(0)) remove();
     unsubscribeCollapsed();
     endDrag(false);
     root.style.removeProperty("--sidebar-user-w");
-    root.removeAttribute("data-sidebar-density");
   }
   return Object.freeze({ dispose });
 }
 
-export { maxWidth, clampWidth, parseStoredWidth, densityForWidth, nextWidthForKey, createSidebarResizeController };
+export { maxWidth, clampWidth, parseStoredWidth, nextWidthForKey, createSidebarResizeController };

@@ -133,7 +133,15 @@
 
       @media (min-width: 881px) {
         :root {
-          --sidebar-w: clamp(160px, var(--sidebar-user-w, 380px), min(720px, calc(100vw - 320px)));
+          --sidebar-w: 380px;
+        }
+      }
+      /* Resizing is a desktop-mouse feature: on wide touch tablets (hover:
+         none / coarse pointer) the sidebar stays at its fixed default and the
+         resizer handle never appears. */
+      @media (min-width: 881px) and (hover: hover) and (pointer: fine) {
+        :root {
+          --sidebar-w: clamp(300px, var(--sidebar-user-w, 380px), min(720px, calc(100vw - 320px)));
         }
       }
       *,
@@ -257,30 +265,41 @@
       .sidebarResizer {
         display: none;
       }
-      @media (min-width: 881px) {
+      /* The drag handle only exists where a hover-capable fine pointer can use
+         it; wide touch tablets keep the fixed default width instead. */
+      @media (min-width: 881px) and (hover: hover) and (pointer: fine) {
         .sidebarResizer {
           display: block;
           position: absolute;
-          inset: 0 auto 0 var(--sidebar-w);
-          width: 9px;
-          transform: translateX(-50%);
+          inset: 0 auto 0 calc(var(--sidebar-w) - 1px);
+          width: 6px;
           cursor: col-resize;
           touch-action: none;
           z-index: 15;
         }
+        /* Visual indicator: invisible at rest, a 2px quiet muted seam on
+           deliberate hover (the 80ms delay keeps quick mouse crossings from
+           the sidebar into chat from flashing), and an immediate accent
+           hairline on keyboard focus or during an active drag. */
         .sidebarResizer::after {
           content: "";
           position: absolute;
-          inset: 0 3px;
+          inset: 0 auto 0 0;
+          width: 2px;
           background: transparent;
-          transition: background-color 120ms ease;
+          transition: background-color 120ms ease 80ms;
         }
         .sidebarResizer:hover::after {
-          background: color-mix(in srgb, var(--accent) 45%, var(--border));
+          background: var(--muted);
+        }
+        .sidebarResizer:focus {
+          outline: none;
         }
         .sidebarResizer:focus-visible::after,
+        :where(html[data-input-modality="keyboard"]) .sidebarResizer:focus::after,
         .sidebarResizer[data-dragging="true"]::after {
           background: var(--accent);
+          transition-delay: 0ms;
         }
         body.sidebar-collapsed .sidebarResizer {
           display: none;
@@ -294,51 +313,13 @@
         body.sidebar-resizing .main {
           pointer-events: none;
         }
+      }
+      @media (min-width: 881px) {
         .sidebar .titleLine {
           max-width: 100%;
         }
         .sidebar .sessionBadges {
           flex-shrink: 0;
-        }
-        :root[data-sidebar-density] .sidebar header {
-          padding: var(--space-4) var(--space-2);
-          gap: var(--space-2);
-        }
-        :root[data-sidebar-density] .sidebar header .title {
-          font-size: 0;
-          gap: 0;
-          min-width: 0;
-        }
-        :root:is([data-sidebar-density="narrow"], [data-sidebar-density="ultranarrow"]) .sidebar header .actions {
-          gap: var(--space-1);
-        }
-        :root[data-sidebar-density] .sidebar footer {
-          padding: 3px var(--space-2);
-          gap: var(--space-1);
-        }
-        :root[data-sidebar-density] .sidebar footer button {
-          font-size: 0;
-          gap: 0;
-          padding: 0;
-        }
-        :root[data-sidebar-density="compact"] .sidebar header {
-          padding: var(--space-5) var(--space-3);
-        }
-        :root[data-sidebar-density="compact"] .sidebar footer {
-          padding: 3px var(--space-3);
-          gap: var(--space-2);
-        }
-        :root[data-sidebar-density="compact"] .sidebar footer button {
-          gap: var(--space-1);
-          padding: 0 var(--space-2);
-          font-size: var(--font-sm);
-          white-space: nowrap;
-        }
-        :root[data-sidebar-density="ultranarrow"] .sidebar header {
-          justify-content: center;
-        }
-        :root[data-sidebar-density="ultranarrow"] .sidebar header .title {
-          display: none;
         }
       }
 

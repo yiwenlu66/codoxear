@@ -26,7 +26,7 @@ function requireFunction(value, name) {
     const sidebar = el("div", { class: "sidebar" });
     const sidebarResizer = el("div", {
       class: "sidebarResizer", id: "sidebarResizer", role: "separator", "aria-orientation": "vertical",
-      "aria-label": "Resize sidebar", title: "Drag to resize sidebar (double-click to reset)", tabindex: "0",
+      "aria-label": "Resize sidebar", tabindex: "0",
     });
     const sessionsWrap = el("div", { class: "sessions", id: "sessions" });
     const sidebarEmptyHint = el("div", { class: "sidebarEmptyHint muted", text: "No sessions yet" });
