@@ -28,6 +28,7 @@ import * as CodoxearSessionRefresh from "./app_session_refresh.js";
 import * as CodoxearSessionSnapshot from "./app_session_snapshot.js";
 import * as CodoxearSessionState from "./app_session_state.js";
 import * as CodoxearSessionTitle from "./app_session_title.js";
+import * as CodoxearSidebarResize from "./app_sidebar_resize.js";
 import * as CodoxearTranscriptRender from "./app_transcript_render.js";
 import * as CodoxearUnattended from "./app_unattended.js";
 import * as CodoxearUnreadAck from "./app_unread_ack.js";
@@ -153,6 +154,7 @@ import * as CodoxearWiring from "./app_wiring.js";
         const {
           app,
           backdrop,
+          sidebarResizer,
           sessionsWrap,
           sidebarEmptyHint,
           chatEmptyState,
@@ -327,6 +329,7 @@ import * as CodoxearWiring from "./app_wiring.js";
           if (iosViewportController) iosViewportController.dispose();
           if (chatSearchController) chatSearchController.dispose();
           if (sessionTitleController) sessionTitleController.dispose();
+          sidebarResizeController.dispose();
           if (chatInteractionController) chatInteractionController.dispose();
           commentaryViewController.dispose();
           restateController.dispose();
@@ -868,7 +871,8 @@ import * as CodoxearWiring from "./app_wiring.js";
           updateSessionTranscriptSlot, tailCacheMatchesSession, applySessionListTranscriptIdentity,
           updateTypingStatsFromSession, messagePollDelayMs, kickPoll,
           setPollFastUntilMs, openMessageEventSource, isMobile, useDesktopSessionActions,
-          useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, clearCommitUnknownSend,
+          useTouchFileEditorControls, setSidebarOpen, subscribeSidebarOpen, setSidebarCollapsed, subscribeSidebarCollapsed,
+          clearCommitUnknownSend,
           refreshSessions, loadOlderMessages, applySessionRuntimeFromTail, renderSessionTail,
           recoveryDetailsText, renderPendingTranscriptSlot,
           renderTranscriptLoading, renderTranscriptLoadError, applyCachedTail, jumpToLatest,
@@ -1594,14 +1598,23 @@ import * as CodoxearWiring from "./app_wiring.js";
         }));
         addAppEvent(window, 'keydown', handleReviewKey, true);
 
+        if (storageGetItem("codexweb.sidebarCollapsed") === "1") setSidebarCollapsed(true);
+        if (storageGetItem("codexweb.sidebarOpen") === "1") setSidebarOpen(true);
+        const sidebarResizeController = CodoxearSidebarResize.createSidebarResizeController(wiring.createSidebarResizeOptions({
+          sidebarResizer,
+          documentTarget: document,
+          windowTarget: window,
+          subscribeSidebarCollapsed,
+          storageGetItem,
+          storageSetItem,
+          storageRemoveItem,
+          onWidthChange: resizeComposer,
+        }));
         activeSelectSession = (id) => sessionLifecycleController.selectSession(id);
         setActiveAppCleanup(cleanupApp);
         if (typeof window.__codoxearMarkBootstrapped === "function") window.__codoxearMarkBootstrapped();
 
 	        (async () => {
-          if (storageGetItem("codexweb.sidebarCollapsed") === "1") setSidebarCollapsed(true);
-	          if (storageGetItem("codexweb.sidebarOpen") === "1") setSidebarOpen(true);
-
 	          try {
           const sessions = await refreshSessions();
           const hashed = sessionIdFromHash();
