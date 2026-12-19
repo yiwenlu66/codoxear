@@ -2488,6 +2488,22 @@
         font-family: var(--font-mono);
         overflow-wrap: anywhere;
       }
+      .composer .modelPicker .peerPickerOption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--space-1) var(--space-2);
+      }
+      .composer .modelPicker .modelPickerOptionLabel {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .composer .modelPicker .modelPickerOptionMeta {
+        min-width: 0;
+        color: var(--muted);
+        font-size: var(--font-sm);
+        overflow-wrap: anywhere;
+      }
       .composer .modelPicker .fileMenuMatch {
         padding: 0 1px;
         border-radius: var(--radius-control);

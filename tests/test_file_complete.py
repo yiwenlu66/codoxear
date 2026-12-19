@@ -1,17 +1,33 @@
 from __future__ import annotations
 
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import dataclasses
 import os
 from pathlib import Path
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 import codoxear.file_complete as file_complete
+import codoxear.intercom_peers as intercom_peers
 from codoxear.file_complete import complete_session_path
 from codoxear.file_routes import FileGetRouteDeps
 from codoxear.file_routes import handle_file_get_route
+from codoxear.intercom_peers import PeerCompletion
+from codoxear.intercom_peers import PeerRequest
+
+
+@pytest.fixture(autouse=True)
+def _no_real_intercom_broker(tmp_path_factory, monkeypatch):
+    """A `mention=1` request that reaches the real lookup must not find the developer's broker."""
+    monkeypatch.setenv("CODOXEAR_OAR_INTERCOM_SOCKET", str(tmp_path_factory.mktemp("nobroker", numbered=True) / "none.sock"))
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    intercom_peers.clear_intercom_peer_cache()
+    yield
+    intercom_peers.clear_intercom_peer_cache()
 
 
 def _entry_names(result) -> list[str]:
@@ -461,3 +477,220 @@ def test_completion_never_suggests_build_or_tooling_artifacts(tmp_path: Path) ->
     assert _entry_names(complete_session_path(tmp_path, token="./node", prefix_only=True)) == []
     # …and their contents are not listed either.
     assert complete_session_path(tmp_path, token="./__pycache__/").entries == []
+
+
+# ---- `mention=1`: intercom peers beside the file entries -------------------
+
+
+def _done_request(completion: PeerCompletion) -> PeerRequest:
+    future: Future = Future()
+    future.set_result(completion)
+    return PeerRequest(future=future, deadline=time.monotonic() + 5)
+
+
+def _complete(manager: _Manager, deps: FileGetRouteDeps, query: str) -> None:
+    handle_file_get_route(
+        _Handler(),
+        path="/api/sessions/s/file/complete",
+        query=query,
+        manager=manager,
+        deps=deps,
+        match_session_route=_match_session_route,
+    )
+
+
+@pytest.mark.parametrize("query", ["path=./&limit=1", "path=./&limit=1&mention=0", "path=./&limit=1&mention=false", "path=./&limit=1&mention="])
+def test_complete_route_without_mention_is_unchanged_and_starts_no_peer_lookup(tmp_path: Path, query: str) -> None:
+    (tmp_path / "a-dir").mkdir()
+    (tmp_path / "b-file").write_text("b", encoding="utf-8")
+    responses: list[tuple[int, dict[str, object]]] = []
+    started: list[object] = []
+    deps = dataclasses.replace(_route_deps(responses), submit_intercom_peers=lambda *args, **kwargs: started.append((args, kwargs)))
+
+    _complete(_Manager(tmp_path), deps, query)
+
+    assert started == []
+    assert responses == [
+        (
+            200,
+            {
+                "ok": True,
+                "dir": str(tmp_path.resolve()),
+                "entries": [{"name": "a-dir", "completion": "./a-dir/", "is_dir": True}],
+                "truncated": True,
+            },
+        )
+    ]
+
+
+def test_complete_route_with_mention_appends_peer_keys_and_forwards_the_whole_token(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "b-file").write_text("b", encoding="utf-8")
+    peer = {"id": "peer-1", "completion": "alpha"}
+    answer = PeerCompletion(peers=[peer], status="ok", truncated=True)
+    seen: list[tuple[str, str]] = []
+
+    def submit(session, *, query: str) -> PeerRequest:
+        seen.append((session.cwd, query))
+        return _done_request(answer)
+
+    for flag in ("1", "true"):
+        responses: list[tuple[int, dict[str, object]]] = []
+        deps = dataclasses.replace(_route_deps(responses), submit_intercom_peers=submit)
+        # The slash stays in the peer query: peers are matched on the full mention.
+        _complete(_Manager(tmp_path), deps, f"path=src%2Fb-f&mention={flag}")
+        assert responses == [
+            (
+                200,
+                {
+                    "ok": True,
+                    "dir": str((tmp_path / "src").resolve()),
+                    "entries": [{"name": "b-file", "completion": "src/b-file", "is_dir": False}],
+                    "truncated": False,
+                    "peers": [peer],
+                    "peers_status": "ok",
+                    "peers_truncated": True,
+                },
+            )
+        ]
+    assert seen == [(str(tmp_path), "src/b-f")] * 2
+
+    # A bare `@` sends an empty token and still asks for peers.
+    seen.clear()
+    responses = []
+    _complete(_Manager(tmp_path), dataclasses.replace(_route_deps(responses), submit_intercom_peers=submit), "path=&mention=1")
+    assert seen == [(str(tmp_path), "")]
+    assert responses[0][1]["peers"] == [peer]
+    assert responses[0][1]["entries"] == [{"name": "src", "completion": "src/", "is_dir": True}]
+
+
+@pytest.mark.parametrize("failure", ["raises", "blocks"])
+def test_peer_failure_leaves_files_intact_with_an_explicit_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    (tmp_path / "b-file").write_text("b", encoding="utf-8")
+    monkeypatch.setattr(intercom_peers, "RESULT_WAIT_SECONDS", 0.2)
+    release = threading.Event()
+
+    def lookup(session, *, query: str) -> PeerCompletion:
+        if failure == "raises":
+            raise RuntimeError("boom")
+        release.wait(5)
+        return PeerCompletion(peers=[], status="ok", truncated=False)
+
+    monkeypatch.setattr(intercom_peers, "complete_intercom_peers", lookup)
+    responses: list[tuple[int, dict[str, object]]] = []
+    try:
+        _complete(_Manager(tmp_path), _route_deps(responses), "path=b-f&mention=1")
+    finally:
+        release.set()
+
+    (status, payload), = responses
+    assert status == 200
+    assert payload["entries"] == [{"name": "b-file", "completion": "b-file", "is_dir": False}]
+    assert (payload["peers"], payload["peers_truncated"]) == ([], False)
+    assert payload["peers_status"] == ("error" if failure == "raises" else "timeout")
+
+
+def test_peer_lookup_and_file_listing_run_concurrently(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow_files(base: Path, *, token: str, limit: int, prefix_only: bool = False):
+        time.sleep(0.4)
+        return file_complete.FileCompletionResult(directory=base, entries=[{"name": "f", "completion": "f", "is_dir": False}], truncated=False)
+
+    def slow_peers(session, *, query: str) -> PeerCompletion:
+        time.sleep(0.4)
+        return PeerCompletion(peers=[{"id": "p1"}], status="ok", truncated=False)
+
+    monkeypatch.setattr(intercom_peers, "complete_intercom_peers", slow_peers)
+    responses: list[tuple[int, dict[str, object]]] = []
+    deps = dataclasses.replace(_route_deps(responses), complete_session_path=slow_files)
+    started = time.monotonic()
+    _complete(_Manager(tmp_path), deps, "path=f&mention=1")
+    elapsed = time.monotonic() - started
+
+    (status, payload), = responses
+    assert (payload["entries"], payload["peers"], payload["peers_status"]) == ([{"name": "f", "completion": "f", "is_dir": False}], [{"id": "p1"}], "ok")
+    # Back to back the two would take 0.8 s.
+    assert elapsed < 0.7
+
+
+def test_a_hung_peer_lookup_adds_nothing_to_a_slow_file_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(intercom_peers, "RESULT_WAIT_SECONDS", 0.3)
+    release = threading.Event()
+
+    def slow_files(base: Path, *, token: str, limit: int, prefix_only: bool = False):
+        time.sleep(0.5)
+        return file_complete.FileCompletionResult(directory=base, entries=[{"name": "f", "completion": "f", "is_dir": False}], truncated=False)
+
+    def hung_peers(session, *, query: str) -> PeerCompletion:
+        release.wait(5)
+        return PeerCompletion(peers=[], status="ok", truncated=False)
+
+    monkeypatch.setattr(intercom_peers, "complete_intercom_peers", hung_peers)
+    responses: list[tuple[int, dict[str, object]]] = []
+    deps = dataclasses.replace(_route_deps(responses), complete_session_path=slow_files)
+    started = time.monotonic()
+    try:
+        _complete(_Manager(tmp_path), deps, "path=f&mention=1")
+    finally:
+        release.set()
+    elapsed = time.monotonic() - started
+
+    (status, payload), = responses
+    assert payload["entries"] == [{"name": "f", "completion": "f", "is_dir": False}]
+    assert (payload["peers"], payload["peers_status"]) == ([], "timeout")
+    # The peer deadline runs from submission, so it expired during the file work:
+    # 0.5 s of files plus a 0.3 s peer wait added on top would be 0.8 s.
+    assert elapsed < 0.7
+
+
+def test_a_slow_file_listing_does_not_delay_the_peers_it_overlaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    finished_at: dict[str, float] = {}
+
+    def peers(session, *, query: str) -> PeerCompletion:
+        finished_at["peers"] = time.monotonic()
+        return PeerCompletion(peers=[{"id": "p1"}], status="ok", truncated=False)
+
+    def slow_files(base: Path, *, token: str, limit: int, prefix_only: bool = False):
+        time.sleep(0.3)
+        finished_at["files"] = time.monotonic()
+        return file_complete.FileCompletionResult(directory=base, entries=[], truncated=False)
+
+    monkeypatch.setattr(intercom_peers, "complete_intercom_peers", peers)
+    responses: list[tuple[int, dict[str, object]]] = []
+    _complete(_Manager(tmp_path), dataclasses.replace(_route_deps(responses), complete_session_path=slow_files), "path=&mention=1")
+    # The lookup was already done while the listing was still running.
+    assert finished_at["files"] - finished_at["peers"] > 0.2
+    assert responses[0][1]["peers"] == [{"id": "p1"}]
+
+
+def test_complete_route_with_an_unresolvable_cwd_keeps_the_old_shape_and_still_reports_peers(tmp_path: Path) -> None:
+    def unresolvable(_raw: str) -> Path:
+        raise OSError("gone")
+
+    answer = PeerCompletion(peers=[], status="unavailable", truncated=False)
+    responses: list[tuple[int, dict[str, object]]] = []
+    deps = dataclasses.replace(_route_deps(responses), resolve_session_cwd=unresolvable, submit_intercom_peers=lambda session, *, query: _done_request(answer))
+
+    _complete(_Manager(tmp_path), deps, "path=x")
+    _complete(_Manager(tmp_path), deps, "path=x&mention=1")
+
+    base = {"ok": True, "dir": str(tmp_path), "entries": [], "truncated": False}
+    assert responses == [(200, base), (200, {**base, "peers": [], "peers_status": "unavailable", "peers_truncated": False})]
+
+
+def test_server_route_deps_wire_the_real_peer_lookup(tmp_path: Path) -> None:
+    import codoxear.server as server
+
+    (tmp_path / "alpha.txt").write_text("a", encoding="utf-8")
+    responses: list[tuple[int, dict[str, object]]] = []
+    deps = dataclasses.replace(
+        server._route_deps_factory().file_get_route_deps(),
+        require_auth=lambda _handler: True,
+        json_response=lambda _handler, status, payload: responses.append((status, payload)),
+    )
+
+    # No broker at the (isolated) socket: files answer, peers say why they did not.
+    _complete(_Manager(tmp_path), deps, "path=al&mention=1")
+    (status, payload), = responses
+    assert status == 200
+    assert payload["entries"] == [{"name": "alpha.txt", "completion": "alpha.txt", "is_dir": False}]
+    assert (payload["peers"], payload["peers_status"], payload["peers_truncated"]) == ([], "unavailable", False)

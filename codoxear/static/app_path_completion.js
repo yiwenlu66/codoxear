@@ -123,6 +123,9 @@ function createPathCompletionRuntime({ api, onChange, setTimeout: timerSet = (..
   let prefix = "";
   let token = "";
   let entries = [];
+  let peers = [];
+  let peersStatus = "";
+  let peersTruncated = false;
   let dir = "";
   let loading = false;
   let truncated = false;
@@ -131,7 +134,25 @@ function createPathCompletionRuntime({ api, onChange, setTimeout: timerSet = (..
   let seq = 0;
 
   function snapshot() {
-    return { open: anchor !== null, start: anchor, end, token: typed, fragment: nameFragment(token), sessionId, entries: entries.slice(), dir, loading, truncated };
+    return {
+      open: anchor !== null,
+      start: anchor,
+      end,
+      token: typed,
+      // The request query (the anchored token without its `@` marker). Files
+      // highlight `fragment`; mention peers highlight this whole query.
+      query: token,
+      fragment: nameFragment(token),
+      mention: prefix === "@",
+      sessionId,
+      entries: entries.slice(),
+      peers: peers.slice(),
+      peersStatus,
+      peersTruncated,
+      dir,
+      loading,
+      truncated,
+    };
   }
 
   function cancelRequest() {
@@ -151,6 +172,9 @@ function createPathCompletionRuntime({ api, onChange, setTimeout: timerSet = (..
     prefix = "";
     token = "";
     entries = [];
+    peers = [];
+    peersStatus = "";
+    peersTruncated = false;
     dir = "";
     loading = false;
     truncated = false;
@@ -166,26 +190,53 @@ function createPathCompletionRuntime({ api, onChange, setTimeout: timerSet = (..
     const requestSession = sessionId;
     const requestToken = token;
     const requestPrefix = prefix;
+    // Intercom targets are mention-only: a path query never inherits rows
+    // rendered for an earlier `@` query while its own fetch is in flight.
+    const mention = requestPrefix === "@";
+    if (!mention) {
+      peers = [];
+      peersStatus = "";
+      peersTruncated = false;
+    }
     timer = timerSet(async () => {
       timer = null;
       const controller = typeof AbortCtor === "function" ? new AbortCtor() : null;
       abort = controller;
       let result = null;
       try {
-        result = await api(`/api/sessions/${encodeURIComponent(requestSession)}/file/complete?path=${encodeURIComponent(requestToken)}&limit=50`, { signal: controller ? controller.signal : undefined });
+        // Only a bare `@` mention opts into intercom targets; path triggers and
+        // path fields keep the file-only request shape.
+        const mentionQuery = mention ? "&mention=1" : "";
+        result = await api(`/api/sessions/${encodeURIComponent(requestSession)}/file/complete?path=${encodeURIComponent(requestToken)}&limit=50${mentionQuery}`, { signal: controller ? controller.signal : undefined });
       } catch (_) {
         // Unavailable directories and network failures are an empty listing.
       }
       if (requestSeq !== seq || sessionId !== requestSession || anchor === null) return;
       abort = null;
-      const raw = result && result.ok === true && Array.isArray(result.entries) ? result.entries : [];
+      const ok = Boolean(result && result.ok === true);
+      const raw = ok && Array.isArray(result.entries) ? result.entries : [];
       entries = requestPrefix
         ? raw.map((entry) => (entry && typeof entry === "object"
           ? { ...entry, completion: `${requestPrefix}${String(entry.completion || "")}` }
           : entry))
         : raw;
-      dir = result && result.ok === true ? String(result.dir || "") : "";
-      truncated = Boolean(result && result.ok === true && result.truncated);
+      // Peers are a separate group carried by the same response, so file and
+      // peer rows commit atomically and never collide by name.
+      peers = mention && ok && Array.isArray(result.peers)
+        ? result.peers
+          .filter((peer) => peer && typeof peer === "object")
+          .map((peer) => ({
+            ...peer,
+            // A peer is a terminal choice; it can never drill like a directory.
+            is_dir: false,
+            completion: `${requestPrefix}${String(peer.completion || "")}`,
+          }))
+          .filter((peer) => peer.completion !== requestPrefix)
+        : [];
+      peersStatus = mention && ok ? String(result.peers_status || "") : "";
+      peersTruncated = Boolean(mention && ok && result.peers_truncated);
+      dir = ok ? String(result.dir || "") : "";
+      truncated = Boolean(ok && result.truncated);
       loading = false;
       onChange(snapshot());
     }, debounceMs);

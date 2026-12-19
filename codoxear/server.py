@@ -38,6 +38,7 @@ from .control_socket import ControlSocketCallError
 from .control_socket import call_control_socket as _call_control_socket_impl
 from .file_response import send_attachment_file_response as _send_attachment_file_response
 from .file_complete import complete_session_path as _complete_session_path_impl
+from .intercom_peers import submit_intercom_peers as _submit_intercom_peers_impl
 from .file_lock_runtime import file_write_lock as _file_write_lock_impl
 from .file_response import send_inline_file_response as _send_inline_file_response_impl
 from .file_response import single_byte_range as _single_byte_range
@@ -640,6 +641,10 @@ def _search_session_relative_files(base: Path, *, query: str, limit: int = FILE_
 
 def _complete_session_path(base: Path, *, token: str, limit: int, prefix_only: bool = False):
     return _complete_session_path_impl(base, token=token, limit=limit, prefix_only=prefix_only)
+
+
+def _submit_intercom_peers(session: Any, *, query: str):
+    return _submit_intercom_peers_impl(session, query=query)
 
 
 def _describe_session_cwd(cwd: Path) -> dict[str, Any]:

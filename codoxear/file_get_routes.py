@@ -14,6 +14,9 @@ from .git_ops import path_token_response_fields
 from .file_complete import FileCompletionResult
 from .file_complete import complete_session_path
 from .file_types import raw_file_content_type
+from .intercom_peers import PeerRequest
+from .intercom_peers import collect_intercom_peers
+from .intercom_peers import submit_intercom_peers
 from .image_dimensions import read_image_dimensions
 from .file_view import ClientFileView
 from .server_routing import match_session_file_raw_route
@@ -155,6 +158,7 @@ class FileGetRouteDeps:
     file_search_limit: int
     read_image_dimensions: Callable[[Path], tuple[int, int]] = read_image_dimensions
     complete_session_path: Callable[..., FileCompletionResult] = complete_session_path
+    submit_intercom_peers: Callable[..., PeerRequest] = submit_intercom_peers
 
 
 def handle_file_get_route(
@@ -455,23 +459,30 @@ def _handle_session_file_complete(handler: Any, *, session_id: str, query: str, 
     limit = max(1, min(limit, 120))
     prefix_values = values.get("prefix_only")
     prefix_only = bool(prefix_values) and str(prefix_values[0]).strip().lower() not in {"", "0", "false", "no"}
+    # `mention=1` is the composer's `@` (it strips the `@`, so the token alone
+    # cannot tell it from a path-field fragment). Intercom peers ride along as
+    # extra keys, only on request, so every other caller's payload is unchanged.
+    # The lookup starts before any file work and runs on its own worker: a broker
+    # that never answers costs the file listing nothing, and a hung mount costs
+    # the peers nothing.
+    peer_request = deps.submit_intercom_peers(session, query=token) if _query_flag(values, "mention") else None
     try:
         base = deps.resolve_session_cwd(session.cwd)
     except (OSError, ValueError):
-        deps.json_response(handler, 200, {"ok": True, "dir": path_json_text(session.cwd), "entries": [], "truncated": False})
-        return
-    result = deps.complete_session_path(base, token=token, limit=limit, prefix_only=prefix_only)
-    directory = result.directory if result.directory is not None else base
-    deps.json_response(
-        handler,
-        200,
-        {
+        payload = {"ok": True, "dir": path_json_text(session.cwd), "entries": [], "truncated": False}
+    else:
+        result = deps.complete_session_path(base, token=token, limit=limit, prefix_only=prefix_only)
+        directory = result.directory if result.directory is not None else base
+        payload = {
             "ok": True,
             "dir": path_json_text(directory),
             "entries": result.entries,
             "truncated": result.truncated,
-        },
-    )
+        }
+    if peer_request is not None:
+        peers = collect_intercom_peers(peer_request)
+        payload.update({"peers": peers.peers, "peers_status": peers.status, "peers_truncated": peers.truncated})
+    deps.json_response(handler, 200, payload)
 
 
 def _handle_session_file_list(handler: Any, *, session_id: str, manager: Any, deps: FileGetRouteDeps) -> None:

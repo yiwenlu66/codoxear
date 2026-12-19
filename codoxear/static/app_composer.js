@@ -403,51 +403,148 @@ import * as CodoxearPickerGeometry from "./app_picker_geometry.js";
       textarea.focus();
     }
 
+    // Matching ranges are rendered as DOM text plus <mark> nodes only, so a
+    // peer name or path can never inject markup into the picker.
+    function appendHighlightedText(parent, text, ranges) {
+      const value = String(text || "");
+      let offset = 0;
+      for (const [start, end] of Array.isArray(ranges) ? ranges : []) {
+        parent.appendChild(document.createTextNode(value.slice(offset, start)));
+        const mark = document.createElement("mark");
+        mark.className = "fileMenuMatch";
+        mark.textContent = value.slice(start, end);
+        parent.appendChild(mark);
+        offset = end;
+      }
+      parent.appendChild(document.createTextNode(value.slice(offset)));
+    }
+
+    function peerPickerLabel(peer) {
+      for (const candidate of [peer && peer.label, peer && peer.name, peer && peer.id, peer && peer.short_id]) {
+        const text = String(candidate == null ? "" : candidate).trim();
+        if (text) return text;
+      }
+      return "";
+    }
+
+    function peerPickerTitle(peer) {
+      const parts = [];
+      for (const value of [peer && peer.name, peer && peer.id, peer && peer.cwd, peer && peer.model]) {
+        const text = String(value == null ? "" : value).trim();
+        if (text && !parts.includes(text)) parts.push(text);
+      }
+      return parts.join(" · ");
+    }
+
+    function peerPickerMeta(peer) {
+      // Generic on purpose: the broker exposes no trustworthy backend kind, so
+      // the row never guesses Pi vs OAR. An ID completion is the exact text an
+      // accept inserts, so it must be readable in the row without a tooltip;
+      // otherwise full IDs would be indistinguishable behind duplicate names.
+      if (String(peer && peer.completion_kind || "") === "id") {
+        const completion = String(peer && peer.completion || "").trim();
+        if (completion) return `Intercom · ${completion}`;
+      }
+      const shortId = String(peer && peer.short_id || "").trim();
+      return shortId ? `Intercom · ${shortId}` : "Intercom";
+    }
+
+    function peerStatusLabel(status) {
+      if (status === "unavailable") return "Intercom unavailable";
+      if (status === "timeout") return "Intercom timed out";
+      if (status === "error") return "Intercom error";
+      return "";
+    }
+
     function renderPathPicker(state) {
       if (!modelPicker || !state.open || state.sessionId !== sessionState.get("selected")) return;
+      const peers = state.mention && Array.isArray(state.peers) ? state.peers : [];
+      const entries = Array.isArray(state.entries) ? state.entries : [];
       modelPickerKind = "path";
-      modelPickerOptions = state.entries;
-      modelPickerFocus = Math.min(Math.max(modelPickerFocus, 0), state.entries.length - 1);
+      // Files stay first, in the exact order a plain path picker offers them:
+      // on `@tests` + Enter the directory drills instead of an intercom peer
+      // stealing the default accept. Peers follow as a second group.
+      modelPickerOptions = [...entries, ...peers];
+      modelPickerFocus = Math.min(Math.max(modelPickerFocus, 0), modelPickerOptions.length - 1);
       modelPicker.innerHTML = "";
       modelPicker.setAttribute("role", "listbox");
-      modelPicker.setAttribute("aria-label", "Available paths");
-      if (state.dir) {
+      modelPicker.setAttribute("aria-label", state.mention ? "Available files and intercom targets" : "Available paths");
+      // With peers on screen and no file rows, a lone directory header would be
+      // an orphan label; without peers the directory header keeps its existing
+      // file-only role (including above the "No matches" row).
+      if (state.dir && (entries.length || !peers.length)) {
         const label = document.createElement("div");
         label.className = "modelPickerProvider";
+        label.setAttribute("data-picker-kind", "file-group");
         label.textContent = state.dir;
         modelPicker.appendChild(label);
       }
       // `fragment` is the name part of the request query; the typed token may
       // carry a mention prefix (`@`) the entry names never contain.
       const fragment = String(state.fragment || "");
-      state.entries.forEach((entry, index) => {
+      entries.forEach((entry, index) => {
         const option = document.createElement("button");
         option.type = "button";
         option.tabIndex = -1;
-        option.className = "modelPickerOption";
+        option.className = "modelPickerOption pathPickerOption";
         option.setAttribute("role", "option");
-        option.className += " pathPickerOption";
+        option.setAttribute("data-picker-kind", "file");
         option.id = `path-picker-option-${index}`;
         const name = entry.name + (entry.is_dir ? "/" : "");
-        let offset = 0;
-        for (const [start, end] of CodoxearFileHelpers.filePickerMatchRangesForQuery(entry.name, fragment)) {
-          option.appendChild(document.createTextNode(name.slice(offset, start)));
-          const mark = document.createElement("mark");
-          mark.className = "fileMenuMatch";
-          mark.textContent = name.slice(start, end);
-          option.appendChild(mark);
-          offset = end;
-        }
-        option.appendChild(document.createTextNode(name.slice(offset)));
+        appendHighlightedText(option, name, CodoxearFileHelpers.filePickerMatchRangesForQuery(entry.name, fragment));
         option.onpointerdown = (event) => event.preventDefault();
         option.onclick = () => selectPath(entry);
         modelPicker.appendChild(option);
       });
-      if (!state.entries.length) {
+      if (!modelPickerOptions.length) {
         const empty = document.createElement("div");
         empty.className = "pickerEmpty";
         empty.textContent = state.loading ? "…" : "No matches";
         modelPicker.appendChild(empty);
+      }
+      const peerQuery = String(state.query || "");
+      if (peers.length) {
+        const label = document.createElement("div");
+        label.className = "modelPickerProvider";
+        label.setAttribute("data-picker-kind", "peer-group");
+        label.textContent = "Intercom";
+        modelPicker.appendChild(label);
+      }
+      peers.forEach((peer, index) => {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.tabIndex = -1;
+        option.className = "modelPickerOption pathPickerOption peerPickerOption";
+        option.setAttribute("role", "option");
+        option.setAttribute("data-picker-kind", "peer");
+        option.id = `path-picker-option-${entries.length + index}`;
+        const title = peerPickerTitle(peer);
+        if (title) option.title = title;
+        const name = document.createElement("span");
+        name.className = "modelPickerOptionLabel";
+        const display = peerPickerLabel(peer);
+        // A peer label is not path-structured, so it highlights against the
+        // whole stripped mention query (slashes included), never a fragment.
+        appendHighlightedText(name, display, CodoxearFileHelpers.filePickerMatchRangesForQuery(display, peerQuery));
+        const meta = document.createElement("span");
+        meta.className = "modelPickerOptionMeta";
+        meta.textContent = peerPickerMeta(peer);
+        option.appendChild(name);
+        option.appendChild(document.createTextNode(" "));
+        option.appendChild(meta);
+        option.onpointerdown = (event) => event.preventDefault();
+        option.onclick = () => selectPath(peer);
+        modelPicker.appendChild(option);
+      });
+      // A peer lookup failure is status, not a choice: it never enters
+      // modelPickerOptions, so arrows/Enter/Tab keep acting on the file rows.
+      const peerStatus = state.mention ? peerStatusLabel(String(state.peersStatus || "")) : "";
+      if (peerStatus) {
+        const status = document.createElement("div");
+        status.className = "pickerEmpty";
+        status.setAttribute("data-picker-kind", "peer-status");
+        status.textContent = peerStatus;
+        modelPicker.appendChild(status);
       }
       modelPicker.style.display = "block";
       modelPickerOpen = true;

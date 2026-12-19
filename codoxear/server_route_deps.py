@@ -276,6 +276,7 @@ class ServerRouteDepsFactory:
             read_image_dimensions=server._read_image_dimensions,
             search_session_relative_files=server._search_session_relative_files,
             complete_session_path=server._complete_session_path,
+            submit_intercom_peers=server._submit_intercom_peers,
             list_session_relative_files=server._list_session_relative_files,
             list_session_relative_file_entries=server._list_session_relative_file_entries,
             file_kind=server._file_kind,
