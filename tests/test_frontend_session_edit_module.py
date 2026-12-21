@@ -192,6 +192,35 @@ def eval_session_edit_lifecycle(tz: str = "UTC") -> dict:
         }};
         switchCustom.editSaveBtn.onclick();
 
+        // Ctrl/Cmd+Enter is the dialog's submit gesture: it saves from any
+        // field, and an unmodified Enter still starts nothing.
+        const keydown = (key, modifiers = {{}}) => ({{ key, ctrlKey: false, metaKey: false, isComposing: false, defaultPrevented: false, ...modifiers, preventDefault() {{ this.defaultPrevented = true; }} }});
+        const ctrlEnter = makeController({{ alias: "Original" }});
+        ctrlEnter.controller.openEditSession("session-1");
+        ctrlEnter.editNameInput.value = "Keyboard save";
+        const ctrlEvent = keydown("Enter", {{ ctrlKey: true }});
+        ctrlEnter.editViewer.dispatch("keydown", ctrlEvent);
+
+        const metaEnter = makeController({{ alias: "Original" }});
+        metaEnter.controller.openEditSession("session-1");
+        metaEnter.editNameInput.value = "Meta save";
+        const metaEvent = keydown("Enter", {{ metaKey: true }});
+        metaEnter.editViewer.dispatch("keydown", metaEvent);
+
+        const bareEnter = makeController({{ alias: "Original" }});
+        bareEnter.controller.openEditSession("session-1");
+        bareEnter.editNameInput.value = "Bare enter";
+        const bareEvent = keydown("Enter");
+        bareEnter.editViewer.dispatch("keydown", bareEvent);
+
+        // A single Escape never closes the dialog: the native <dialog> cancel
+        // is swallowed, and the draft stays in the name field.
+        const escapeModal = makeController({{ alias: "Original" }});
+        escapeModal.controller.openEditSession("session-1");
+        escapeModal.editNameInput.value = "Draft kept";
+        const cancelEvent = {{ defaultPrevented: false, preventDefault() {{ this.defaultPrevented = true; }} }};
+        escapeModal.editViewer.dispatch("cancel", cancelEvent);
+
         Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve()).then(() => {{
           process.stdout.write(JSON.stringify({{
             save: {{ alias: save.alias(), closed: !save.editViewer.open, calls: save.calls }},
@@ -204,6 +233,10 @@ def eval_session_edit_lifecycle(tz: str = "UTC") -> dict:
             clear: {{ calls: clear.calls }},
             switchCustom: {{ ...switched, calls: switchCustom.calls }},
             cancel: {{ alias: cancel.alias(), closed: !cancel.editViewer.open, calls: cancel.calls }},
+            ctrlEnter: {{ alias: ctrlEnter.alias(), closed: !ctrlEnter.editViewer.open, prevented: ctrlEvent.defaultPrevented, calls: ctrlEnter.calls }},
+            metaEnter: {{ alias: metaEnter.alias(), closed: !metaEnter.editViewer.open, prevented: metaEvent.defaultPrevented, calls: metaEnter.calls }},
+            bareEnter: {{ alias: bareEnter.alias(), closed: !bareEnter.editViewer.open, prevented: bareEvent.defaultPrevented, calls: bareEnter.calls }},
+            escapeModal: {{ open: Boolean(escapeModal.editViewer.open), name: escapeModal.editNameInput.value, prevented: cancelEvent.defaultPrevented, calls: escapeModal.calls }},
             recognition: {{
               tomorrowActive: active(matching.snoozeButtons.get("tomorrow")),
               matchingCustomRow: matching.editSnoozeCustomRow.style.display,
@@ -263,6 +296,30 @@ class TestFrontendSessionEditModule(unittest.TestCase):
         self.assertEqual(cancel["alias"], "Original")
         self.assertTrue(cancel["closed"])
         self.assertEqual(cancel["calls"], [])
+
+    def test_ctrl_enter_saves_the_dialog_from_any_field(self) -> None:
+        for case, name in (("ctrlEnter", "Keyboard save"), ("metaEnter", "Meta save")):
+            with self.subTest(case=case):
+                saved = self.result[case]
+                self.assertEqual(saved["alias"], name)
+                self.assertTrue(saved["closed"])
+                self.assertTrue(saved["prevented"])
+                self.assertEqual(saved["calls"][0]["path"], "/api/sessions/session-1/edit")
+                self.assertEqual(saved["calls"][0]["body"]["name"], name)
+
+    def test_a_bare_enter_saves_nothing(self) -> None:
+        bare = self.result["bareEnter"]
+        self.assertEqual(bare["alias"], "Original")
+        self.assertFalse(bare["closed"])
+        self.assertFalse(bare["prevented"])
+        self.assertEqual(bare["calls"], [])
+
+    def test_a_single_escape_neither_closes_the_dialog_nor_drops_the_draft(self) -> None:
+        escape = self.result["escapeModal"]
+        self.assertTrue(escape["prevented"])
+        self.assertTrue(escape["open"])
+        self.assertEqual(escape["name"], "Draft kept")
+        self.assertEqual(escape["calls"], [])
 
     def test_evening_preset_saves_its_local_anchor_epoch(self) -> None:
         self.assertEqual(

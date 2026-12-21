@@ -798,7 +798,9 @@ function createImageViewerController(options = {}) {
       return true;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
-    if (key === "Escape") return close();
+    // A single Escape never exits a modal dialog (app-wide policy): consume it
+    // so no app shortcut behind the viewer sees it, and leave the viewer open.
+    if (key === "Escape") return true;
     if (key === "f") {
       enterHintMode();
       return true;
@@ -821,12 +823,13 @@ function createImageViewerController(options = {}) {
   /**
    * While the viewer is open it is the only keyboard surface: this capture
    * listener is registered ahead of every other document shortcut handler and
-   * ends the event there, so Escape closes the viewer and nothing else, and no
-   * transcript shortcut fires behind it. A key that is not a viewer command
-   * keeps its browser default (Enter/Space on a focused button, ⌘R). Once hint
-   * mode is labelling the viewer's buttons the keys are its labels, handed to
-   * it directly — letting the event travel on would also hand a non-label key
-   * to the app's shortcuts.
+   * ends the event there, so Escape reaches nothing else (it leaves hint mode
+   * first, then is consumed without closing) and no transcript shortcut fires
+   * behind it. A key that is not a viewer command keeps its browser default
+   * (Enter/Space on a focused button, ⌘R). Once hint mode is labelling the
+   * viewer's buttons the keys are its labels, handed to it directly — letting
+   * the event travel on would also hand a non-label key to the app's
+   * shortcuts.
    */
   function onKeydown(event) {
     if (!open) return;

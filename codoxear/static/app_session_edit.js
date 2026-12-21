@@ -234,7 +234,22 @@ const global = window;
     editDependencyBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); dependencyMenuOpen = !dependencyMenuOpen; applyMenus(); };
     editCloseBtn.onclick = () => hideEditSession();
     editCancelBtn.onclick = () => hideEditSession();
-    editViewer.addEventListener("cancel", (event) => { event.preventDefault(); hideEditSession(); });
+    // A single Escape never exits a modal dialog (the app-wide policy the help
+    // overlay documents), so the native <dialog> cancel is swallowed: the
+    // dialog stays open with its draft intact, and closing remains the
+    // close/cancel button or the backdrop click below.
+    editViewer.addEventListener("cancel", (event) => { event.preventDefault(); });
+    // Ctrl/Cmd+Enter is the app's submit gesture (the composer sends and the
+    // New session dialog starts the same way), carried on the dialog surface
+    // so it saves from whichever field holds the caret instead of only from
+    // the Save button. An open dependency menu closes first so a keyboard
+    // save leaves the state a Save click would.
+    editViewer.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      closeDependencyMenu();
+      void saveEditSession();
+    });
     editViewer.onclick = (event) => { if (event.target === editViewer) hideEditSession(); };
     editSaveBtn.onclick = () => { void saveEditSession(); };
     addAppEvent(documentTarget, "click", (event) => {

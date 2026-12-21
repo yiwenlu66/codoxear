@@ -442,7 +442,7 @@ function requireFunction(value, name) {
   <li>On a <b>Pi</b> session, type <b>/model</b> in the composer to switch models live, or <b>/effort</b> to switch the reasoning level; <b>/thinking</b> remains an alias. Start typing to filter the list, then choose an entry. The model picker lists configured providers and models; the effort picker lists the levels the current model supports.</li>
   <li>Type <b>@</b> in the composer to complete files and live intercom targets; <b>./</b>, <b>../</b>, <b>~/</b>, and <b>/</b> complete paths only. Choosing an intercom target inserts its name or ID without sending anything.</li>
   <li>Press <b>f</b> to show keyboard hints over each activatable control in the current viewport. Hidden, off-screen, disabled, and hit-test-covered controls are excluded. Stable shell labels include <b>1</b>–<b>9</b> sessions; <b>s</b> sidebar; <b>t</b> edit conversation; <b>b</b> files; <b>d</b> details; <b>u</b> unattended; <b>z</b> interrupt; <b>/</b> search; <b>p</b>/<b>n</b> previous/next user message; <b>o</b> older messages; <b>g</b> latest; <b>a</b> attach; <b>j</b> expand composer; <b>q</b> queued messages; <b>e</b> send; <b>i</b> message box; <b>c</b> new session; <b>r</b> quick session; <b>h</b> help; <b>w</b> settings; and <b>l</b> log out. Extra visible controls receive their displayed dynamic label. Press <b>Escape</b> or <b>Backspace</b> to cancel.</li>
-  <li>In an open dialog, press a visible button's first distinctive letter to activate it. When buttons share their first letter, use a later distinctive letter. <b>Escape never closes a dialog</b>: use its close or cancel button, the button's distinctive letter, or <b>f</b>-hints.</li>
+  <li>In an open dialog, press a visible button's first distinctive letter to activate it. When buttons share their first letter, use a later distinctive letter. <b>Ctrl/⌘+Enter</b> confirms the New session and Edit conversation dialogs from any field. <b>Escape never closes a dialog</b>: use its close or cancel button, the button's distinctive letter, or <b>f</b>-hints.</li>
   <li>Direct shortcuts (no leader): <b>i</b> focus message box; <b>j</b>/<b>k</b> scroll down/up; <b>d</b>/<b>u</b> scroll half-page down/up; <b>N</b> quick session in a fresh workspace (last successful dialog launch settings); <b>G</b> go to bottom; <b>D</b> delete current session (confirm); <b>/</b> search; <b>Esc</b> exit message box or close a picker.</li>
 </ul>
 <div class="muted">Unattended mode</div>
@@ -582,7 +582,7 @@ function requireFunction(value, name) {
     });
     const editDependencyMenu = el("div", { id: "editDependencyMenu", class: "filePickerMenu dialogPickerMenu" });
     const editDependencyField = el("div", { class: "pickerField" }, [editDependencyBtn]);
-    const editSaveBtn = el("button", { class: "primary", id: "editSaveBtn", type: "button", text: "Save" });
+    const editSaveBtn = el("button", { class: "primary", id: "editSaveBtn", type: "button", text: "Save", title: "Save (Ctrl/\u2318+Enter)", "aria-keyshortcuts": "Control+Enter Meta+Enter" });
     const editViewer = el("dialog", { class: "formViewer formDialog", id: "editViewer", "aria-label": "Edit conversation" }, [
       el("div", { class: "queueHeader" }, [
         el("div", { class: "title", text: "Edit conversation" }),

@@ -164,6 +164,16 @@ def main() -> None:
     run(["git", "-C", ROOT, "archive", "--format=tar", f"--output={archive}", "HEAD"])
     run(["tar", "-xf", archive, "-C", snapshot])
     archive.unlink()
+    # The browser loads the tracked dist/app.bundle.js, which is an earlier
+    # release's artifact: a verifier that only archives the commit executes the
+    # previous release's frontend, so an edited viewer can be present and green
+    # while the browser still runs the old behavior. Rebuild it from this
+    # snapshot exactly the way deploy.sh does.
+    run([
+        "npx", "--yes", "esbuild", snapshot / "codoxear" / "static" / "app.js",
+        "--bundle", "--minify", "--format=esm",
+        f"--outfile={snapshot / 'codoxear' / 'static' / 'dist' / 'app.bundle.js'}",
+    ])
     (ARTIFACTS / "source.txt").write_text(commit + "\n")
     if docker("image", "inspect", IMAGE, check=False).returncode != 0:
         build = docker("build", "-f", snapshot / "docker/sandbox.Dockerfile", "-t", IMAGE, snapshot, timeout=1800)

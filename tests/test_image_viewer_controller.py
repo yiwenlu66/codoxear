@@ -189,7 +189,7 @@ def test_arrow_keys_walk_the_gallery_in_dom_order_and_wrap() -> None:
     assert results["walk"]["count"] == "3 / 3"
 
 
-def test_escape_closes_the_viewer_and_returns_focus_to_the_clicked_image() -> None:
+def test_a_single_escape_leaves_the_viewer_open_and_its_close_button_closes_it() -> None:
     results = run_suite([
         {
             **three_images(),
@@ -198,15 +198,20 @@ def test_escape_closes_the_viewer_and_returns_focus_to_the_clicked_image() -> No
                 "api.dispatch(plot, 'click')",
                 "const focusInViewer = doc.activeElement === stage;",
                 "const event = press('Escape');",
-                "return { focusInViewer, display: stage.style.display, status: stage.dataset.status, prevented: event.defaultPrevented, focus: doc.activeElement === plot, history: win.history.entries.length }",
+                "const afterEscape = { display: stage.style.display, status: stage.dataset.status, history: win.history.entries.length, focus: doc.activeElement === stage };",
+                "api.dispatch(stage.querySelector('.imageViewerClose'), 'click');",
+                "return { focusInViewer, afterEscape, display: stage.style.display, status: stage.dataset.status, prevented: event.defaultPrevented, focus: doc.activeElement === plot, history: win.history.entries.length }",
             ],
         },
     ])
     closed = results["escape"]
     assert closed["focusInViewer"] is True
+    # Escape is consumed (no app shortcut behind the viewer sees it) and
+    # dismisses nothing: a modal dialog never exits on a single Escape.
+    assert closed["prevented"] is True
+    assert closed["afterEscape"] == {"display": "block", "status": "ready", "history": 1, "focus": True}
     assert closed["display"] == "none"
     assert closed["status"] == ""
-    assert closed["prevented"] is True
     assert closed["focus"] is True
     # A UI close pops the entry it pushed: the stack is where it started.
     assert closed["history"] == 0
@@ -229,7 +234,7 @@ def test_browser_back_closes_without_popping_a_second_entry() -> None:
             "name": "reopen-after-self-pop",
             "steps": [
                 "api.dispatch(plot, 'click')",
-                "press('Escape');",
+                "api.dispatch(stage.querySelector('.imageViewerClose'), 'click');",
                 "api.dispatch(shot, 'click');",
                 "return { display: stage.style.display, name: stage.querySelector('.imageViewerName').textContent, history: win.history.entries.length }",
             ],
@@ -266,7 +271,7 @@ def test_enter_and_space_open_a_focused_thumbnail() -> None:
             "steps": [
                 "plot.focus(); const enter = dispatch(plot, 'keydown', { key: 'Enter' });",
                 "const afterEnter = stage.style.display;",
-                "press('Escape');",
+                "api.dispatch(stage.querySelector('.imageViewerClose'), 'click');",
                 "mark.focus(); dispatch(mark, 'keydown', { key: ' ' });",
                 "return { enter: afterEnter, prevented: enter.defaultPrevented, space: stage.style.display, name: stage.querySelector('.imageViewerName').textContent }",
             ],
@@ -736,7 +741,9 @@ def test_transcript_shortcuts_and_other_escape_handlers_never_fire_while_open() 
                    doc.addEventListener('keydown', (event) => seen.push(`capture:${event.key}`), true);
                    const events = ['j', 'k', 'd', 'u', 'G', 'D', 'N', 'i', '/'].map((key) => press(key));
                    const escape = press('Escape');
-                   return { seen, display: stage.style.display, prevented: events.map((event) => event.defaultPrevented), escapePrevented: escape.defaultPrevented };""",
+                   const afterEscape = stage.style.display;
+                   api.dispatch(stage.querySelector('.imageViewerClose'), 'click');
+                   return { seen, afterEscape, display: stage.style.display, prevented: events.map((event) => event.defaultPrevented), escapePrevented: escape.defaultPrevented };""",
             ],
         },
         {
@@ -779,8 +786,11 @@ def test_transcript_shortcuts_and_other_escape_handlers_never_fire_while_open() 
     ])
     # The transcript's own handlers are on the document; none of them may see a
     # key while the viewer is open.
-    # (Escape closes the viewer, and no other Escape handler sees it either.)
+    # Escape is consumed without exiting the modal (a single Escape dismisses
+    # no dialog), and no other Escape handler sees it either; its own close
+    # button is what closes the viewer.
     assert results["keys"]["seen"] == []
+    assert results["keys"]["afterEscape"] == "block"
     assert results["keys"]["display"] == "none"
     assert results["keys"]["escapePrevented"] is True
     # `j`/`k` pan and are consumed; a key the viewer has no use for keeps its

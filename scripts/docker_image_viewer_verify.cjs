@@ -350,8 +350,13 @@ async function desktop(browser) {
     await page.click('#imageViewer button[aria-label="Previous image"]');
     s = await ready(page, (v) => v.count === "2 / 3", "previous button");
 
-    // --- Escape closes, focus returns, history does not accumulate ----------
+    // --- a single Escape never exits the modal; the close button does -------
     await page.keyboard.press("Escape");
+    await sleep(180);
+    s = await state(page);
+    check(s.open, "a single Escape leaves the image viewer open", { open: s.open, status: s.status });
+    out.afterEscape = { focus: s.focus, historyLength: s.historyLength };
+    await page.click("#imageViewer .imageViewerClose");
     s = await closed(page);
     await sleep(120);
     s = await state(page);
@@ -359,7 +364,6 @@ async function desktop(browser) {
     check(!s.inert, "the app is interactive again");
     check(!s.historyState, "the pushed history entry was popped", s);
     check(/#session=images$|\/$/.test(page.url()) || page.url().startsWith(BASE), "still on the app", page.url());
-    out.afterEscape = { focus: s.focus, historyLength: s.historyLength };
     await sleep(260);
     check((await page.evaluate(() => document.querySelectorAll(".imageViewerGhost").length)) === 0, "the close morph leaves nothing behind");
 
@@ -379,7 +383,7 @@ async function desktop(browser) {
     for (let i = 0; i < 3; i += 1) {
       await page.click(thumb("Latency plot"));
       await ready(page, (v) => v.count === "2 / 3", "reopen");
-      await page.keyboard.press("Escape");
+      await page.click("#imageViewer .imageViewerClose");
       await closed(page);
       await sleep(80);
     }
@@ -462,7 +466,11 @@ async function desktop(browser) {
     check(s.hints.length === 7, "hints label the viewer in front (download, close, 5 zoom), not the file viewer behind", s.hints);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
-    await closed(page, "Escape closes the image viewer");
+    await sleep(180);
+    s = await state(page);
+    check(s.open && s.hints.length === 0, "Escape leaves hint mode, then leaves the viewer open", { open: s.open, hints: s.hints.length });
+    await page.click("#imageViewer .imageViewerClose");
+    await closed(page, "the close button closes the image viewer");
     const fileStill = await page.evaluate(() => ({ display: getComputedStyle(document.querySelector("#fileViewer")).display, focus: document.activeElement && document.activeElement.id }));
     check(fileStill.display === "flex", "the file viewer stays open underneath", fileStill);
     await sleep(120);
@@ -491,7 +499,7 @@ async function desktop(browser) {
         await sleep(150);
         await shot(page, "desktop-11-slate-dark-zoomed.png");
       }
-      await page.keyboard.press("Escape");
+      await page.click("#imageViewer .imageViewerClose");
       await closed(page);
     }
     await setTheme(page, "clay", "light");
