@@ -420,3 +420,40 @@ def test_parse_restore_request_defaults_and_validation() -> None:
         parse_restore_request({"include": ["", "b"]})
     with pytest.raises(ValueError, match="session or thread ids"):
         parse_restore_request({"include": "a"})
+
+
+def test_restore_allows_valid_pi_effort_unsupported_by_current_model_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Saved Pi sessions whose recorded effort is no longer in the model's advertised tiers
+    still restore so Pi's own clampThinkingLevel can fall back to an adjacent level."""
+    from codoxear import server as server_mod
+
+    monkeypatch.setattr(
+        server_mod,
+        "_pi_launch_defaults_for_request",
+        lambda: {"reasoning_efforts_by_model": {"antigravity-acp/gemini-4-neon": ["low", "medium", "high"]}},
+    )
+    h = _Harness(tmp_path)
+    object.__setattr__(h.deps, "parse_launch_request", server_mod._parse_restore_launch_request)
+    h.entry(
+        "broker-xhigh",
+        model_provider="antigravity-acp",
+        model="gemini-4-neon",
+        reasoning_effort="xhigh",
+    )
+    h.entry(
+        "broker-bogus",
+        model_provider="antigravity-acp",
+        model="gemini-4-neon",
+        reasoning_effort="bogus",
+    )
+
+    out = h.restore()
+
+    by_id = {row["session_id"]: row for row in out["results"]}
+    assert by_id["broker-xhigh"]["outcome"] == "launched"
+    assert by_id["broker-bogus"]["outcome"] == "failed"
+    assert "reasoning_effort" in by_id["broker-bogus"]["error"]
+    assert len(h.spawns) == 1
+    assert h.spawns[0]["model_provider"] == "antigravity-acp"
+    assert h.spawns[0]["model"] == "gemini-4-neon"
+    assert h.spawns[0]["reasoning_effort"] == "xhigh"

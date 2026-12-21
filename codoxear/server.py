@@ -917,6 +917,15 @@ def _parse_new_session_launch_request(obj: dict[str, Any]) -> NewSessionLaunchRe
         pi_launch_defaults_provider=_pi_launch_defaults_for_request,
     )
 
+
+def _parse_restore_launch_request(obj: dict[str, Any]) -> NewSessionLaunchRequest:
+    return _launch_parse_new_session_launch_request(
+        obj,
+        default_agent_backend=DEFAULT_AGENT_BACKEND,
+        pi_launch_defaults_provider=_pi_launch_defaults_for_request,
+        allow_pi_effort_fallback=True,
+    )
+
 def _resume_candidate_from_log(log_path: Path, *, agent_backend: str = "pi") -> dict[str, Any] | None:
     return _resume_candidate_from_log_impl(
         log_path,
@@ -1222,7 +1231,7 @@ class SessionManager:
                 read_snapshot=coordinator.read,
                 live_session_id_for_entry=coordinator.live_session_id_for_entry,
                 restoring_active=coordinator.restoring_active,
-                parse_launch_request=_parse_new_session_launch_request,
+                parse_launch_request=_parse_restore_launch_request,
                 spawn_web_session=self.spawn_web_session,
                 tmux_available=_tmux_available,
                 session_id_for_broker_pid=self._snapshot_session_id_for_broker_pid,

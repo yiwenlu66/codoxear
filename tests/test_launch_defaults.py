@@ -106,6 +106,40 @@ class TestLaunchDefaults(unittest.TestCase):
                 normalize_requested_pi_reasoning_effort("high", model_provider="macaron", model="plain", paths=paths)
             self.assertEqual(normalize_requested_pi_reasoning_effort("off", model_provider="macaron", model="plain", paths=paths), "off")
 
+    def test_normalize_requested_pi_reasoning_effort_allows_model_fallback_for_valid_pi_levels(self) -> None:
+        efforts = {
+            "antigravity-acp/gemini-4-neon": ["low", "medium", "high"],
+            "macaron/plain": ["off"],
+        }
+        self.assertEqual(
+            normalize_requested_pi_reasoning_effort(
+                "xhigh",
+                model_provider="antigravity-acp",
+                model="gemini-4-neon",
+                reasoning_efforts_by_model=efforts,
+                allow_model_fallback=True,
+            ),
+            "xhigh",
+        )
+        self.assertEqual(
+            normalize_requested_pi_reasoning_effort(
+                "high",
+                model_provider="macaron",
+                model="plain",
+                reasoning_efforts_by_model=efforts,
+                allow_model_fallback=True,
+            ),
+            "high",
+        )
+        with self.assertRaisesRegex(ValueError, "must be one of off, minimal, low, medium, high, xhigh, max"):
+            normalize_requested_pi_reasoning_effort(
+                "bogus",
+                model_provider="antigravity-acp",
+                model="gemini-4-neon",
+                reasoning_efforts_by_model=efforts,
+                allow_model_fallback=True,
+            )
+
     def test_read_new_session_defaults_includes_only_registered_backends(self) -> None:
         with TemporaryDirectory() as td:
             paths = _paths_for(Path(td))

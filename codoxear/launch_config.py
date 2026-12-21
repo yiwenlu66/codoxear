@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -167,6 +168,7 @@ def normalize_requested_pi_reasoning_effort(
     model: str | None = None,
     reasoning_efforts_by_model: Mapping[str, list[str]] | None = None,
     paths: LaunchConfigPaths | None = None,
+    allow_model_fallback: bool = False,
 ) -> str | None:
     if value is None:
         return None
@@ -175,6 +177,10 @@ def normalize_requested_pi_reasoning_effort(
     out = value.strip().lower()
     if not out:
         return None
+    if allow_model_fallback:
+        if out not in SUPPORTED_PI_REASONING_EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of {', '.join(SUPPORTED_PI_REASONING_EFFORTS)}")
+        return out
     allowed = pi_allowed_reasoning_efforts_for_model(
         model_provider=model_provider,
         model=model,
@@ -412,6 +418,7 @@ def parse_new_session_launch_request(
     *,
     default_agent_backend: str,
     pi_launch_defaults_provider: Callable[[], dict[str, Any]],
+    allow_pi_effort_fallback: bool = False,
 ) -> NewSessionLaunchRequest:
     try:
         agent_backend = normalize_agent_backend(obj.get("agent_backend"), default=default_agent_backend)
@@ -421,12 +428,17 @@ def parse_new_session_launch_request(
     if not isinstance(cwd, str) or not cwd.strip():
         raise LaunchRequestValidationError("cwd required", field="cwd")
     model = normalize_requested_model(obj.get("model"))
+    normalize_pi_effort = (
+        functools.partial(normalize_requested_pi_reasoning_effort, allow_model_fallback=True)
+        if allow_pi_effort_fallback
+        else normalize_requested_pi_reasoning_effort
+    )
     options = get_agent_backend(agent_backend).normalize_launch_request_options(
         obj,
         model=model,
         validation_error_type=LaunchRequestValidationError,
         normalize_model_provider=normalize_requested_model_provider,
-        normalize_pi_reasoning_effort=normalize_requested_pi_reasoning_effort,
+        normalize_pi_reasoning_effort=normalize_pi_effort,
         pi_launch_defaults_provider=pi_launch_defaults_provider,
     )
     model_provider = options["model_provider"]
