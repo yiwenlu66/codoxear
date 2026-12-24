@@ -20,7 +20,7 @@ from .session_model import Session
 from .session_log_projection import log_revision
 from .rollout_log import _find_latest_token_update
 from .slash_commands import PI_BUILTIN_SLASH_COMMANDS, PI_INTERACTIVE_SLASH_COMMANDS, _clean_commands
-from .util import pid_alive
+from .util import pid_alive, public_subagent_activity, scan_active_pi_subagents
 
 
 def external_dir() -> Path:
@@ -235,21 +235,26 @@ class ExternalSessionRegistry:
         self.scan()
         with self.lock:
             rows = []
+            active_subagent_runs = scan_active_pi_subagents() if self.sessions else {}
             for session in self.sessions.values():
                 updated = session.start_ts
-                if session.log_path is not None:
+                log_path = session.log_path
+                if log_path is not None:
                     try:
-                        updated = session.log_path.stat().st_mtime
+                        updated = log_path.stat().st_mtime
                     except OSError:
                         pass
+                # SDK siblings can share a PID; only the current transcript owns these runs.
+                matching_subagents = active_subagent_runs.get(str(log_path), ()) if log_path is not None else ()
                 rows.append({"session_id": session.session_id, "thread_id": session.thread_id,
                              "agent_backend": "pi", "external": True, "owned": False, "start_ts": session.start_ts,
                              "pid": session.codex_pid, "external_instance_id": session.external_instance_id,
-                             "cwd": session.cwd, "log_path": str(session.log_path) if session.log_path else None,
+                             "cwd": session.cwd, "log_path": str(log_path) if log_path is not None else None,
                              "display_name": session.backend_session_name or raft_agent_name(session.cwd)
                              or Path(session.cwd).name or "Pi",
                              "busy": session.busy, "queue_len": 0, "updated_ts": updated,
                              "unread_count": max(0, int(session.unread_count)),
+                             **public_subagent_activity(matching_subagents),
                              "model": session.model, "model_provider": session.model_provider,
                              "reasoning_effort": session.reasoning_effort, "token": session.token,
                              "slash_commands": session.slash_commands, "files": list(self.files.get(session.session_id, [])),

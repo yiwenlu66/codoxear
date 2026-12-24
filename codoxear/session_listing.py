@@ -13,7 +13,7 @@ from .session_store import SessionStore
 from .session_store import public_staged_attachments
 from .slash_commands import slash_commands_for_backend
 from .unattended import unattended_config_key
-from .util import scan_active_pi_subagents
+from .util import public_subagent_activity, scan_active_pi_subagents
 
 
 @dataclass(frozen=True)
@@ -259,25 +259,6 @@ _PRIVATE_LISTING_KEYS = (
 )
 
 
-def _public_subagent_details(runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Project compact, safe-to-render details from backend scanner records."""
-    details: list[dict[str, Any]] = []
-    for run in runs:
-        source = run.get("detail")
-        source = source if isinstance(source, Mapping) else {}
-        role = source.get("role")
-        model = source.get("model")
-        tools = source.get("tools")
-        tokens = source.get("tokens")
-        details.append({
-            "role": role.strip()[:160] if isinstance(role, str) and role.strip() else None,
-            "model": model.strip()[:200] if isinstance(model, str) and model.strip() else None,
-            "tools": int(tools) if isinstance(tools, (int, float)) and not isinstance(tools, bool) and tools >= 0 else None,
-            "tokens": int(tokens) if isinstance(tokens, (int, float)) and not isinstance(tokens, bool) and tokens >= 0 else None,
-        })
-    return details
-
-
 def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
     commit_unknown = facts.commit_unknown_send if isinstance(facts.commit_unknown_send, Mapping) else None
     return {
@@ -354,8 +335,7 @@ def build_active_session_row(facts: ActiveSessionRowFacts) -> dict[str, Any]:
         "snoozed": facts.snoozed,
         "lost": bool(facts.lost),
         "unread_count": max(0, int(facts.unread_count)),
-        "subagents_running": max(0, int(facts.subagents_running)),
-        "subagent_details": _public_subagent_details(facts.subagent_details),
+        **public_subagent_activity(facts.subagent_details, count=facts.subagents_running),
     }
 
 

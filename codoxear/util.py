@@ -7,7 +7,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from .app_dir_runtime import resolve_default_app_dir as _resolve_default_app_dir
 from .agent_backend import get_agent_backend
@@ -349,6 +349,25 @@ def scan_active_pi_subagents(*, now_monotonic: float | None = None) -> dict[str,
     _SUBAGENT_RUNS_CACHE_AT = now_value
     _SUBAGENT_RUNS_CACHE = grouped
     return {parent: [dict(run) for run in runs] for parent, runs in grouped.items()}
+
+
+def public_subagent_activity(runs: Sequence[Mapping[str, Any]], *, count: int | None = None) -> dict[str, Any]:
+    """Project the active count and only the detail fields safe to publish."""
+    details: list[dict[str, Any]] = []
+    for run in runs:
+        source = run.get("detail")
+        source = source if isinstance(source, Mapping) else {}
+        role = source.get("role")
+        model = source.get("model")
+        tools = source.get("tools")
+        tokens = source.get("tokens")
+        details.append({
+            "role": role.strip()[:160] if isinstance(role, str) and role.strip() else None,
+            "model": model.strip()[:200] if isinstance(model, str) and model.strip() else None,
+            "tools": int(tools) if isinstance(tools, (int, float)) and not isinstance(tools, bool) and tools >= 0 else None,
+            "tokens": int(tokens) if isinstance(tokens, (int, float)) and not isinstance(tokens, bool) and tokens >= 0 else None,
+        })
+    return {"subagents_running": len(runs) if count is None else max(0, int(count)), "subagent_details": details}
 
 
 def _log_error(msg: str) -> None:

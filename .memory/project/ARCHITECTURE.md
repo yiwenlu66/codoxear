@@ -25,6 +25,16 @@ No cross-module renderer calls. Reducers write stores atomically
 (`applyRuntime`/`applySnapshot`/`patchSession`); imperative render relays
 are an anti-pattern the wiring guard and reviews reject.
 
+### Pi subagent activity
+
+Managed and external Pi rows publish the same active-child count and details.
+Join the shared `pi-subagents` scanner by the current parent transcript path,
+not the display name, registry ID, or PID: multiple external SDK sessions can
+share one PID, and an external row can keep its ID across a transcript change.
+The bridge provides the external transcript binding and parent busy state;
+child liveness still comes from run records. This read-only projection does not
+make the external session broker-managed.
+
 ### Transcript viewport position
 
 A reader's place in a transcript is one of two things, and both are owned by

@@ -4,11 +4,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
+from codoxear import util
 from codoxear.external_sessions import ExternalSessionRegistry
 from test_pi_bridge_session_name import _bundle, _request
+from test_pi_subagents import _write_status
 
 
 @pytest.fixture(params=[False, True], ids=["sdk-lazy", "broker-shared-bus"])
@@ -152,6 +155,64 @@ def test_instance_isolation_laziness_rebind_and_disposal(host):
     assert process.stdout.readline().strip() == "shutdown"
     registry.scan(force=True)
     assert registry.rows() == []
+
+
+@pytest.mark.parametrize("host", [False], indirect=True, ids=["sdk-lazy"])
+def test_external_subagent_activity_is_scoped_to_each_sdk_transcript(host, monkeypatch):
+    process, _, root = host
+    runs_root = root / "runs"
+    monkeypatch.setenv("CODEX_WEB_SUBAGENT_RUNS_ROOT", str(runs_root))
+    now = 100.0
+    monkeypatch.setattr(util, "time", SimpleNamespace(monotonic=lambda: now))
+    registry = ExternalSessionRegistry(root)
+
+    a_status = {
+        "runId": "private-a-run-id",
+        "sessionId": str(root / "a.jsonl"),
+        "state": "running",
+        "pid": process.pid,
+        "startedAt": 99,
+        "task": "private task text",
+        "steps": [{
+            "status": "running", "agent": " reviewer ", "model": "local/review-model",
+            "toolCount": 3, "tokens": {"total": 4200}, "sessionFile": str(root / "private-child.jsonl"),
+        }],
+    }
+    _write_status(runs_root, a_status["runId"], a_status)
+    _write_status(runs_root, "b-run", {
+        **a_status, "runId": "b-run", "sessionId": str(root / "b.jsonl"),
+        "steps": [{"status": "running", "agent": "scout", "model": "local/scout-model", "toolCount": 1}],
+    })
+    _write_status(runs_root, "unrelated", {
+        **a_status, "runId": "unrelated", "sessionId": str(root / "other" / "a.jsonl"),
+    })
+
+    def listing():
+        rows = {row["thread_id"]: row for row in registry.rows()}
+        assert rows.keys() == {"a", "b"}
+        return rows["a"], rows["b"]
+
+    a, b = listing()
+    assert a["pid"] == b["pid"] == process.pid
+    assert a["session_id"] != b["session_id"]
+    assert a["log_path"] != b["log_path"]
+    assert all(row["external"] and not row["owned"] and not row["busy"] for row in (a, b))
+    assert a["subagents_running"] == b["subagents_running"] == 1
+    assert a["subagent_details"] == [{"role": "reviewer", "model": "local/review-model", "tools": 3, "tokens": 4200}]
+    assert b["subagent_details"] == [{"role": "scout", "model": "local/scout-model", "tools": 1, "tokens": None}]
+    public_json = json.dumps([a, b])
+    for private in ("private-a-run-id", "private-child.jsonl", "private task text", "run_id", "started_at"):
+        assert private not in public_json
+
+    _write_status(runs_root, a_status["runId"], {**a_status, "state": "complete"})
+    assert listing()[0]["subagents_running"] == 1  # Same scanner TTL as managed rows.
+    now += 2.1
+    settled, sibling = listing()
+    assert settled["session_id"] == a["session_id"]
+    assert settled["subagents_running"] == 0
+    assert settled["subagent_details"] == []
+    assert sibling["subagents_running"] == 1
+    assert sibling["subagent_details"] == b["subagent_details"]
 
 
 def test_handoff_never_adopts_expired_or_unspecified_destinations(host):
