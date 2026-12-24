@@ -4367,7 +4367,10 @@ select {
       }
       .detailsRow {
         display: grid;
-        grid-template-columns: 110px minmax(0, 1fr);
+        /* label, value, then the row's own copy control. The copy column is
+           `auto` so rows whose value is a placeholder reserve no lane. */
+        grid-template-columns: 110px minmax(0, 1fr) auto;
+        grid-template-areas: "label value copy";
         gap: var(--space-5);
         padding: var(--space-4) var(--space-4);
         border-bottom: 1px solid var(--hairline);
@@ -4377,12 +4380,14 @@ select {
         border-bottom: 0;
       }
       .detailsLabel {
+        grid-area: label;
         color: var(--muted);
         font-size: var(--font-sm);
         line-height: 1.2;
         padding-top: 2px;
       }
       .detailsValue {
+        grid-area: value;
         min-width: 0;
         color: var(--text);
         font-family: var(--font-mono);
@@ -4393,6 +4398,38 @@ select {
       }
       .detailsValue.mono {
         font-size: var(--font-sm);
+      }
+      /* The row copy control has its own grid lane, so it never sits over the
+         row's text and needs no opaque fill. Fine pointers reveal it on row
+         hover (and on keyboard focus); touch has no hover, so it is always
+         present there — see the hover media query below. */
+      .detailsCopyBtn {
+        grid-area: copy;
+        width: 26px;
+        height: 26px;
+        min-width: 26px;
+        min-height: 26px;
+        padding: 0;
+      }
+      .detailsCopyBtn::after {
+        content: "";
+        position: absolute;
+        inset: -9px;
+      }
+      .detailsCopyBtn .icon {
+        width: 15px;
+        height: 15px;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .detailsCopyBtn {
+          opacity: 0;
+          pointer-events: none;
+        }
+        .detailsRow:hover .detailsCopyBtn,
+        .detailsRow:has(.detailsCopyBtn:focus-visible) .detailsCopyBtn {
+          opacity: 1;
+          pointer-events: auto;
+        }
       }
       .queueHeader {
         display: flex;
@@ -4616,7 +4653,10 @@ select {
 
       @media (max-width: 880px) {
         .detailsRow {
-          grid-template-columns: minmax(0, 1fr);
+          /* The label line carries the row's copy control beside it, so the
+             value keeps the full row width for its wrapped text. */
+          grid-template-columns: minmax(0, 1fr) auto;
+          grid-template-areas: "label copy" "value value";
           gap: var(--space-1);
         }
         .detailsLabel {

@@ -47,15 +47,17 @@ function fakeNode(extra = {}) {
     get innerHTML() { return ""; },
     setAttribute(name, value) { this._attrs[name] = String(value); },
     appendChild(child) { this._children.push(child); return child; },
-    addEventListener() {},
+    _listeners: {},
+    addEventListener(name, fn) { (this._listeners[name] = this._listeners[name] || []).push(fn); },
     focus() { calls.push(["focus"]); },
     ...extra,
   };
 }
 
 function makeEl(tag, attrs = {}, children = []) {
-  const node = fakeNode({ tag });
+  const node = fakeNode({ tag, _attrs: {} });
   const a = attrs || {};
+  for (const [k, v] of Object.entries(a)) node._attrs[k] = String(v);
   if (a.class !== undefined) node._class = String(a.class);
   if (a.text !== undefined) node.textContent = String(a.text);
   node.appendChild = (child) => { node._children.push(child); return child; };
@@ -103,6 +105,7 @@ const deps = {
   prepareModalOpen: () => { calls.push(["prepareModalOpen"]); },
   afterModalVisibilityChanged: () => { calls.push(["afterModalVisibilityChanged"]); },
   el: makeEl,
+  iconSvg: (name) => `<svg data-icon="${name}"></svg>`,
   uiVersion: "test-ver",
   requestFrame: (fn) => { calls.push(["raf"]); fn(); },
 };
@@ -141,6 +144,14 @@ globalThis.__harness = {
   setCopyError: (e) => { copyError = e; },
   setConversationCopyError: (e) => { conversationCopyError = e; },
   labelValues,
+  rowCopyButtons: () => diagContent._children.filter((row) => row._class === "detailsRow").map((row) => ({
+    label: row._children[0] && row._children[0].textContent,
+    value: row._children[1] && row._children[1].textContent,
+    className: row._children[2] && row._children[2]._class,
+    title: row._children[2] ? row._children[2]._attrs.title : null,
+    icon: row._children[2] ? row._children[2]._attrs.html : null,
+    button: row._children[2] || null,
+  })),
   sectionTitles: () => diagContent._children.filter((row) => row._class === "detailsSection").map((row) => row.textContent),
 };
 """
@@ -237,7 +248,8 @@ class TestFrontendDiagnosticsModuleBehavior(unittest.TestCase):
               agentBackendDisplayName: () => "", diagnosticsProviderDisplay: () => "",
               diagnosticsCopyText: () => "", fmtTs: () => "", fmtRelativeAge: () => "",
               formatPriorityOffset: () => "", prepareModalOpen: () => {},
-              afterModalVisibilityChanged: () => {}, el: () => ({}), uiVersion: "v",
+              afterModalVisibilityChanged: () => {}, el: () => ({}),
+              iconSvg: () => "", uiVersion: "v",
             };
             try {
               D.createDiagnosticsController(wiredExceptApi);
@@ -464,6 +476,76 @@ class TestFrontendDiagnosticsModuleBehavior(unittest.TestCase):
         self.assertTrue(result["disabled"])
         self.assertEqual(result["callsAfter"], result["callsBefore"])
         self.assertEqual(result["toast"], "details not loaded")
+
+    # --- 3b. per-row copy control ---
+
+    def test_every_valued_row_gets_a_copy_button_that_copies_its_value(self) -> None:
+        js = harness_script(
+            """
+            const h = globalThis.__harness;
+            h.sessions.set("sid-1", { session_id: "sid-1", launch_state: "ready", agent_backend: "pi" });
+            h.select("sid-1");
+            h.setApiResponse({
+              session_id: "sid-1",
+              thread_id: "thr-1",
+              cwd: "/repo",
+              log_path: "/log/path",
+              provider_choice: "chatgpt",
+            });
+            await h.controller.show({ opener: null });
+            const rows = h.rowCopyButtons();
+            const cwd = rows.find((r) => r.label === "CWD");
+            cwd.button._listeners.click[0]({ preventDefault() {}, stopPropagation() {} });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            globalThis.__result = {
+              rows: rows.map((r) => ({ label: r.label, value: r.value, hasButton: Boolean(r.button) })),
+              copied: h.calls.filter((c) => c[0] === "copyToClipboard").map((c) => c[1]),
+              cwdClassName: cwd.className,
+              cwdTitle: cwd.title,
+              cwdIcon: cwd.icon,
+              cwdAriaLabel: cwd.button._attrs["aria-label"],
+              cwdType: cwd.button._attrs.type,
+              toast: h.toasts[h.toasts.length - 1],
+              detailsCopyText: h.calls.filter((c) => c[0] === "copyToClipboard").length,
+            };
+            """
+        )
+        result = run_node_json(js)
+        # The button copies the row's displayed value, not the whole-details text.
+        self.assertEqual(result["copied"], ["/repo"])
+        self.assertEqual(result["toast"], "Copied CWD")
+        self.assertEqual(result["cwdClassName"], "icon-btn detailsCopyBtn")
+        self.assertEqual(result["cwdTitle"], "Copy CWD value")
+        self.assertEqual(result["cwdAriaLabel"], "Copy CWD value")
+        self.assertEqual(result["cwdType"], "button")
+        self.assertContains("data-icon=\"copy\"", result["cwdIcon"])
+        # A row shows a copy control exactly when it displays a real value.
+        for row in result["rows"]:
+            self.assertEqual(
+                row["hasButton"],
+                row["value"] != "-",
+                f"row {row['label']!r} value {row['value']!r} button {row['hasButton']}",
+            )
+        self.assertTrue(any(not row["hasButton"] for row in result["rows"]))
+        self.assertTrue(any(row["hasButton"] for row in result["rows"]))
+
+    def test_row_copy_button_toasts_its_failure(self) -> None:
+        js = harness_script(
+            """
+            const h = globalThis.__harness;
+            h.sessions.set("sid-1", { session_id: "sid-1", launch_state: "ready", agent_backend: "pi" });
+            h.select("sid-1");
+            h.setApiResponse({ session_id: "sid-1", cwd: "/repo" });
+            await h.controller.show({ opener: null });
+            const row = h.rowCopyButtons().find((r) => r.label === "CWD");
+            h.setCopyError(new Error("denied"));
+            row.button._listeners.click[0]({ preventDefault() {}, stopPropagation() {} });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            globalThis.__result = { toast: h.toasts[h.toasts.length - 1] };
+            """
+        )
+        result = run_node_json(js)
+        self.assertEqual(result["toast"], "copy failed: denied")
 
     # --- 4. stale response ignored when selected changes ---
 

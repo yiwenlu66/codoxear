@@ -125,7 +125,7 @@ sessionState.set("selected", selected);
                 copyToClipboard: async () => true, copyConversation: async () => true, recoveryDetailsText: () => "", redactedLaunchErrorText: () => "",
                 sessionLaunchLabel: () => "", agentBackendDisplayName: () => "", diagnosticsProviderDisplay: () => "", diagnosticsCopyText: () => "",
                 fmtTs: () => "", fmtRelativeAge: () => "", formatPriorityOffset: () => "", prepareModalOpen: () => {}, afterModalVisibilityChanged: () => {},
-                el: (tag, attrs = {}, children = []) => Object.assign(node(tag), { tag, textContent: attrs.text || "", _children: children }), uiVersion: "test", requestFrame: (fn) => fn(),
+                el: (tag, attrs = {}, children = []) => Object.assign(node(tag), { tag, textContent: attrs.text || "", _children: children }), iconSvg: () => "", uiVersion: "test", requestFrame: (fn) => fn(),
               });
               await diagnosticsController.onCopyClick({ preventDefault() {}, stopPropagation() {} });
 

@@ -1180,6 +1180,7 @@ import * as CodoxearWiring from "./app_wiring.js";
             prepareModalOpen,
             afterModalVisibilityChanged,
             el,
+            iconSvg,
             uiVersion: UI_VERSION,
           }));
         })();

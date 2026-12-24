@@ -72,6 +72,7 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
     const prepareModalOpen = requireFunction(options.prepareModalOpen, "prepareModalOpen");
     const afterModalVisibilityChanged = requireFunction(options.afterModalVisibilityChanged, "afterModalVisibilityChanged");
     const el = requireFunction(options.el, "el");
+    const iconSvg = requireFunction(options.iconSvg, "iconSvg");
     const uiVersion = requireString(options.uiVersion, "uiVersion");
 
     const requestFrame = typeof options.requestFrame === "function" ? options.requestFrame : requestAnimationFrame;
@@ -91,6 +92,38 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
       diagCopyBtn.disabled = !diagCopyText;
     }
 
+    // A row's own Copy button (app.css owns the hover reveal). It copies the
+    // row's displayed value: that is the paste target (a path, id, pid, tmux
+    // target), and the dialog's whole-details Copy action already supplies the
+    // "Label: value" lines for every row.
+    async function copyRowValue(label, value) {
+      try {
+        await copyToClipboard(value);
+        setToast(label ? `Copied ${label}` : "Copied value");
+      } catch (err) {
+        setToast(`copy failed: ${err && err.message ? err.message : "unknown error"}`);
+      }
+    }
+
+    function createRowCopyButton(label, value) {
+      const name = label ? `Copy ${label} value` : "Copy value";
+      const btn = el("button", {
+        class: "icon-btn detailsCopyBtn",
+        type: "button",
+        title: name,
+        "aria-label": name,
+        html: iconSvg("copy"),
+      });
+      btn.addEventListener("click", (e) => {
+        if (e && typeof e.preventDefault === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        void copyRowValue(label, value);
+      });
+      return btn;
+    }
+
     function addRowTo(content, rows, label, value, { mono = false } = {}) {
       const cleanLabel = String(label || "");
       const v = value == null || value === "" ? "-" : String(value);
@@ -98,6 +131,8 @@ import * as CodoxearSessionHelpers from "./app_session_helpers.js";
       const row = el("div", { class: "detailsRow" });
       row.appendChild(el("div", { class: "detailsLabel", text: cleanLabel }));
       row.appendChild(el("div", { class: mono ? "detailsValue mono" : "detailsValue", text: v }));
+      // A placeholder row (missing data, rendered "-") has nothing to copy.
+      if (v !== "-") row.appendChild(createRowCopyButton(cleanLabel, v));
       content.appendChild(row);
     }
 
