@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Docker-isolated real API→UI geometry regression for subagent activity headers.
+# Docker-isolated real API→UI regression for subagent activity.
+# --external-only: small external bridge fixture, identity + live activity checks.
+# Default: managed activity geometry matrix.
 set -euo pipefail
+mode="${1:-managed}"
+[[ "$mode" == managed || "$mode" == --external-only ]] || { echo "usage: $0 [--external-only]" >&2; exit 2; }
+fixture=subagent_activity_broker.py
+[[ "$mode" != --external-only ]] || fixture=subagent_activity_external.py
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 port="${CODOXEAR_SUBAGENT_LAYOUT_PORT:-19671}"
@@ -45,9 +51,17 @@ fail() {
   exit 1
 }
 
-mkdir -p "$home_dir/.local/share"
+mkdir -p "$home_dir/.local/share" "$root/context"
 sudo chown -R 1000:1000 "$home_dir"
-"${docker[@]}" build --file "$repo_root/docker/sandbox.Dockerfile" --tag "$image" "$repo_root" \
+# Snapshot tracked files from the working tree; rebuild the stale bundle
+# without writing build products into the checkout or copying local scratch.
+git -C "$repo_root" ls-files -z -- ':!.memory/' ':!review/' > "$root/files"
+tar --null --no-recursion -C "$repo_root" -T "$root/files" -cf - | tar -xf - -C "$root/context"
+cat >> "$root/context/docker/sandbox.Dockerfile" <<'DOCKER'
+COPY --chown=tester:tester . /workspace
+RUN npx --yes esbuild codoxear/static/app.js --bundle --minify --format=esm --outfile=codoxear/static/dist/app.bundle.js
+DOCKER
+"${docker[@]}" build --file "$root/context/docker/sandbox.Dockerfile" --tag "$image" "$root/context" \
   > "$artifacts/docker-build.log" 2>&1 || fail "Docker image build failed"
 "${docker[@]}" rm -f "$container" >/dev/null 2>&1 || true
 "${docker[@]}" run --detach \
@@ -61,11 +75,10 @@ sudo chown -R 1000:1000 "$home_dir"
   --env CODEX_WEB_SUBAGENT_RUNS_ROOT=/home/tester/subagent-runs \
   --env PYTHONPATH=/workspace \
   --env PYTHONDONTWRITEBYTECODE=1 \
-  --mount "type=bind,src=$repo_root,dst=/workspace,readonly" \
   --mount "type=bind,src=$home_dir,dst=/home/tester" \
   --workdir /workspace \
   "$image" \
-  bash -c 'python3 tests/fixtures/subagent_activity_broker.py >"$HOME/fixture.log" 2>&1 & exec python3 -m codoxear.server' \
+  bash -c 'python3 "tests/fixtures/$1" >"$HOME/fixture.log" 2>&1 & exec python3 -m codoxear.server' fixture "$fixture" \
   > "$artifacts/container-id.txt" || fail "container start failed"
 
 for _ in $(seq 1 120); do
@@ -78,6 +91,107 @@ done
 cookie="$root/cookies.txt"
 curl -fsS -c "$cookie" -H 'Content-Type: application/json' \
   --data "{\"password\":\"${password}\"}" "http://127.0.0.1:${port}/api/login" > "$artifacts/api-login.json"
+if [[ "$mode" == --external-only ]]; then
+  # This is protocol-fixture coverage of the real HTTP + browser projection,
+  # not a Pi SDK/lifecycle gate (docker_external_pi_verify.sh owns that).
+  sleep 1
+  external_api() {
+    local phase="$1"
+    curl -fsS -b "$cookie" "http://127.0.0.1:${port}/api/sessions" > "$artifacts/external-${phase}-api.json"
+    python3 - "$artifacts/external-${phase}-api.json" "$phase" <<'PY'
+import json, sys
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+phase = sys.argv[2]
+rows = {row["display_name"]: row for row in payload["external"]}
+parent = rows["external-activity-parent"]
+sibling = rows["external-activity-sibling"]
+assert parent["pid"] == sibling["pid"] and parent["cwd"] == sibling["cwd"], rows
+assert parent["log_path"] != sibling["log_path"], rows
+for row in (parent, sibling):
+    assert "subagents_running" in row and "subagent_details" in row, ("missing external activity fields", row)
+assert sibling["subagents_running"] == 0 and sibling["subagent_details"] == [], sibling
+assert parent["busy"] == (phase == "busy"), parent
+if phase == "settled":
+    assert parent["subagents_running"] == 0 and parent["subagent_details"] == [], parent
+else:
+    assert parent["subagents_running"] == 1 and len(parent["subagent_details"]) == 1, parent
+    detail = parent["subagent_details"][0]
+    assert detail == {"role": "external-reviewer", "model": "fixture-provider/external-model", "tools": 7, "tokens": 1234}, detail
+print(f"PASS: external {phase} API, exact-log isolation")
+PY
+  }
+  external_api idle || fail "external idle API contract failed"
+  "${docker[@]}" exec "$container" cat /home/tester/subagent-runs/external-child/status.json > "$artifacts/external-running-status.json"
+  browser set viewport 1280 800 >/dev/null 2>&1 || fail "viewport failed"
+  browser open "http://127.0.0.1:${port}/" > "$artifacts/browser-open.txt" 2>&1 || fail "browser open failed"
+  browser fill '#pw' "$password" >/dev/null 2>&1 || fail "login fill failed"
+  browser click '#loginBtn' >/dev/null 2>&1 || fail "login click failed"
+  browser wait 2500 >/dev/null 2>&1
+  browser eval 'window.externalCard = (name) => [...document.querySelectorAll("#sessions .session")].find(row => row.textContent.includes("external-activity-" + name)); const parent = externalCard("parent"), sibling = externalCard("sibling"); if(!parent || !sibling || parent.querySelector(".subagentMarker")?.textContent !== "▸1" || sibling.querySelector(".subagentMarker")) throw Error("External badge/isolation failed"); parent.click()' --json > "$artifacts/external-select.json" 2>&1 || fail "external parent selection or sidebar marker failed"
+  browser wait 1500 >/dev/null 2>&1
+  external_ui() {
+    local phase="$1"
+    browser eval "window.externalPhase = '$phase'" >/dev/null 2>&1
+    browser eval '(() => {
+      const phase = window.externalPhase;
+      const parent = externalCard("parent"), sibling = externalCard("sibling");
+      const idle = document.querySelector("#chat .subagentActivity");
+      const busy = document.querySelector("#chat .msg.typing");
+      const bubble = phase === "busy" ? busy : idle;
+      const details = [...(bubble?.querySelectorAll(".subagentDetailLine") || [])].map(n => n.textContent);
+      const badge = parent?.querySelector(".subagentMarker");
+      const result = {phase, selected: parent?.classList.contains("active"), badge: badge?.textContent || null, idle:!!idle, busy:!!busy, details};
+      if(!result.selected || sibling?.querySelector(".subagentMarker")) throw Error(JSON.stringify(result));
+      if(phase === "settled") {
+        if(badge || idle || busy || document.querySelector("#chat .subagentDetailLine")) throw Error(JSON.stringify(result));
+      } else {
+        if(result.badge !== "▸1" || !badge.getBoundingClientRect().width || !bubble?.getBoundingClientRect().height || details.length !== 1 || details[0] !== "external-reviewer · external-model · tools: 7 · tokens: 1.2k") throw Error(JSON.stringify(result));
+        if(phase.startsWith("idle") && (!idle?.textContent.includes("▸1 subagent working") || busy)) throw Error(JSON.stringify(result));
+        if(phase === "busy" && idle) throw Error(JSON.stringify(result));
+      }
+      return result;
+    })()' --json > "$artifacts/external-${phase}-browser.json" 2>&1 || fail "external $phase UI failed"
+    browser screenshot "$artifacts/external-${phase}.png" >/dev/null 2>&1 || fail "external screenshot failed"
+  }
+  external_ui idle
+  browser eval 'externalCard("sibling").click()' >/dev/null 2>&1
+  browser wait 1500 >/dev/null 2>&1
+  browser eval 'if(document.querySelector("#chat .subagentActivity, #chat .subagentDetailLine, #chat .msg.typing")) throw Error("Sibling inherited parent activity")' --json > "$artifacts/external-sibling-browser.json" 2>&1 || fail "sibling transcript isolation failed"
+  browser eval 'externalCard("parent").click()' >/dev/null 2>&1
+  "${docker[@]}" exec "$container" touch /home/tester/external-parent-busy
+  # Let the normal listing poll and the scanner cache refresh, without reload.
+  browser wait 6500 >/dev/null 2>&1
+  external_api busy || fail "external busy API contract failed"
+  external_ui busy
+  "${docker[@]}" exec "$container" rm /home/tester/external-parent-busy
+  browser wait 6500 >/dev/null 2>&1
+  external_api idle-return || fail "external returned-idle API contract failed"
+  external_ui idle-return
+  # Settle only the child. Parent busy/turn state stays idle throughout this
+  # boundary, so disappearing detail cannot be explained by a turn reset.
+  "${docker[@]}" exec "$container" python3 -c 'import json; from pathlib import Path; p=Path.home()/"subagent-runs/external-child/status.json"; d=json.loads(p.read_text()); d["state"]="completed"; d["steps"][0]["status"]="completed"; p.write_text(json.dumps(d))'
+  "${docker[@]}" exec "$container" cat /home/tester/subagent-runs/external-child/status.json > "$artifacts/external-settled-status.json"
+  browser wait 6500 >/dev/null 2>&1
+  external_api settled || fail "external settled API contract failed"
+  external_ui settled
+  browser errors --json > "$artifacts/browser-errors.json" 2>&1 || true
+  python3 - "$artifacts" <<'PY' || fail "browser errors"
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+response = json.loads((root / "browser-errors.json").read_text())
+assert response.get("success") is True, response
+errors = response["data"]["errors"]
+assert errors == [], errors
+report = {"pass": True, "coverage": ["exact parent log", "same-PID same-cwd sibling isolation", "sidebar marker", "selected idle detail", "selected busy detail", "dynamic settle clears badge and detail"], "browserErrors": errors}
+(root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+print(json.dumps(report, indent=2))
+PY
+  "${docker[@]}" logs "$container" > "$artifacts/server.log" 2>&1 || true
+  printf 'PASS: external activity artifacts=%s\n' "$artifacts"
+  exit 0
+fi
+
 for _ in $(seq 1 80); do
   curl -fsS -b "$cookie" "http://127.0.0.1:${port}/api/sessions" > "$artifacts/api-sessions.json" || true
   if python3 - "$artifacts/api-sessions.json" <<'PY'
