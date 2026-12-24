@@ -98,11 +98,9 @@ def test_diagnostics_rows_stack_through_sidebar_layout_width() -> None:
 
     assert phone["display"] == "grid"
     for style in (phone, phone_layout, drawer_layout):
-        assert style["grid-template-columns"] == "minmax(0, 1fr) auto"
-        assert style["grid-template-areas"] == '"label copy" "value value"'
+        assert style["grid-template-columns"] == "minmax(0, 1fr)"
         assert style["gap"] == "var(--space-1)"
-    assert desktop["grid-template-columns"] == "110px minmax(0, 1fr) auto"
-    assert desktop["grid-template-areas"] == '"label value copy"'
+    assert desktop["grid-template-columns"] == "110px minmax(0, 1fr)"
     assert desktop["gap"] == "var(--space-5)"
 
 
@@ -114,7 +112,6 @@ def test_diagnostics_drawer_layout_preserves_row_treatment() -> None:
 
     assert {name for name in drawer_row if drawer_row[name] != desktop_row.get(name)} == {
         "grid-template-columns",
-        "grid-template-areas",
         "gap",
     }
     assert drawer_row["padding"] == desktop_row["padding"]

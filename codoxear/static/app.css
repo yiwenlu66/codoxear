@@ -4367,27 +4367,26 @@ select {
       }
       .detailsRow {
         display: grid;
-        /* label, value, then the row's own copy control. The copy column is
-           `auto` so rows whose value is a placeholder reserve no lane. */
-        grid-template-columns: 110px minmax(0, 1fr) auto;
-        grid-template-areas: "label value copy";
+        grid-template-columns: 110px minmax(0, 1fr);
         gap: var(--space-5);
-        padding: var(--space-4) var(--space-4);
+        /* The right lane holds the row's copy control out of flow, so the row's
+           height is exactly what its value's line box makes it: 26px control +
+           8px gap, on top of the normal padding. */
+        padding: var(--space-4) calc(var(--space-4) + 34px) var(--space-4) var(--space-4);
         border-bottom: 1px solid var(--hairline);
         align-items: flex-start;
+        position: relative;
       }
       .detailsRow:last-child {
         border-bottom: 0;
       }
       .detailsLabel {
-        grid-area: label;
         color: var(--muted);
         font-size: var(--font-sm);
         line-height: 1.2;
         padding-top: 2px;
       }
       .detailsValue {
-        grid-area: value;
         min-width: 0;
         color: var(--text);
         font-family: var(--font-mono);
@@ -4399,34 +4398,50 @@ select {
       .detailsValue.mono {
         font-size: var(--font-sm);
       }
-      /* The row copy control has its own grid lane, so it never sits over the
-         row's text and needs no opaque fill. Fine pointers reveal it on row
-         hover (and on keyboard focus); touch has no hover, so it is always
-         present there — see the hover media query below. */
-      .detailsCopyBtn {
-        grid-area: copy;
+      /* The row's copy control is out of flow, in the row's reserved right lane
+         and one value line tall, so adding it never changes a row's height and
+         it never sits over the row's text (no opaque fill needed). Fine
+         pointers reveal it on row hover (and on keyboard focus); touch has no
+         hover, so it is always present there — see the hover media query.
+         The selector is a three-class compound on purpose: the dialog control
+         plane (`.formViewer/.diagViewer .icon-btn`) pins every dialog icon
+         button to `position: relative` and a 32px box at two-class
+         specificity, which would otherwise keep this one in flow and make
+         every row as tall as a full control. */
+      .detailsRow > .icon-btn.detailsCopyBtn {
+        position: absolute;
+        top: var(--space-4);
+        right: var(--space-4);
         width: 26px;
-        height: 26px;
+        height: 17px;
         min-width: 26px;
-        min-height: 26px;
+        min-height: 17px;
         padding: 0;
       }
-      .detailsCopyBtn::after {
+      .detailsRow > .icon-btn.detailsCopyBtn .icon {
+        width: 13px;
+        height: 13px;
+      }
+      /* Precision pointers get a modest target inside the row; a touch target
+         grows downward into the lane the row already reserves, so it stays off
+         the value text and off the neighbouring rows. */
+      .detailsRow > .icon-btn.detailsCopyBtn::after {
         content: "";
         position: absolute;
-        inset: -9px;
+        inset: -4px -9px;
       }
-      .detailsCopyBtn .icon {
-        width: 15px;
-        height: 15px;
+      @media (hover: none), (pointer: coarse) {
+        .detailsRow > .icon-btn.detailsCopyBtn::after {
+          inset: -10px -9px -17px;
+        }
       }
       @media (hover: hover) and (pointer: fine) {
-        .detailsCopyBtn {
+        .detailsRow > .icon-btn.detailsCopyBtn {
           opacity: 0;
           pointer-events: none;
         }
-        .detailsRow:hover .detailsCopyBtn,
-        .detailsRow:has(.detailsCopyBtn:focus-visible) .detailsCopyBtn {
+        .detailsRow:hover > .icon-btn.detailsCopyBtn,
+        .detailsRow:has(> .icon-btn.detailsCopyBtn:focus-visible) > .icon-btn.detailsCopyBtn {
           opacity: 1;
           pointer-events: auto;
         }
@@ -4653,10 +4668,7 @@ select {
 
       @media (max-width: 880px) {
         .detailsRow {
-          /* The label line carries the row's copy control beside it, so the
-             value keeps the full row width for its wrapped text. */
-          grid-template-columns: minmax(0, 1fr) auto;
-          grid-template-areas: "label copy" "value value";
+          grid-template-columns: minmax(0, 1fr);
           gap: var(--space-1);
         }
         .detailsLabel {

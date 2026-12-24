@@ -19,8 +19,8 @@ from tinycss2.ast import AtRule, Declaration, QualifiedRule
 
 
 APP_CSS = Path(__file__).resolve().parents[1] / "codoxear" / "static" / "app.css"
-PHONE_COLUMNS = "minmax(0, 1fr) auto"
-DESKTOP_COLUMNS = "110px minmax(0, 1fr) auto"
+PHONE_COLUMNS = "minmax(0, 1fr)"
+DESKTOP_COLUMNS = "110px minmax(0, 1fr)"
 
 
 def _media_matches_viewport(prelude: Iterable[object], width: int) -> bool:
@@ -79,28 +79,24 @@ def _computed_style(width: int, selector: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("width", "columns", "areas"),
+    ("width", "columns"),
     [
-        # The flexible track keeps a zero minimum so long values wrap instead
-        # of widening the dialog; the trailing `auto` track is the row's own
-        # copy control. Below the desktop breakpoint the label and its copy
-        # control share the first line and the value spans the row beneath.
-        (390, PHONE_COLUMNS, '"label copy" "value value"'),
-        (880, PHONE_COLUMNS, '"label copy" "value value"'),
-        (881, DESKTOP_COLUMNS, '"label value copy"'),
-        (1280, DESKTOP_COLUMNS, '"label value copy"'),
+        # minmax(0, 1fr) is one flexible track: labels and values occupy
+        # consecutive grid rows while retaining a zero minimum for long values.
+        (390, PHONE_COLUMNS),
+        (880, PHONE_COLUMNS),
+        (881, DESKTOP_COLUMNS),
+        (1280, DESKTOP_COLUMNS),
     ],
 )
 def test_diagnostics_row_grid_layout_is_pinned_at_representative_viewports(
     width: int,
     columns: str,
-    areas: str,
 ) -> None:
     style = _computed_style(width, ".detailsRow")
 
     assert style["display"] == "grid"
     assert style["grid-template-columns"] == columns
-    assert style["grid-template-areas"] == areas
 
 
 def test_diagnostics_row_desktop_layout_has_no_later_width_override() -> None:

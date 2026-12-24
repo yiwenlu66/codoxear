@@ -19,8 +19,8 @@ from css_tokens import base_tokens, resolve
 
 
 APP_CSS = Path(__file__).resolve().parents[1] / "codoxear" / "static" / "app.css"
-TWO_COLUMN = "110px minmax(0, 1fr) auto"
-SINGLE_COLUMN = "minmax(0, 1fr) auto"
+TWO_COLUMN = "110px minmax(0, 1fr)"
+SINGLE_COLUMN = "minmax(0, 1fr)"
 
 
 def _media_matches_width(prelude: Iterable[object], width: int) -> bool:
@@ -82,9 +82,7 @@ def test_diagnostics_details_row_layout_at_viewport(width: int, columns: str) ->
     details_row = _computed_style(width, ".detailsRow")
 
     assert details_row["display"] == "grid"
-    # Below the desktop breakpoint the value spans the row under the label line
-    # (which carries the row's copy control); above it the three tracks run
-    # label, value, copy side by side.
+    # A one-column CSS grid places the label then value in source order: label above value.
     assert details_row["grid-template-columns"] == columns
 
 

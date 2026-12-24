@@ -46,7 +46,10 @@ IMAGE = os.environ.get("CODOXEAR_DETAILS_COPY_IMAGE", "codoxear-sandbox:latest")
 PASSWORD = "docker-details-copy-password"
 # A long path on purpose: the value column must wrap it, which is the case the
 # row copy control has to stay clear of.
-WORKSPACE = "/tmp/ws/details-copy/workspace/directory/named/long/enough/that/this/value/wraps-across-lines"
+WORKSPACE = (
+    "/tmp/ws/details-copy/workspace/directory/named/long/enough/that/this/value/column/"
+    "must/wrap/across/at/least/two/lines/in/the/details/dialog"
+)
 COARSE_ARGS = "--blink-settings=primaryPointerType=2"
 
 ARTIFACTS = ROOT_DIR / "artifacts"
@@ -290,6 +293,22 @@ ROW_SNAPSHOT = """(() => {
   });
 })()"""
 
+ROW_HEIGHTS = """(() => Array.from(document.querySelectorAll('#diagContent .detailsRow'))
+  .map((row) => {
+    const r = row.getBoundingClientRect();
+    const label = row.querySelector('.detailsLabel');
+    return {
+      label: label ? label.textContent : '',
+      height: Math.round(r.height * 100) / 100,
+      hasButton: Boolean(row.querySelector('.detailsCopyBtn')),
+    };
+  }))()"""
+
+STRIP_COPY_CONTROLS = """(() => {
+  document.querySelectorAll('#diagContent .detailsCopyBtn').forEach((node) => node.remove());
+  return true;
+})()"""
+
 DETAILS_OPEN = """(() => {
   const viewer = document.getElementById('diagViewer');
   const rows = Array.from(document.querySelectorAll('#diagContent .detailsRow'));
@@ -356,6 +375,30 @@ def install_clipboard_recorder(browser: Browser) -> None:
       };
       return true;
     })()""")
+
+
+def copy_controls_add_no_row_height(browser: Browser) -> dict:
+    """Prove the control is height-neutral: identical row heights without it."""
+    with_controls = browser.js(ROW_HEIGHTS)
+    browser.js(STRIP_COPY_CONTROLS)
+    browser("wait", "120")
+    without_controls = browser.js(ROW_HEIGHTS)
+    assert len(with_controls) == len(without_controls) >= 10
+    changed = [
+        {
+            "label": before["label"],
+            "withControl": before["height"],
+            "withoutControl": after["height"],
+        }
+        for before, after in zip(with_controls, without_controls)
+        if abs(before["height"] - after["height"]) > 0.01
+    ]
+    return {
+        "rows": len(with_controls),
+        "changed": changed,
+        "sample": with_controls[:6],
+        "shortestRow": min(row["height"] for row in with_controls),
+    }
 
 
 def rects_intersect(a: dict, b: dict) -> bool:
@@ -571,6 +614,30 @@ def desktop_phase(cookie: str, evidence: dict, checks: dict) -> None:
     else:
         checks["keyboard-enter-copies-the-focused-rows-value"] = False
     browser.screenshot("desktop-details-keyboard.png")
+
+    # The control is one value line tall and the row's height is unchanged by it.
+    row = browser.js(f"""(() => {{
+      const row = document.querySelector('#diagContent > .detailsRow:nth-child({cwd['nthChild']})');
+      const value = row.querySelector('.detailsValue');
+      const button = row.querySelector('.detailsCopyBtn');
+      const box = (node) => {{ const r = node.getBoundingClientRect(); return {{ x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }}; }};
+      return {{
+        value: box(value),
+        button: box(button),
+        lineHeight: parseFloat(getComputedStyle(value).lineHeight),
+        rowPadding: parseFloat(getComputedStyle(row).paddingTop) + parseFloat(getComputedStyle(row).paddingBottom),
+      }};
+    }})()""")
+    evidence["desktopControlBox"] = row
+    # One text line tall: it starts on the value's first line and ends inside
+    # it (the control is a line-height chip, not a 32px dialog control).
+    checks["copy-control-fits-one-value-line"] = (
+        abs(row["button"]["y"] - row["value"]["y"]) <= 1
+        and row["button"]["bottom"] <= row["value"]["y"] + row["lineHeight"] + 1
+    )
+    heights = copy_controls_add_no_row_height(browser)
+    evidence["desktopHeights"] = heights
+    checks["desktop-row-heights-ignore-the-copy-control"] = not heights["changed"]
     browser("close")
 
 
@@ -614,15 +681,28 @@ def phone_phase(cookie: str, evidence: dict, checks: dict) -> None:
     # span the row beneath it, with nothing overlapping.
     checks["phone-layout-keeps-value-and-control-apart"] = all(
         row["labelRect"]["right"] <= row["buttonRect"]["x"] + 0.5
-        and row["buttonRect"]["y"] < row["valueRect"]["y"]
+        and row["buttonRect"]["bottom"] <= row["valueRect"]["y"] + 0.5
         and not rects_intersect(row["buttonRect"], row["valueRect"])
         and inside(row["buttonRect"], row["rowRect"])
         and inside(row["valueRect"], row["rowRect"])
         for row in valued
     )
-    checks["phone-value-spanning-rows-are-not-narrower-than-their-label-lane"] = all(
-        row["valueRect"]["w"] >= row["rowRect"]["w"] - 24 for row in valued
+    checks["phone-control-sits-in-the-rows-reserved-lane"] = all(
+        row["valueRect"]["right"] <= row["buttonRect"]["x"]
+        and row["labelRect"]["right"] <= row["buttonRect"]["x"]
+        for row in valued
+    ) and all(
+        row["valueRect"]["right"] <= row["rowRect"]["right"] - 43 for row in rows
     )
+    phone_heights = copy_controls_add_no_row_height(browser)
+    evidence["phoneHeights"] = phone_heights
+    checks["phone-row-heights-ignore-the-copy-control"] = not phone_heights["changed"]
+    # Reload the dialog: the parity probe removed the controls from the DOM.
+    browser.js("(() => { document.getElementById('diagCloseBtn').click(); return true; })()")
+    browser("wait", "250")
+    browser("click", "#diagBtn")
+    browser.wait_js(DETAILS_OPEN, label="(phone Details re-opened)")
+    browser("wait", "250")
     browser.screenshot("phone-details.png")
 
     install_clipboard_recorder(browser)
@@ -669,6 +749,8 @@ def verify() -> None:
             "The phone pass activates the control with synthesized pointer events rather than a raw "
             "CDP Input.dispatchTouchEvent tap; the coarse-pointer media query and layout are real.",
             "Rendered diagnostics values come from a stub agent (PI_BIN), not a provider-backed turn.",
+            "Row height parity is measured against the same rows with the copy controls removed "
+            "from the DOM, not against a stored baseline of the pre-feature build.",
         ],
     }
     (ARTIFACTS / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
