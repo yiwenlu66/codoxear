@@ -165,11 +165,11 @@ def pi_registry_fingerprint(*, models_path: Path, settings_path: Path) -> tuple:
     """Filesystem inputs of Pi's model registry; cheap, hashable, never raises.
 
     Covers what decides the registry from inside the agent dir: the Pi binary
-    (plus the target it resolves to), models/settings/auth, the
-    provider-fallback extension's config, the self-update version pin, the
-    extension sources, and the installed package set. Package or extension
-    sources that settings.json references outside these locations are not
-    observed.
+    (plus the target it resolves to), models/settings/auth, the persisted
+    plugin-discovery store (``models-store.json``), the provider-fallback
+    extension's config, the self-update version pin, the extension sources, and
+    the installed package set. Package or extension sources that settings.json
+    references outside these locations are not observed.
     """
     agent_dir = models_path.parent
     return (
@@ -177,6 +177,7 @@ def pi_registry_fingerprint(*, models_path: Path, settings_path: Path) -> tuple:
         _path_signature(models_path),
         _path_signature(settings_path),
         _path_signature(agent_dir / "auth.json"),
+        _path_signature(agent_dir / "models-store.json"),
         _path_signature(agent_dir / "provider-fallback.json"),
         _path_signature(agent_dir / "self-update.json"),
         _extensions_listing(agent_dir / "extensions"),

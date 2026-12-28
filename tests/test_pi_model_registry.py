@@ -92,6 +92,49 @@ MALFORMED_MODELS = [
     {"provider": "dexgem-autoswitch", "id": "gpt-6-sol", "name": "duplicate", "contextWindow": 1, "reasoning": False},
 ]
 
+STORE_REFRESH_ROWS_A = [
+    {
+        "provider": "plugin-refresh",
+        "id": "plugin-alpha",
+        "name": "Plugin Alpha",
+        "contextWindow": 640000,
+        "reasoning": True,
+        "thinkingLevelMap": {
+            "off": None,
+            "minimal": "minimal",
+            "low": None,
+            "medium": None,
+            "high": None,
+            "xhigh": "xhigh",
+            "max": None,
+        },
+    },
+    {
+        "provider": "plugin-refresh",
+        "id": "plugin-beta",
+        "contextWindow": 131072,
+        "reasoning": False,
+    },
+]
+
+STORE_REFRESH_ROWS_B = [
+    {
+        "provider": "plugin-refresh",
+        "id": "plugin-alpha",
+        "contextWindow": 900000,
+        "reasoning": True,
+        "thinkingLevelMap": {
+            "off": None,
+            "minimal": None,
+            "low": "low",
+            "medium": None,
+            "high": "high",
+            "xhigh": None,
+            "max": None,
+        },
+    },
+]
+
 
 def _response(models: object) -> str:
     return "\n".join(
@@ -473,6 +516,29 @@ def test_fingerprint_tracks_every_registry_input_and_never_raises(agent_dir, tmp
     assert absent != seen[-1]
 
 
+def test_fingerprint_tracks_models_store_create_same_size_update_and_removal(agent_dir):
+    def fingerprint() -> tuple:
+        return pi_registry_fingerprint(models_path=agent_dir / "models.json", settings_path=agent_dir / "settings.json")
+
+    store = agent_dir / "models-store.json"
+    initial = fingerprint()
+
+    store.write_text('{"plugin-refresh":{"models":[]}}\n', encoding="utf-8")
+    created = fingerprint()
+    assert created != initial
+
+    size_before = store.stat().st_size
+    _bump_mtime(store)
+    updated = fingerprint()
+    assert store.stat().st_size == size_before
+    assert updated != created
+
+    store.unlink()
+    removed = fingerprint()
+    assert removed != updated
+    assert removed == initial
+
+
 def test_fingerprint_follows_the_launcher_target_of_a_wrapper(agent_dir, tmp_path):
     # A launcher that is not itself the CLI keeps its own stat across a Pi
     # upgrade; the resolved target has to move the fingerprint instead.
@@ -606,6 +672,155 @@ def test_launch_defaults_signature_follows_the_registry_fingerprint(agent_dir):
     (agent_dir / "extensions").mkdir()
     (agent_dir / "extensions" / "provider-fallback.ts").write_text("export default () => {}\n", encoding="utf-8")
     assert launch_defaults_signature(paths) != after_fallback
+
+
+def test_launch_defaults_signature_tracks_models_store(agent_dir):
+    paths = _launch_paths(agent_dir)
+    store = agent_dir / "models-store.json"
+    before = launch_defaults_signature(paths)
+
+    store.write_text('{"plugin-refresh":{"models":[]}}\n', encoding="utf-8")
+    created = launch_defaults_signature(paths)
+    assert created != before
+
+    _bump_mtime(store)
+    updated = launch_defaults_signature(paths)
+    assert updated != created
+
+    store.unlink()
+    assert launch_defaults_signature(paths) == before
+
+
+def test_models_store_changes_refresh_defaults_and_context_once_and_removal_invalidates(agent_dir, monkeypatch):
+    paths = _write_static_config(agent_dir)
+    probe = _install(monkeypatch, _response(REGISTRY_MODELS))
+    context_paths = {"models_path": agent_dir / "models.json", "settings_path": agent_dir / "settings.json"}
+
+    initial = read_pi_launch_defaults(paths)
+    assert len(probe.calls) == 1
+    assert initial["provider_models"]["dexgem-autoswitch"] == ["gpt-6-sol", "plain-flash"]
+
+    # Polling with no catalog change starts no extra probe.
+    for _ in range(3):
+        assert read_pi_launch_defaults(paths)["provider_models"] == initial["provider_models"]
+        assert pi_context_windows(**context_paths)[("dexgem-autoswitch", "gpt-6-sol")] == 920000
+    assert len(probe.calls) == 1
+
+    # From here on use a gated probe so concurrent defaults/context lookups
+    # after a store change are observed while the refresh is in flight.
+    gated_outputs = [_response(STORE_REFRESH_ROWS_A), _response(STORE_REFRESH_ROWS_B), _response(REGISTRY_MODELS)]
+    gated_calls = []
+    started_events = [threading.Event() for _ in gated_outputs]
+    release_events = [threading.Event() for _ in gated_outputs]
+
+    def gated_probe(argv, *, env, cwd, timeout):
+        index = len(gated_calls)
+        gated_calls.append({"argv": list(argv), "env": dict(env), "cwd": cwd, "timeout": timeout})
+        started_events[index].set()
+        release_events[index].wait(5)
+        return gated_outputs[index]
+
+    monkeypatch.setattr(pi_registry, "_run_probe", gated_probe)
+
+    store = agent_dir / "models-store.json"
+    store.write_text('{"plugin-refresh":{"models":[1]}}\n', encoding="utf-8")
+
+    # The first defaults lookup after a store change serves the last snapshot
+    # and starts one refresh; a context lookup joins it instead of re-probing.
+    stale = read_pi_launch_defaults(paths)
+    assert stale["provider_models"] == initial["provider_models"]
+    assert started_events[0].wait(5)
+    assert pi_context_windows(**context_paths)[("dexgem-autoswitch", "gpt-6-sol")] == 920000
+    assert len(gated_calls) == 1
+    release_events[0].set()
+    _await_probe()
+
+    refreshed_a = read_pi_launch_defaults(paths)
+    assert refreshed_a["provider_models"]["plugin-refresh"] == ["plugin-alpha", "plugin-beta"]
+    assert refreshed_a["reasoning_efforts_by_model"]["plugin-refresh/plugin-alpha"] == ["minimal", "xhigh"]
+    windows_a = pi_context_windows(**context_paths)
+    assert windows_a[("plugin-refresh", "plugin-alpha")] == 640000
+    assert windows_a[("plugin-refresh", "plugin-beta")] == 131072
+    assert len(gated_calls) == 1
+
+    # A same-size store rewrite with a new mtime is a catalog change too.
+    size_before = store.stat().st_size
+    store.write_text('{"plugin-refresh":{"models":[2]}}\n', encoding="utf-8")
+    _bump_mtime(store)
+    assert store.stat().st_size == size_before
+
+    stale_b = read_pi_launch_defaults(paths)
+    assert stale_b["provider_models"] == refreshed_a["provider_models"]
+    assert started_events[1].wait(5)
+    assert len(gated_calls) == 2
+    release_events[1].set()
+    _await_probe()
+
+    refreshed_b = read_pi_launch_defaults(paths)
+    assert refreshed_b["provider_models"]["plugin-refresh"] == ["plugin-alpha"]
+    assert refreshed_b["reasoning_efforts_by_model"]["plugin-refresh/plugin-alpha"] == ["low", "high"]
+    assert pi_context_windows(**context_paths)[("plugin-refresh", "plugin-alpha")] == 900000
+    assert len(gated_calls) == 2
+
+    # Removing the store invalidates the cached catalog as well.
+    store.unlink()
+    stale_removed = pi_context_windows(**context_paths)
+    assert stale_removed[("plugin-refresh", "plugin-alpha")] == 900000
+    assert started_events[2].wait(5)
+    assert len(gated_calls) == 3
+    release_events[2].set()
+    _await_probe()
+
+    removed = read_pi_launch_defaults(paths)
+    assert "plugin-refresh" not in removed["provider_models"]
+    windows_removed = pi_context_windows(**context_paths)
+    assert ("plugin-refresh", "plugin-alpha") not in windows_removed
+    assert windows_removed[("dexgem-autoswitch", "gpt-6-sol")] == 920000
+    assert len(gated_calls) == 3
+
+    # Healthy polls after removal stay idle.
+    for _ in range(3):
+        assert read_pi_launch_defaults(paths)["provider_models"] == removed["provider_models"]
+        assert pi_context_windows(**context_paths) == windows_removed
+    assert len(gated_calls) == 3
+
+
+def test_failed_probe_after_models_store_change_keeps_last_rows_and_recovers(agent_dir, monkeypatch, clock):
+    paths = _write_static_config(agent_dir)
+    probe = _install(
+        monkeypatch,
+        _response(REGISTRY_MODELS),
+        None,
+        _response(STORE_REFRESH_ROWS_A),
+    )
+    context_paths = {"models_path": agent_dir / "models.json", "settings_path": agent_dir / "settings.json"}
+
+    good = read_pi_launch_defaults(paths)
+    assert len(probe.calls) == 1
+    assert pi_context_windows(**context_paths)[("dexgem-autoswitch", "gpt-6-sol")] == 920000
+
+    store = agent_dir / "models-store.json"
+    store.write_text('{"plugin-refresh":{"models":[]}}\n', encoding="utf-8")
+    # The failing refresh serves the last good rows while the probe runs.
+    assert read_pi_launch_defaults(paths)["provider_models"] == good["provider_models"]
+    _await_probe()
+
+    # Failure is cached for the retry window; last good rows keep serving.
+    for _ in range(2):
+        assert read_pi_launch_defaults(paths)["provider_models"] == good["provider_models"]
+        assert pi_context_windows(**context_paths)[("dexgem-autoswitch", "gpt-6-sol")] == 920000
+    assert len(probe.calls) == 2
+
+    clock.now += pi_registry.PI_REGISTRY_FAILURE_TTL_SECONDS + 1
+    stale = read_pi_launch_defaults(paths)
+    assert stale["provider_models"] == good["provider_models"]
+    _await_probe()
+
+    recovered = read_pi_launch_defaults(paths)
+    assert recovered["provider_models"]["plugin-refresh"] == ["plugin-alpha", "plugin-beta"]
+    assert recovered["reasoning_efforts_by_model"]["plugin-refresh/plugin-alpha"] == ["minimal", "xhigh"]
+    assert pi_context_windows(**context_paths)[("plugin-refresh", "plugin-alpha")] == 640000
+    assert len(probe.calls) == 3
 
 
 # --- launch defaults -------------------------------------------------------
