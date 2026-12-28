@@ -31,6 +31,8 @@ WIRE = """(() => {
         wire.polls.push({status: response.status, models: pi?.provider_models,
                          efforts: pi?.reasoning_efforts_by_model, sessions: data.sessions});
       }
+    } else if (method === 'POST' && path === '/api/login') {
+      wire.loginStatus = response.status;
     } else if (method === 'POST' && (path === '/api/sessions' || path.endsWith('/send'))) {
       wire.posts.push({path, status: response.status, body: JSON.parse(options.body),
                        reply: await response.clone().json()});
@@ -196,7 +198,10 @@ def run():
     browser("wait", "#pw")
     browser("fill", "#pw", "model-store-fixture")
     page = js(WIRE)
-    browser("click", "#loginBtn")
+    # Submit the real form without depending on startup-time mouse hit testing.
+    js("document.querySelector('#loginForm').requestSubmit()")
+    login_status = until(lambda: js("window.__modelStoreWire.loginStatus ?? null"), "login HTTP response")
+    assert login_status == 200, login_status
     browser("wait", "#newBtn")
     until(lambda: js("window.__modelStoreWire.polls.some(p => p.models?.['store-fixture']?.includes('discovered-a'))"),
           "healthy browser catalog A")
